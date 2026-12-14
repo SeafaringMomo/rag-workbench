@@ -27,7 +27,9 @@ logs/
 *.sqlite3
 *.log
 
-# Editors / OS
+# Editors / OS / local tooling
 .idea/
 .vscode/
 .DS_Store
+# Per-machine Claude Code settings (plugin toggles), not project configuration.
+.claude/
