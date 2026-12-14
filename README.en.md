@@ -331,6 +331,9 @@ The tool list, `/v1` routes, auth flow and error semantics live in that reposito
 
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) (Chinese): one docx end to end — parsing, chunking, QA pairs, embedding, Milvus writes, and LightRAG's entity/relation extraction into Neo4j.
 - [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md) (Chinese): how the workbench talks to the gateway — auth and scopes, validation and isolation, data management, logging on both sides, and the known gaps.
+- [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md) (Chinese): the **planned** storage backend — rag-store only, `dev`/`oauth` auth, and how LightRAG would attach. **Not implemented**; the two boundaries above still describe the current code.
+- [`docs/RAG-STORE-REQUIREMENTS.md`](docs/RAG-STORE-REQUIREMENTS.md) (Chinese): the interface changes the workbench needs from rag-store to carry LightRAG's storage contracts (G1–G3, V1–V3).
+- [`docs/RAG-STORE-ISSUES.md`](docs/RAG-STORE-ISSUES.md) (Chinese): measured rag-store problems — OAuth bootstrap, edge semantics, MCP-vs-REST authorization gaps.
 
 ## Development notes
 

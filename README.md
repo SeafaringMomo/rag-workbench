@@ -321,6 +321,13 @@ float32 传输；对象超过内联上限时自动改为预签名直传/直取�
   问答对、向量化、Milvus 写入，到 LightRAG 抽取实体关系并写入 Neo4j 的完整链路。
 - [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md)：与存储网关的交互
   方式、鉴权与 scope、数据校验与隔离、数据管理、两侧日志与已知缺口。
+- [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md)：存储后端的**规划**方案——只经
+  rag-store、dev / oauth 两档认证、LightRAG 如何接入。**尚未实现**，现状仍按上面的
+  两处边界工作。
+- [`docs/RAG-STORE-REQUIREMENTS.md`](docs/RAG-STORE-REQUIREMENTS.md)：按 LightRAG 的
+  存储契约向 rag-store 提出的接口需求（G1–G3、V1–V3）。
+- [`docs/RAG-STORE-ISSUES.md`](docs/RAG-STORE-ISSUES.md)：实测发现的 rag-store 问题，
+  含 oauth 自举路径、边语义、MCP 与 REST 的授权差异。
 
 ## 开发说明
 

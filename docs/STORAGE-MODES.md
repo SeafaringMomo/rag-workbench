@@ -1,255 +1,329 @@
-# 存储后端解耦设计方案（直连模式 / rag-store 模式）
+# 存储后端方案：只经 rag-store，dev / oauth 两档认证
 
-> 状态：**待评审**，评审通过前不修改第 4 项相关代码。
-> 日期：2026-12-12
-> 范围：让「直连 Milvus/MinIO」与「经 rag-store 网关」成为同一套核心代码的两个
-> **实现**，而不是在业务层 `if storage_mode() == ...` 各写一遍。
-> 不在范围：LightRAG 的向量/图谱是否改走网关（该问题依赖 rag-store 新接口，
-> 见第 8 节，单独决策）。
+> 状态：**待评审**。评审通过前不修改第 4 项相关代码。
+> 日期：2026-12-14
+> 决策：采用方案 B —— 工作台对 Milvus / MinIO / Neo4j 的**全部**访问都经过
+> rag-store；不再保留直连数据库模式。两种模式是 store 的两种认证方式：
+> `dev`（静态 token）与 `oauth`（授权码 + PKCE）。
+> 不在范围：store 自身的改造（见 `docs/RAG-STORE-ISSUES.md`）。
 
 ---
 
-## 1. 问题：两种模式现在写在业务代码里
+## 1. 为什么不是「直连 / 网关」两种存储模式
 
-`RAG_STORE_STORAGE_MODE` 只决定「存储边界」。但边界目前**没有抽象**：同一个业务动词在
-三处各写一次，且实现互不一致。
+旧方案（本文件上一版）保留 `RAG_STORE_STORAGE_MODE=gateway|direct`，让两种传输
+并存。实查后放弃，理由是它已经产生了**两套并行的核心代码**，且直连那套更弱：
 
-### 1.1 当前的分支点（实查）
+- `services/documents.py` 在两条路径上都直接调 `milvus_client()` 做 DDL，网关
+  模式下仍要求本机能直连 Milvus，「网关保管凭据」不成立；
+- `document_chunks()` / `has_collection()` 只有网关实现，直连下文档重切后引用页码丢失；
+- 健康检查只在网关模式探测 MinIO，直连下永远显示可用。
 
-| 文件 | 位置 | 分支 |
+只经 store 后，工作台不再需要 `pymilvus` / `minio` 的 SDK 客户端，也不再需要
+`MILVUS_URI` / `MINIO_ENDPOINT` / `NEO4J_URI` / `NEO4J_PASSWORD` —— 端点和凭据
+只在 store 自己的 `.env` 里。这正好消除了旧方案的根因。
+
+代价是 LightRAG 必须改走 store（第 5 节），这是本方案唯一困难的部分。
+
+---
+
+## 2. 传输协议：用 REST `/v1`，不用 MCP
+
+两条路都能到达同一批 store 方法，但实测差异是决定性的：
+
+| | `/v1` REST | `/mcp/*` |
 |---|---|---|
-| `services/embedding.py` | `:100` | 网关：`vector_store.upsert_chunks`；直连：`milvus_client()` + 自建行 + `insert/upsert` |
-| `services/embedding.py` | `:151` | 网关：`vector_store.delete_document`；直连：`milvus_client().delete(filter=...)` |
-| `services/chat.py` | `:27` | 网关：`vector_store.search` 映射；直连：`milvus_client().search` |
-| `services/documents.py` | `:716` | 直连直接 `return None`（provenance 继承只在网关路径实现） |
-| `services/documents.py` | `:357/:498` | **两条路径都**调用 `milvus_client()` 做 DDL |
-| `api/routes/ingest.py` | `:78` | 网关：`gateway_store.health()`；直连：不探测，默认可用 |
-| `core/object_store.py` | `:42/51/65/74/88/96` | 六个动词逐函数分支 |
+| 资源级授权（database / bucket 的 grants） | **有**，进 handler 前检查 | **无**，只查 scope |
+| 每请求指定 `?database=` / `?bucket=` | 有 | 无，只能用 store 的默认库 |
+| 展示层策略（字段隐藏、脱敏）、配额 | 有 | 无 |
+| 默认是否可用 | 默认开启 | 需要 `RAG_STORE_MCP_ENABLED=true`，否则 404 |
 
-### 1.2 由此产生的四个真实缺陷
+实测证据：用仅带 `rag:write` 的 member token 调 `/v1/vector/collections` 得到
+`403 insufficient_scope`（无授权），而同样 token 走 MCP 的 `collection_ensure`
+没有被授权层拦下（请求到达了 Milvus）。因此 **B 必须建立在 `/v1` 上**。
 
-1. **DDL 绕过边界**：`services/documents.py:357` 与 `:498` 无条件调用
-   `milvus_client()`。网关模式下仍需要本机能直连 Milvus（`MILVUS_URI`），
-   「网关替你保管凭据」的承诺不成立。
-2. **能力不等价**：`document_chunks()`、`has_collection()`、`describe()` 只有网关实现；
-   `_carry_over_provenance` 因此在直连下直接返回 `None`——同一文档重切后引用的页码会丢。
-3. **无模式抽象**：业务代码 import `clients.vector_store`（网关 SDK）或
-   `core.settings_store.milvus_client`（直连 SDK），两套客户端同时出现在同一函数里。
-4. **健康检查只覆盖一种模式**：`/api/ingest/targets` 只在网关模式探测 MinIO，
-   直连模式下永远显示「可用」，即使 MinIO 已经不可达。
-
-结论：现状不是「两种模式」，而是**两套并行的核心代码**，其中一套功能更弱。
+工作台现有的 `clients/gateway.py`（MCP 客户端）随之被新的 REST 客户端取代。
 
 ---
 
-## 2. 目标
+## 3. 两种模式 dev / oauth
 
-1. 业务层（`services/*`、`api/routes/*`）只调用一个**存储端口**，
-   不出现 `storage_mode()`、不 import 任何 SDK、不拼 Milvus filter。
-2. 两个实现（`DirectBackend`、`GatewayBackend`）满足**同一份契约测试**；
-   任何业务动词在两种模式下行为一致（尤其 `document_chunks`、`has_collection`、
-   provenance 继承）。
-3. 新增第三个实现时不需要改业务代码（例如将来 LightRAG 也走网关）。
-4. 「模式」成为设置页可切换的一项，立即生效（复用第 1 项的
-   `core/runtime_settings`，键 `storage.mode`）。
+两种模式只决定「怎么拿到 bearer token」，之后的调用完全相同。
+
+### 3.1 dev
+
+- token 来自 `RAG_STORE_DEV_TOKEN`，所有请求带同一张。
+- 无刷新、无过期，重启无需重新登录。
+- **实测坑**：dev 模式下 `/v1` 仍然做角色与资源授权，token 的 `subject` 是
+  `dev`，必须在 store 的 `users` 表里有一行 `role=admin`，否则所有资源路由
+  403（`milvus_database 'default'` 无读权限）。首次部署需要一次：
+
+  ```
+  POST /v1/users  {"subject":"dev","role":"admin"}
+  ```
+
+  该路由只查 `rag:admin` scope，不查资源授权，所以 dev token 可以完成这一步。
+
+### 3.2 oauth
+
+授权码 + PKCE（S256），store 当授权服务器；客户端由部署方预置，动态注册关闭。
+
+工作台作为**公开客户端**（`token_endpoint_auth_method=none`）：
+
+1. 浏览器跳到 `<store>/authorize?response_type=code&client_id=<wb>&redirect_uri=<wb>/api/auth/callback&code_challenge=...&code_challenge_method=S256&scope=rag:read rag:write`
+2. 用户在 store 的同意页登录（有用户时问用户名 + 密码；无用户时问管理员密码）
+3. 回跳 `<wb>/api/auth/callback?code=...`，工作台用 PKCE verifier 调 `/token`
+4. 保存 `access_token` / `refresh_token` / `expires_in`，之后每个请求带 bearer
+
+token 生命周期：
+
+- access token 默认 3600 秒（`RAG_STORE_TOKEN_TTL`）；
+- refresh token 默认 30 天，且**每次刷新轮换**，旧 refresh 立即失效（实测复用返回 400）；
+- 工作台在过期前 60 秒主动刷新；收到 401 时先刷新一次再重试原请求，仍失败则
+  标记「需要重新连接」并在 UI 上给出连接按钮。
+
+**实测坑（与 store 文档不一致）**：`docs/API.md` 说 oauth 模式下可用 dev token
+创建首个管理员，实测该 token 在 `/v1` 上是 401（oauth 模式不启用静态校验器）。
+可用路径是：`rag-store-seed-client --scope rag:admin` 预置一个 admin 客户端 →
+管理员密码同意 → 用它的 token 调 `POST /v1/users` 创建 `workbench` 账号。
+详见 `docs/RAG-STORE-ISSUES.md` I-1、I-2。
+
+### 3.3 TLS
+
+真实 store 用 `RAG_STORE_TLS=auto` 自带 CA。实测：不信任 CA 时
+`SSL certificate problem: unable to get local issuer certificate`；带 `--cacert`
+成功。
+
+- 工作台新增 `RAG_STORE_CA_CERT`，传给 `httpx` 的 `verify=`；
+- 浏览器访问同意页也要信任同一 CA，这属于部署步骤，不由工作台代劳；
+- `RAG_STORE_VERIFY_TLS=true|false` 只作为本机调试显式逃生口，默认 true。
 
 ---
 
-## 3. 端口设计
+## 4. 客户端与端口
 
-新增 `rag_workbench/core/storage/`，一个包，三个文件：
+### 4.1 REST 客户端
+
+新增 `rag_workbench/clients/rest.py`，唯一出口，基于 `httpx.Client`：
+
+```python
+class StoreClient:
+    def request(self, method, path, *, json=None, params=None, timeout=...) -> dict
+    def health(self) -> dict          # GET /v1/health
+    def liveness(self) -> dict        # GET /healthz（免 token）
+```
+
+职责，和今天的 MCP 客户端一一对应：
+
+- bearer 注入、401→刷新→重试一次、403/422/413/429/502 映射为
+  `StoreAuthError` / `StoreValidationError` / `StoreTooLarge` / `StoreRateLimited`
+  / `StoreUpstreamError`；
+- `x-request-id` 透传，出错时写进日志；
+- 429 的 `Retry-After` 计入异常，UI 可显示等待时间；
+- token 存取由 `clients/token_store.py` 负责，落在 `data/store-tokens.json`（0600，
+  git-ignored），**不写入 `app_settings`**，不进设置页。
+
+### 4.2 存储端口
+
+`core/storage/` 只保留一个实现：
 
 ```
 core/storage/
-  __init__.py      # backend() 选择器 + 公开动词（业务层只 import 这个）
-  base.py          # Protocol：ObjectPort / VectorPort / StorageBackend
-  direct.py        # DirectBackend：MinIO SDK + pymilvus
-  gateway.py       # GatewayBackend：clients/object_store + clients/vector_store
+  __init__.py     # objects() / vectors() / graphs()，全部走 REST
+  objects.py      # 对象：ensure_bucket / put / get / stat / list / remove / presign
+  vectors.py      # 集合：ensure / describe / search / upsert / document_chunks / delete / drop
+  graphs.py       # 图：upsert nodes/edges、读节点/邻居/子图、删除
 ```
 
-### 3.1 契约（`base.py`）
+业务层只调端口，不出现 `storage_mode()`，也不 import 任何 SDK。与今天相比，
+`core/object_store.py` 的六处分支、`services/{embedding,chat,documents}.py` 里的
+`milvus_client()` / `vector_store` 双路径全部消失。
 
-两个 Protocol，动词与现有调用一一对应，**不新增语义**：
+### 4.3 调用形态对照
 
-```python
-class ObjectPort(Protocol):
-    def ensure_bucket(self, bucket: str) -> str: ...
-    def put_bytes(self, data: bytes, key: str, content_type: str,
-                  bucket: str) -> str: ...
-    def put_file(self, path: str, key: str, content_type: str, bucket: str) -> str: ...
-    def get_bytes(self, key: str, bucket: str) -> bytes: ...
-    def remove(self, key: str, bucket: str) -> None: ...
-    def health(self) -> dict: ...          # {status, endpoint, buckets, error}
+| 今天的调用 | 改成 |
+|---|---|
+| `vector_store.upsert_chunks(...)` / 直连 `client.insert` | `vectors.upsert(...)` → `PUT /v1/vector/collections/{c}/documents/{d}/chunks` |
+| `vector_store.search` / 直连 `client.search` | `POST /v1/vector/chunks/search` |
+| `vector_store.document_chunks` | `GET .../documents/{d}/chunks` |
+| `vector_store.has_collection` | `GET /v1/vector/collections/{c}`，404→False |
+| `ensure_collection` 的 DDL（含直连分支） | `POST /v1/vector/collections`，幂等，维度不符 422 |
+| `object_store.put_bytes` 等 | `PUT /v1/objects/{key}?bucket=`，超内联上限自动改走 `/presign` |
+| `settings_store.probe()` | `GET /v1/health`（store 会报每个后端状态） |
 
-class VectorPort(Protocol):
-    def ensure_collection(self, collection: str, dimension: int) -> dict: ...
-    def has_collection(self, collection: str) -> bool: ...
-    def upsert_chunks(self, collection: str, document_id: str, chunks: list[str],
-                      vectors: list[list[float]], *, doc_name: str = "",
-                      embedding_model: str = "", replace: bool = False,
-                      title: str = "", url: str = "",
-                      provenance: list[dict] | None = None) -> dict: ...
-    def delete_document(self, collection: str, document_id: str) -> dict: ...
-    def search(self, collection: str, vector: list[float], top_k: int) -> list[dict]: ...
-    def document_chunks(self, collection: str, document_id: str) -> list[dict]: ...
-    def drop_collection(self, collection: str) -> dict: ...
-    def health(self) -> dict: ...
-```
-
-**返回值统一**为 camelCase 无关的普通 dict，字段取现有网关
-`RetrievedChunk` 的形状（`chunk_id/document_id/content/title/url/page/
-chunk_index/score/metadata`）。直连实现负责把 Milvus 的
-`hit["entity"]` 映射到这个形状——今天 `chat.retrieve()` 的直连分支
-（`{id, score, **entity}`）就是一版临时映射，只是与网关版字段名不同。
-
-### 3.2 选择器（`__init__.py`）
-
-```python
-def backend() -> StorageBackend:
-    mode = runtime_settings.storage_mode()      # 设置页可切，默认 .env
-    return _gateway() if mode == "gateway" else _direct()
-```
-
-- `backend()` 每次调用都读一次模式（`runtime_settings` 有缓存，开销是一次属性读取），
-  所以设置页切换**立即生效**，无需重启。
-- 业务层只写 `from rag_workbench.core.storage import backend`，然后
-  `backend().vectors.search(...)` / `backend().objects.put_bytes(...)`。
-- `client()`（只在直连使用的裸 SDK 出口）随 `core/object_store.py` 一并删除：
-  现在只有 `core/object_store.client()` 一处，调用方是 0。
+`/api/storage/*` 页面从「编辑 Milvus/MinIO 地址」变成「store 连接状态」：
+base URL、认证模式、token 状态、`/healthz` 与 `/v1/health` 两个探针。端点本身不再
+由工作台配置。
 
 ---
 
-## 4. 迁移清单（改动点 → 目标）
+## 5. LightRAG 走 store（方案 B 的核心）
 
-| 现在 | 改成 |
-|---|---|
-| `core/object_store.py` 六个 `if storage_mode()` | **删除**，动词移入 `direct.py` / `gateway.py`；业务 import 改 `core.storage` |
-| `clients/object_store.py`、`clients/vector_store.py` | 只作为 `gateway.py` 的内部实现保留（`clients/` 仍是「网关适配层」，不再被业务直接 import） |
-| `services/embedding.py:100` | `backend().vectors.upsert_chunks(...)` |
-| `services/embedding.py:151` | `backend().vectors.delete_document(...)` |
-| `services/chat.py:27` | `backend().vectors.search(...)`；删除 `_retrieve_via_gateway` 的字段映射（移入 `gateway.py`） |
-| `services/documents.py:357/:498` 无条件的 `milvus_client()` DDL | `backend().vectors.ensure_collection(...)`，两条模式都走端口 |
-| `services/documents.py:716` 的 `!= "gateway"` 早退 | 删除；`document_chunks()` 在 `DirectBackend` 里用 `query(expr=...)` 实现 |
-| `api/routes/ingest.py:78` 的网关探测 | `backend().objects.health()`，两种模式同一份探测 |
-| `core/settings_store.milvus_client/minio_client` | 保留，但只被 `direct.py` 使用（直连实现的取数函数） |
+LightRAG 的存储是它自己的接口：三种向量命名空间 + 一个图存储。做法是实现两个
+自定义类并注册进 `lightrag.kg.STORAGES`（已验证：值写绝对模块路径可以加载），
+再把 `LIGHTRAG_VECTOR_STORAGE` / `LIGHTRAG_GRAPH_STORAGE` 指过去。
 
-业务层最终不出现：`storage_mode()`（除 `core/storage/__init__.py`）、`milvus_client`、
-`minio_client`、`pymilvus`、`minio`、`clients.vector_store`、`clients.object_store`。
-
-### 4.1 有意的行为变化
-
-| 变化 | 原因 |
-|---|---|
-| 网关模式不再需要 `MILVUS_URI` | DDL 走 `ensure_collection` 端口；这是「网关保管凭据」的本意 |
-| 直连模式获得 provenance 继承 | `document_chunks()` 两个实现都有 |
-| 直连模式 `/api/ingest/targets` 会真正探测 MinIO | 同一份 `health()` |
-| 直连模式 `has_collection` 不再依赖 `describe()` 抛错 | 实现里用 `has_collection()` |
-
-这些都是**修正**，但会改变可观察行为，测试要相应更新（见第 5 节）。
-
----
-
-## 5. 测试策略：一份契约，两个实现
-
-新增 `tests/test_storage_contract.py`：用参数化把同一组断言跑两遍。
-
-```python
-@pytest.fixture(params=["direct", "gateway"], ...)
-def backend(request, ...):   # direct 用 fake pymilvus/minio；gateway 用 FakeSession
+```
+rag_workbench/clients/lightrag_store/
+  __init__.py
+  vector.py    # RestVectorStorage(BaseVectorStorage)：命名空间 → store 集合
+  graph.py     # RestGraphStorage(BaseGraphStorage)：节点/边 → /v1/graph/*
+  registry.py  # 把两个类名注册进 lightrag.kg.STORAGES
 ```
 
-断言（两个实现都必须通过）：
+### 5.1 图存储：路由能对上，边语义要以 LightRAG 为准
 
-- `ensure_collection` 幂等；维度不一致时抛错；
-- `upsert_chunks(replace=False)` 追加、`replace=True` 截断尾部；
-- `document_chunks` 按 `chunk_index` 升序、保留 `page/section`；
-- `search` 返回统一字段、`top_k` 生效；
-- `has_collection` 对不存在的集合返回 `False`（不抛）；
-- `delete_document` 只删指定 `document_id`；
-- `health()` 在服务不可达时返回 `status="error"` 而不是抛。
+store 的图 schema 就是 LightRAG 的（`entity_id`、`:DIRECTED`、`description` /
+`keywords` / `weight` / `source_id`，未知属性走 `extra`），路由也能对上：
 
-另外三条回归钉子：
+| LightRAG | store |
+|---|---|
+| `upsert_node` | `POST /v1/graph/nodes`（批量 merge，适配器攒批） |
+| `upsert_edge` | `POST /v1/graph/edges`（批量 merge） |
+| `get_node` / `has_node` | `GET /v1/graph/nodes/{id}`，404 → False |
+| `get_node_edges` / `node_degree` | `GET .../nodes/{id}/neighbors`（`direction=both`） |
+| `delete_node` | `DELETE /v1/graph/nodes/{id}`（DETACH） |
+| `get_knowledge_graph` | `GET .../nodes/{id}/subgraph` |
+| `search_labels` | `GET /v1/graph/search?q=` |
+| `get_all_labels` | `GET /v1/graph/nodes` 翻页（`limit≤1000` + cursor） |
 
-1. **网关模式无需直连凭据**：`MILVUS_URI` 置空后 ingest 仍能创建集合（fake 网关）。
-2. **直连模式保留引用页码**：重切后 `_carry_over_provenance` 仍能按文本命中。
-3. **模式热切换**：写 `app_settings["storage.mode"]` 后，下一次 `backend()` 返回另一实现。
+**边是无向的，这是 LightRAG 的语义，store 必须对齐。** 依据：内存图是
+`nx.Graph()`（`networkx_impl.py:200`），关系对在合并前先 `tuple(sorted(...))`
+（`operate.py:4089`），Neo4j 侧写、读、删、度数全部用无向模式
+（`neo4j_impl.py:1390`、`:883`、`:1933`、`:745`）。`src_id` / `tgt_id` 只是两个端点
+的名字，不表示方向。
 
-现有测试里 `monkeypatch.setattr(x, "storage_mode", ...)` 的写法要改成
-`monkeypatch.setattr(storage, "backend", lambda: FakeBackend(...))`，涉及
-`tests/test_mcp_clients.py`、`tests/test_chunksets.py`、`tests/test_engine_isolation.py`
-（预计 3 个文件、约 10 处）。
+store 现在是有向 `MERGE (a)-[:DIRECTED]->(b)`。接上去的后果不是「边数翻倍」
+（LightRAG 每对只写一次），而是：
+
+- `get_edge(b, a)` 在无向实现下能命中 `(a, b)`，在有向 store 下落空；
+- 反向邻居查不到；
+- `node_degree` 的计数口径与 LightRAG 期望不同。
+
+按「以 LightRAG 为准」，这属于 store 需要改的接口，不是适配器的责任：
+需求见 `docs/RAG-STORE-REQUIREMENTS.md` **G1**（推荐 G1-A：改成无向 MERGE）。
+适配器不做端点排序的绕过 —— 那会让 store 里存的边人为带一个字典序方向。
+
+其余两处缺口同样记在需求文档：
+
+1. **`remove_edges` 没有 REST 路由**（store 的 `delete_edge` 未暴露），删文档会在
+   图里留下孤儿边 → 需求 **G2**。
+2. **没有按 id 批量读节点/关系**：LightRAG 检索后要
+   `get_nodes_batch(40)`、`node_degrees_batch(40)`、`get_edges_batch(40)`，
+   逐个 GET 约 80–120 次往返 → 需求 **G3**。
+
+`get_popular_labels` 没有按度数排序的视图，适配器用「节点分页 + 边分页」自算
+（O(E)）并缓存；这一条不阻塞，未列入 store 需求。
+
+另外，store 的 workspace 由它自己的 `NEO4J_WORKSPACE` 决定，**不是每请求参数**。
+工作台现在按 `Targets.neo4j_workspace` 区分引擎；改成走 store 后所有引擎写同一张
+图，`EnginePool` key 里的 workspace 维度随之失去意义。工作台接受这一点。
+
+### 5.2 向量存储：等 store 支持 LightRAG 的行结构
+
+LightRAG 的三个向量命名空间各自需要一组固定字段
+（`lightrag.py:2317-2333`）：
+
+| 命名空间 | 必需字段 | id 形态 |
+|---|---|---|
+| entities | `id`, `vector`, `created_at`, `entity_name`, `source_id`, `content`, `file_path` | `ent-<md5>` |
+| relationships | `id`, `vector`, `created_at`, `src_id`, `tgt_id`, `source_id`, `content`, `file_path` | `rel-<md5>` |
+| chunks | `id`, `vector`, `created_at`, `full_doc_id`, `content`, `file_path` | LightRAG chunk id |
+
+store 现在的集合 schema 写死为
+`id/doc_id/doc_name/chunk_index/content/vector/title/url/page/metadata`，
+`enable_dynamic_field=False`，`metadata` 由 store 自己填，且 `id` 被强制写成
+`<document_id>-<index>`。
+
+**以 LightRAG 为准，这里不做「借列」映射。** 把 `entity_name` 塞进 `title`、
+把 `created_at` 塞进 `page` 之类的做法会让 LightRAG 的语义依赖 store 某天可能收紧
+的列含义（`page` 是页码、`title` 是标题），属于把上游行为绑定在巧合上。适配器也
+无法在有损映射上保证 `get_by_id` / `get_vectors_by_ids` 的正确性。
+
+因此向量侧是 **store 的前置依赖**，需求见
+`docs/RAG-STORE-REQUIREMENTS.md` **V1 / V2 / V3**：
+
+- **V1**：建集合时允许调用方给 `fields` 与 `id_mode: "caller"`，并提供按行写入
+  （`PUT .../rows`，每行自带 `id`）；chunk 接口保持不变，两种形态并存。
+- **V2**：按字段过滤删除（`where: {any_of: [{src_id}, {tgt_id}]}`），对应
+  `delete_entity_relation`；按 id 删除对应 `delete_entity`。
+- **V3**：检索接受 `radius` 与 `output_fields`，返回 `distance`。
+
+在这三项就绪前，工作台的 LightRAG 引擎**不能**接 store，继续直连 Milvus —— 这是
+迁移顺序里唯一允许的例外，见第 6 节第 5 步的前置条件。
+
+换到 B 后**已有 LightRAG 向量必须重建**（旧集合是 LightRAG 自己的 schema），
+图数据可以保留（schema 相同），但需要按 G1/G2 的语义重新校验一遍。
+
+### 5.3 保留在本地的部分
+
+- LightRAG 的 KV 存储与 doc-status（默认 `JsonKVStorage` / `JsonDocStatusStorage`）
+  仍在 `data/lightrag/<workspace>/` 下，是 LightRAG 自己的工作目录，不经 store；
+- 嵌入仍由工作台的 `model_registry` 完成，store 只收向量。
+
+这两点写进文档是为了避免「只经 store」被误解成「连 LLM 也经 store」。
 
 ---
 
 ## 6. 迁移顺序（每步可独立提交、可回滚）
 
-1. 加 `core/storage/`（端口 + 两个实现），业务不动；契约测试先跑通。
-2. 把 `services/embedding.py`、`chat.py` 切到端口。
-3. 把 `services/documents.py` 切到端口（含两处 DDL 与 provenance）。
-4. 把 `api/routes/ingest.py` 的健康探测切到端口。
-5. 删除 `core/object_store.py` 里的分支，改薄为对端口的 re-export（或直接删除、改 import）。
-6. 设置页加「存储模式」单选（`storage.mode`），`.env.example` 同步。
-7. 更新第 5 节的测试。
+1. 新增 `clients/rest.py` + `clients/token_store.py` + 单元测试（`httpx.MockTransport`），业务不动。
+2. 新增 `core/storage/{objects,vectors,graphs}.py`，业务仍走旧路径；契约测试跑通。
+3. 切换 `services/{embedding,chat,documents}.py` 到端口；删除 `core/object_store.py` 的分支。
+4. 切换 `/api/storage/*` 与 ingest 的目标探测到 `/v1/health`。
+5. 实现 `lightrag_store/` 的两个类 + 注册，`ingest` 改用它们；做一次真机重建验证。
+   **前置条件**：store 的 G1 / G2 / V1 / V2 已上线（`docs/RAG-STORE-REQUIREMENTS.md`）。
+   在此之前，LightRAG 引擎继续直连 Milvus / Neo4j，其余部分已可走 store。
+6. 删除 MCP 客户端 `clients/gateway.py`、直连 SDK 客户端、`RAG_STORE_STORAGE_MODE`；
+   更新 `.env.example`、两份 README、AGENTS.md。
+7. 设置页新增「store 连接」组（mode / base URL / CA / 连接状态），`app_settings`
+   只存非敏感项。
 
-第 1、2 步之间应用仍走老代码，风险最低。
+第 1–2 步之间应用仍走旧代码，风险最低；第 5 步需要一次性重建向量，单独发布。
 
 ---
 
-## 7. 「模式」放哪里
+## 7. 测试
 
-| 值 | 来源 | 说明 |
+- **REST 客户端**：`httpx.MockTransport` 覆盖 401→刷新→重试、403、413、429
+  （含 `Retry-After`）、502、超时；token 轮换后旧 refresh 被拒。
+- **端口契约**：对象/向量/图三组动词用 fake store，断言请求路径、查询参数
+  （`?bucket=` / `?database=`）、返回映射。
+- **LightRAG 适配器**：用 fake store 跑 entities/relationships/chunks 三个命名空间的
+  upsert→query→delete 往返，断言行字段原样往返、`id` 由调用方决定；断言
+  `delete_entity_relation` 发出的是 `src_id/tgt_id` 过滤删除而不是逐条读。
+- **模式**：dev 模式下缺 `users` 行时给出可操作的错误；oauth 模式下无 token 时
+  返回「需要连接」而不是 401 循环。
+- 不引入对真实 store 的依赖；live 验证按仓库惯例人工做一次。
+
+---
+
+## 8. 风险
+
+| 风险 | 影响 | 应对 |
 |---|---|---|
-| `RAG_STORE_STORAGE_MODE` | `.env` | 首次启动默认值，部署级 |
-| `storage.mode` | `app_settings` | 设置页切换，覆盖 `.env` |
-
-沿用第 1 项 `core/runtime_settings` 的优先级（设置页 > `.env`），新增
-`runtime_settings.storage_mode()`。切换时给出警告：**同一批文档在两种模式下写的是
-同一组 Milvus 集合与 MinIO 桶**（只有传输路径不同），因此切换不需要重建索引；
-但如果网关与工作台指向的 Milvus/MinIO 不是同一实例，数据会出现「两种视图」。
-
----
-
-## 8. 明确不解决：LightRAG 的存储
-
-LightRAG 目前直连 `MILVUS_URI` / `NEO4J_URI`（`services/lightrag_engine.py` 通过
-`LIGHTRAG_VECTOR_STORAGE=MilvusVectorDBStorage`、`LIGHTRAG_GRAPH_STORAGE=Neo4JStorage`）。
-它**不受本方案影响**，原因：
-
-- LightRAG 的 storage 是它自己的接口（8 个向量方法 + 18 个图方法），不是本方案的
-  `VectorPort`；
-- 网关目前的向量面是 chunk 模式（`id/doc_id/content/…`），没有 LightRAG 需要的
-  `entity_name/src_id/tgt_id/source_id/file_path`；图谱面虽然支持批量 upsert，但边是
-  有向 `DIRECTED`，LightRAG 用无向。
-
-若将来要让 LightRAG 也经网关：在 `rag_workbench/clients/` 实现
-`BaseVectorStorage`/`BaseGraphStorage` 的网关版，注册进 `lightrag.kg.STORAGES`，
-并把 `LIGHTRAG_VECTOR_STORAGE` 换成类名。这需要 rag-store 先提供「自定义 schema 建集合、
-按 id 批量 upsert、向量检索返回 LightRAG 字段、按 entity/relation 删除」——
-**等 rag-store 新版接口稳定后再单独立项**，不在本方案内。
+| **store 未提供 V1（自定义字段 + 自定 id）** | LightRAG 的向量无处存放 | **阻塞**：V1 就绪前 LightRAG 引擎继续直连 Milvus |
+| **store 边语义仍为有向（G1）** | `get_edge(b,a)` 落空、反向邻居缺失、度数口径不同 | **阻塞**：store 改无向（G1-A）或加 `undirected`（G1-B） |
+| **无删边路由（G2）** | 删文档留下孤儿边 | **阻塞**：store 补 `DELETE /v1/graph/edges` |
+| 无过滤删除（V2） | 删实体时旧关系向量残留 | **阻塞**：store 补 `where` 过滤删除 |
+| 无批量读（G3） | 每次检索约 80–120 次往返 | 可后补：适配器缓存 + 受限并发；补齐前功能正确但慢 |
+| `radius` / `output_fields` 未支持（V3） | 相似度阈值不生效、返回字段不全 | 可后补：适配器在客户端过滤、缺字段时退化为默认 |
+| workspace 固定 | 多 workspace 隔离丢失 | 文档写明；工作台接受单 workspace |
+| 换 B 需重建向量 | 一次性成本 | 单独发布，保留旧集合直到重建完成 |
+| oauth 首次配置复杂 | 部署门槛 | 在设置页给出分步提示与 `seed-client` 命令 |
 
 ---
 
-## 9. 风险与取舍
+## 9. 需要确认
 
-| 风险 | 缓解 |
-|---|---|
-| 迁移期两套入口并存，可能漏改 | 第 5 节的契约测试 + 第 4 节清单逐项勾销；`grep -rn "storage_mode()" rag_workbench/` 只剩 `core/storage/` 一处 |
-| 直连实现要补齐 `document_chunks`，Milvus `query` 的 expression 与分页需实测 | 先写实现 + 契约测试，live 验证一次（Milvus 真机） |
-| 字段映射（Milvus `entity` ↔ `RetrievedChunk`）有细微差异（`score` 是距离还是相似度） | 契约测试断言字段存在与排序，不断言绝对值；映射写在 `direct.py` 一处 |
-| 模式切换造成「两套视图」 | 设置页切换时提示，且 `/api/ingest/targets` 显示实际连到的主机 |
-
-**工作量估计**：新增约 400 行（端口 + 两实现），业务改动约 15 个函数，
-测试约 300 行。按第 6 节顺序约 3–4 次提交。
-
----
-
-## 10. 需要你确认的三个问题
-
-1. **端口形状**：接受 `backend().vectors.xxx` / `backend().objects.xxx` 这种分组，
-   还是希望一个扁平 `storage.search(...)`？
-2. **网关模式是否允许不再配置 `MILVUS_URI`**：本方案会让网关模式的 DDL 也走网关，
-   这意味着**没有直连凭据也能工作**。你希望保留「网关模式下也能直连」的逃生口吗？
-   （保留的话，DDL 就仍需两套实现，等于本方案目标打折。）
-3. **直连模式的 `document_chunks` 用 Milvus `query` 实现**：需要一次真机验证。
-   如果 rag-store 更新期间 Milvus 不可用，我先把契约测试与 fake 跑通，
-   真机验证放到 store 稳定之后，可以吗？
+1. **store 需求的优先级**：`docs/RAG-STORE-REQUIREMENTS.md` 第 6 节给了「最小可上线
+   集合」= V1 + G1 + G2 + V2。是否按这个顺序推进？
+2. **G1 的形式**：改 store 为无向 MERGE（G1-A），还是保留有向 + `undirected` 参数
+   （G1-B）？（我建议 G1-A，少一个容易忘传的参数。）
+3. **V1 的形式**：扩展 chunk 集合接口（方案 A），还是另开一套通用向量表接口
+   （方案 B）？（我建议 A，避免两套路由与两套授权。）
+4. **过渡期**：store 的需求落地前，工作台先做「非 LightRAG 部分走 store、LightRAG
+   继续直连」，还是整体等 store？
+5. **workspace 只剩一个**：接受吗？
+6. **oauth 的工作台账号**：建议 `role=admin`（member 无法预签名、有 200 次/小时的
+   配额、且每次必须显式指定 database）。确认用 admin？
