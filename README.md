@@ -310,8 +310,7 @@ float32 传输；对象超过内联上限时自动改为预签名直传/直取�
 
 注意两点边界：工作台对网关**只使用 MCP**（`/mcp/vector`、`/mcp/object`），
 `/v1` 仅供联调与工具使用；而 LightRAG 的向量与图谱**不经网关**，它直连
-`MILVUS_URI` / `NEO4J_URI`。鉴权、校验、审计与指标的完整说明见
-[`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md)。
+`MILVUS_URI` / `NEO4J_URI`。
 
 接口契约见 `rag-store` 仓库的 `README.md` 与 `docs/API.md`。
 
@@ -319,8 +318,6 @@ float32 传输；对象超过内联上限时自动改为预签名直传/直取�
 
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md)：以 docx 为例，从解析、切片、
   问答对、向量化、Milvus 写入，到 LightRAG 抽取实体关系并写入 Neo4j 的完整链路。
-- [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md)：与存储网关的交互
-  方式、鉴权与 scope、数据校验与隔离、数据管理、两侧日志与已知缺口。
 - [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md)：存储后端的**规划**方案——只经
   rag-store、dev / oauth 两档认证、LightRAG 如何接入。**尚未实现**，现状仍按上面的
   两处边界工作。

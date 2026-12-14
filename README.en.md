@@ -323,14 +323,13 @@ The workbench reads only the connection values from its own `.env` (`RAG_STORE_P
 
 The application side lives in `rag_workbench/clients/`: `gateway.py` owns sessions, auth and error classification; `vector_store.py` / `object_store.py` expose the same verbs the direct path did. Vectors travel as base64 float32, and objects above the inline limit switch to a presigned upload/download automatically.
 
-Two boundaries are worth stating: the workbench talks to the gateway over **MCP only** (`/mcp/vector`, `/mcp/object`) and never calls `/v1`, while LightRAG's vectors and graph **bypass the gateway** entirely — it connects to `MILVUS_URI` / `NEO4J_URI` directly. Auth, validation, audit and metrics are documented in [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md).
+Two boundaries are worth stating: the workbench talks to the gateway over **MCP only** (`/mcp/vector`, `/mcp/object`) and never calls `/v1`, while LightRAG's vectors and graph **bypass the gateway** entirely — it connects to `MILVUS_URI` / `NEO4J_URI` directly.
 
 The tool list, `/v1` routes, auth flow and error semantics live in that repository's `README.md` and `INTERFACE.md`.
 
 ## Data-flow documents
 
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) (Chinese): one docx end to end — parsing, chunking, QA pairs, embedding, Milvus writes, and LightRAG's entity/relation extraction into Neo4j.
-- [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md) (Chinese): how the workbench talks to the gateway — auth and scopes, validation and isolation, data management, logging on both sides, and the known gaps.
 - [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md) (Chinese): the **planned** storage backend — rag-store only, `dev`/`oauth` auth, and how LightRAG would attach. **Not implemented**; the two boundaries above still describe the current code.
 - [`docs/RAG-STORE-REQUIREMENTS.md`](docs/RAG-STORE-REQUIREMENTS.md) (Chinese): the interface changes the workbench needs from rag-store to carry LightRAG's storage contracts (G1–G3, V1–V3).
 - [`docs/RAG-STORE-ISSUES.md`](docs/RAG-STORE-ISSUES.md) (Chinese): measured rag-store problems — OAuth bootstrap, edge semantics, MCP-vs-REST authorization gaps.
