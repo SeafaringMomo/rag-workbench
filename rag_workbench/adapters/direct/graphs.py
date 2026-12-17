@@ -15,7 +15,7 @@ import logging
 from typing import Callable
 
 from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode
+from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
 
 logger = logging.getLogger(__name__)
 
@@ -187,17 +187,28 @@ class DirectGraphAdapter:
         return self._run(work)
 
     def search(self, query: str, limit: int = 30) -> list[str]:
-        label = self._quoted_label()
+        """Entity ids matching `query`."""
+        return self.search_page(query, limit=limit).hits
 
-        async def work():
+    def search_page(self, query: str, limit: int = 30) -> GraphSearchResult:
+        """One row over the limit is fetched only to learn whether more matched.
+
+        `LIMIT limit + 1` mirrors the store's own approach, so both backends
+        report `truncated` on the same condition.
+        """
+        label = self._quoted_label()
+        wanted = max(1, int(limit))
+
+        async def work() -> GraphSearchResult:
             driver = self._driver_factory()
             async with driver.session(database=self._database) as session:
                 result = await session.run(
                     f"MATCH (n:{label}) "
                     f"WHERE n.entity_id CONTAINS $q OR n.description CONTAINS $q "
-                    f"RETURN n.entity_id AS id LIMIT $limit",
-                    q=query, limit=int(limit))
-                return [record["id"] async for record in result]
+                    f"RETURN n.entity_id AS id ORDER BY id LIMIT $limit",
+                    q=query, limit=wanted + 1)
+                ids = [record["id"] async for record in result]
+            return GraphSearchResult(hits=ids[:wanted], truncated=len(ids) > wanted)
 
         return self._run(work)
 

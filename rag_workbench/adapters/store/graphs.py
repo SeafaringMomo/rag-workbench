@@ -11,7 +11,7 @@ import logging
 
 from rag_workbench.adapters.store.client import StoreClient
 from rag_workbench.ports.errors import UpstreamError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode
+from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
 
 logger = logging.getLogger(__name__)
 
@@ -91,17 +91,23 @@ class StoreGraphAdapter:
             raise
 
     def search(self, query: str, limit: int = 30) -> list[str]:
-        """Entity ids matching `query`.
+        """Entity ids matching `query`, in the store's own order."""
+        return self.search_page(query, limit=limit).hits
 
-        The gateway answers `{"hits": [{"entity_id", "score", ...}], "total"}`;
-        only the ids are returned because `GraphPort.search` is what LightRAG's
-        `search_labels` needs, and it works on names.
+    def search_page(self, query: str, limit: int = 30) -> GraphSearchResult:
+        """The gateway answers `hits[]` plus a `truncated` flag.
+
+        Only the ids are kept: `GraphPort.search` is what LightRAG's
+        `search_labels` needs, and it works on names. `truncated` is carried
+        because the store's `total` is the returned count, so it cannot say
+        whether more matched.
         """
         payload = self._client.request("GET", "/v1/graph/search",
                                        params={"q": query, "limit": limit})
-        return [str(hit.get("entity_id") or "")
-                for hit in payload.get("hits", [])
-                if hit.get("entity_id")]
+        return GraphSearchResult(
+            hits=[str(hit.get("entity_id") or "")
+                  for hit in payload.get("hits", []) if hit.get("entity_id")],
+            truncated=bool(payload.get("truncated", False)))
 
     def delete_node(self, entity_id: str) -> bool:
         try:

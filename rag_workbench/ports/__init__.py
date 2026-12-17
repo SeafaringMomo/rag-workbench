@@ -8,7 +8,8 @@ from __future__ import annotations
 from typing import Protocol, runtime_checkable
 
 from rag_workbench.ports import errors, validate
-from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphPort
+from rag_workbench.ports.graphs import (GraphEdge, GraphNode, GraphPort,
+                                        GraphSearchResult)
 from rag_workbench.ports.kv import KVPort
 from rag_workbench.ports.objects import ObjectInfo, ObjectPort, ObjectRef, ObjectStat
 from rag_workbench.ports.vectors import VectorHit, VectorPort, VectorRow
@@ -33,7 +34,7 @@ class StorageRuntime(Protocol):
 
 __all__ = [
     "errors", "validate",
-    "GraphEdge", "GraphNode", "GraphPort",
+    "GraphEdge", "GraphNode", "GraphPort", "GraphSearchResult",
     "KVPort",
     "ObjectInfo", "ObjectPort", "ObjectRef", "ObjectStat",
     "StorageRuntime", "VectorHit", "VectorPort", "VectorRow",

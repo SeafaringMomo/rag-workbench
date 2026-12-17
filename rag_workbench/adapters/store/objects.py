@@ -101,20 +101,23 @@ class StoreObjectAdapter:
             return response.content
 
     def stat(self, ref: ObjectRef) -> ObjectStat:
-        """Size and type for one object.
+        """Metadata for one object, read from the response headers.
 
-        `HEAD` is the cheap answer, but as of rag-store 0.2.0 it echoes the
-        *JSON envelope's* content-length rather than the object's size, so its
-        headers are useless for this. The object is small enough to read here
-        only because callers use `stat` for objects they will read next; a
-        caller that only needs existence can use `list` instead.
+        `HEAD` answers `Content-Length` (the object's size), `Content-Type`,
+        `ETag`, `Last-Modified` and `X-Object-Bucket`/`X-Object-Key`, with no
+        body. It does not build the inline payload, so it works for an object
+        above `RAG_STORE_MAX_INLINE_KB` -- the case where reading the bytes
+        would answer 413.
         """
         bucket = self._bucket(ref.bucket)
-        body = self._client.request("GET", self._path(ref.key),
-                                    params={"bucket": bucket})
-        return ObjectStat(bucket=bucket, key=ref.key,
-                          size=int(body.get("size") or 0),
-                          content_type=body.get("content_type") or "")
+        _, headers = self._client.request_with_headers(
+            "HEAD", self._path(ref.key), params={"bucket": bucket})
+        lowered = {name.lower(): value for name, value in headers.items()}
+        return ObjectStat(
+            bucket=lowered.get("x-object-bucket") or bucket,
+            key=lowered.get("x-object-key") or ref.key,
+            size=int(lowered.get("content-length") or 0),
+            content_type=lowered.get("content-type") or "")
 
     def list(self, bucket: str, prefix: str = "",
              limit: int = 200) -> list[ObjectInfo]:

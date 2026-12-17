@@ -218,3 +218,30 @@ def test_delete_node_reports_whether_it_existed(graph_adapter) -> None:
 def test_search_returns_entity_ids_from_the_hits_list(graph_adapter) -> None:
     """The gateway answers `hits[]`, not a bare `entities` list."""
     assert graph_adapter.search("A") == ["A", "B"]
+
+
+def test_search_page_carries_the_truncated_flag() -> None:
+    """`total` equals `len(hits)`, so only `truncated` says there are more."""
+    def handler(request):
+        return httpx.Response(200, json={
+            "workspace": "base", "query": "A", "total": 1, "truncated": True,
+            "hits": [{"entity_id": "A", "score": 1.0, "entity_type": "t"}]})
+
+    adapter = StoreGraphAdapter(client=make_client(handler))
+
+    page = adapter.search_page("A", limit=1)
+
+    assert page.hits == ["A"]
+    assert page.truncated is True
+
+
+def test_search_page_reports_a_complete_answer() -> None:
+    def handler(request):
+        return httpx.Response(200, json={
+            "workspace": "base", "query": "A", "total": 2, "truncated": False,
+            "hits": [{"entity_id": "A", "score": 1.0}, {"entity_id": "B", "score": 0.5}]})
+
+    page = StoreGraphAdapter(client=make_client(handler)).search_page("A")
+
+    assert page.hits == ["A", "B"]
+    assert page.truncated is False

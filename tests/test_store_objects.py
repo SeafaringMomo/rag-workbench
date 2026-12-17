@@ -30,8 +30,13 @@ def adapter(calls):
             return httpx.Response(200, json={"bucket": "b1", "key": "k",
                                              "size": 3, "etag": "e"})
         if request.method == "HEAD":
-            return httpx.Response(200, json={"size": 3,
-                                             "content_type": "text/plain"})
+            # Real HEAD: metadata in headers, no body. `Content-Length` is the
+            # object's size, not the envelope's.
+            return httpx.Response(200, headers={
+                "content-length": "3", "content-type": "text/plain",
+                "etag": '"abc"', "x-object-bucket": "b1", "x-object-key": "k",
+                "last-modified": "Thu, 17 Dec 2026 08:40:00 GMT"},
+                content=b"")
         if request.method == "GET" and "/objects?" in url:
             return httpx.Response(200, json={"bucket": "b1", "count": 2,
                                              "objects": [{"key": "k", "size": 3},
@@ -137,16 +142,17 @@ def test_a_404_still_raises_for_a_missing_object() -> None:
     assert exc.value.status == 404
 
 
-def test_stat_reports_the_object_size_not_the_envelope(adapter, calls) -> None:
-    """rag-store's HEAD echoes the JSON envelope's length, not the object's.
-
-    The adapter therefore reads the metadata with GET; the returned size must be
-    the object's, which is what callers compare against.
-    """
+def test_stat_reads_the_object_size_from_headers(adapter, calls) -> None:
+    """HEAD answers with the object's own size, which is what callers compare."""
     stat = adapter.stat(ObjectRef("b1", "k"))
 
     assert (stat.key, stat.size, stat.content_type) == ("k", 3, "text/plain")
-    assert calls[-1][0] == "GET"
+    assert calls[-1][0] == "HEAD"
+
+
+def test_stat_reports_the_bucket_the_gateway_answered_for(adapter) -> None:
+    """The response names the bucket it resolved, which may differ from ours."""
+    assert adapter.stat(ObjectRef("b1", "k")).bucket == "b1"
 
 
 def test_list_returns_object_info(adapter) -> None:

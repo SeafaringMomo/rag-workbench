@@ -86,6 +86,10 @@ class FakeDriver:
             for key in [k for k in self.edges if params["id"] in k]:
                 self.edges.pop(key, None)
             return [{"removed": 1}] if existed else []
+        if "CONTAINS $q" in query:
+            matched = [{"id": name} for name in sorted(self.nodes)
+                       if params["q"] in name]
+            return matched[:params["limit"]]
         return []
 
 
@@ -187,3 +191,29 @@ def test_direction_reports_the_side_the_edge_was_written_from() -> None:
     assert _direction({"source": "A", "target": "B"}, "A") == "out"
     assert _direction({"source": "A", "target": "B"}, "B") == "in"
     assert _direction({}, "A") == "both"
+
+
+def test_search_reports_truncation_only_when_more_matched(adapter, driver) -> None:
+    """`LIMIT limit + 1` is fetched so both backends agree on `truncated`."""
+    adapter.upsert_nodes([GraphNode("P1"), GraphNode("P2"), GraphNode("P3")])
+
+    page = adapter.search_page("P", limit=2)
+
+    assert page.hits == ["P1", "P2"]
+    assert page.truncated is True
+
+
+def test_search_is_not_truncated_when_every_match_fits(adapter) -> None:
+    adapter.upsert_nodes([GraphNode("P1"), GraphNode("P2")])
+
+    page = adapter.search_page("P", limit=5)
+
+    assert page.hits == ["P1", "P2"]
+    assert page.truncated is False
+
+
+def test_search_returns_ids_in_a_stable_order(adapter) -> None:
+    """The store orders by entity_id; a repeat call must answer the same."""
+    adapter.upsert_nodes([GraphNode("Zeta"), GraphNode("Alpha")])
+
+    assert adapter.search("a") == adapter.search("a")

@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Authorize this workbench against the rag-store gateway (OAuth 2.1 + PKCE).
+"""Authorize this workbench against the rag-store gateway.
 
-The gateway has no device-code grant, so a client has to drive the consent page
-itself. This script does it without a browser: it starts `/authorize`, reads the
-`request_id` out of the consent form, POSTs the operator's username and
-password to `/authorize/consent`, and reads the `code` out of the redirect the
-gateway answers with. The pair is written to `RAG_STORE_TOKEN_FILE` (0600) in
-the shape `TokenStore` expects, after which the process refreshes on its own.
+The primary path is the device-code grant (RFC 8628): the gateway returns a
+short `user_code` and a verification URL, an operator approves it once in any
+browser, and this script polls `/token` until a token pair comes back. No HTML
+is parsed and no password passes through this process.
+
+If the gateway predates the device grant, the script falls back to driving the
+consent form directly: start `/authorize`, read the form's `request_id`, POST
+the operator's username and password, and read the `code` off the redirect. That
+path depends on the form's markup, which is why it is the fallback.
+
+Either way the pair is written to `RAG_STORE_TOKEN_FILE` (0600) in the shape
+`TokenStore` expects, after which the process refreshes on its own.
 
 Stdlib only, so it runs before the workbench's virtualenv is reachable.
 
-    .venv/bin/python scripts/store_authorize.py --username admin
+    .venv/bin/python scripts/store_authorize.py
 
-The password is prompted for, not taken from a flag: a command-line secret is
-in the shell history and in `ps`.
+The fallback prompts for the password; it is never taken from a flag, because a
+command-line secret lands in the shell history and in `ps`.
 """
 from __future__ import annotations
 
@@ -27,9 +33,12 @@ import secrets
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def _env_value(key: str, default: str = "") -> str:
@@ -49,12 +58,26 @@ def _ssl_context(cafile: str) -> ssl.SSLContext:
             else ssl.create_default_context())
 
 
-def _post_form(url: str, form: dict, context: ssl.SSLContext) -> dict:
+def _post_form(url: str, form: dict, context: ssl.SSLContext,
+               *, allow_error: bool = False) -> tuple[int, dict]:
+    """POST a form; return `(status, JSON)`.
+
+    `allow_error` returns the error envelope instead of raising, which the
+    device-flow poll needs (`authorization_pending` is a normal answer).
+    """
     request = urllib.request.Request(
         url, data=urllib.parse.urlencode(form).encode(),
         headers={"content-type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(request, context=context, timeout=30) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(request, context=context, timeout=30) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as exc:
+        if not allow_error:
+            raise
+        try:
+            return exc.code, json.load(exc)
+        except ValueError:
+            return exc.code, {"error": "http_error", "error_description": str(exc)}
 
 
 def _get(url: str, context: ssl.SSLContext) -> str:
@@ -96,6 +119,93 @@ def _write_tokens(path: str, payload: dict) -> None:
     os.chmod(path, 0o600)
 
 
+def _supports_device_grant(base: str, context: ssl.SSLContext) -> bool:
+    try:
+        metadata = json.load(urllib.request.urlopen(
+            urllib.request.Request(base + "/.well-known/oauth-authorization-server"),
+            context=context, timeout=15))
+    except (urllib.error.URLError, ValueError):
+        return False
+    return DEVICE_GRANT in (metadata.get("grant_types_supported") or [])
+
+
+def _device_flow(base: str, client_id: str, scope: str,
+                 context: ssl.SSLContext) -> dict:
+    """RFC 8628: show a code, wait for approval, poll for the token."""
+    status, start = _post_form(f"{base}/device_authorization",
+                               {"client_id": client_id, "scope": scope}, context)
+    if status >= 400:
+        raise RuntimeError(f"device authorization refused: {start.get('error')} "
+                           f"{start.get('error_description', '')}")
+    print("Approve this client in a browser:")
+    print(f"  open: {start['verification_uri_complete']}")
+    print(f"  code: {start['user_code']}")
+    print(f"Waiting for approval (expires in {start['expires_in']}s)...")
+
+    deadline = time.time() + float(start["expires_in"])
+    interval = float(start.get("interval") or 5)
+    while time.time() < deadline:
+        time.sleep(interval)
+        status, payload = _post_form(f"{base}/token", {
+            "grant_type": DEVICE_GRANT, "device_code": start["device_code"],
+            "client_id": client_id}, context, allow_error=True)
+        if status < 400:
+            return payload
+        error = payload.get("error")
+        if error == "authorization_pending":
+            continue
+        if error == "slow_down":
+            interval += 5
+            continue
+        raise RuntimeError(f"device flow ended: {error} "
+                           f"{payload.get('error_description', '')}")
+    raise RuntimeError("the device code expired before it was approved")
+
+
+def _consent_flow(base: str, client_id: str, redirect_uri: str, scope: str,
+                  username: str, context: ssl.SSLContext) -> dict:
+    """Fallback for a gateway without the device grant: drive the consent form."""
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    authorize = f"{base}/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": client_id,
+        "redirect_uri": redirect_uri, "code_challenge": challenge,
+        "code_challenge_method": "S256", "state": secrets.token_urlsafe(8),
+        "scope": scope})
+    html = _get(authorize, context)
+
+    # `urllib` follows the 303 to `redirect_uri` and fails to connect, since no
+    # callback server is listening; the Location header on that error is the
+    # answer we want, so the POST is issued with redirects disabled.
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_args, **_kwargs):
+            return None
+
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=context), _NoRedirect)
+    password = os.getenv("RAG_STORE_PASSWORD") or getpass.getpass("password: ")
+    form = urllib.parse.urlencode({
+        "request_id": _field(html, "request_id"), "username": username,
+        "password": password, "decision": "approve"}).encode()
+    try:
+        opener.open(urllib.request.Request(
+            f"{base}/authorize/consent", data=form,
+            headers={"content-type": "application/x-www-form-urlencoded"}),
+            timeout=30)
+        raise RuntimeError("the consent POST returned no redirect")
+    except urllib.error.HTTPError as exc:
+        location = exc.headers.get("location") or ""
+        if not location:
+            raise
+
+    status, payload = _post_form(f"{base}/token", {
+        "grant_type": "authorization_code", "code": _code_from_location(location),
+        "redirect_uri": redirect_uri, "client_id": client_id,
+        "code_verifier": verifier}, context)
+    return payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=_env_value("RAG_STORE_PUBLIC_URL"),
@@ -107,10 +217,13 @@ def main() -> int:
     parser.add_argument("--redirect-uri",
                         default=_env_value("RAG_STORE_REDIRECT_URI",
                                            "http://127.0.0.1:1579/oauth/callback"),
-                        help="must be registered for the client on the gateway")
-    parser.add_argument("--username", required=True,
-                        help="a gateway account (admin for the first run)")
+                        help="fallback flow only; must be registered on the gateway")
+    parser.add_argument("--username", default="admin",
+                        help="fallback flow only: the account that approves")
     parser.add_argument("--scope", action="append", default=None)
+    parser.add_argument("--consent", action="store_true",
+                        help="force the consent-form flow even if the device "
+                             "grant is available")
     parser.add_argument("--token-file",
                         default=_env_value("RAG_STORE_TOKEN_FILE",
                                            "data/store-tokens.json"))
@@ -125,49 +238,14 @@ def main() -> int:
         base = f"https://{base}"
 
     context = _ssl_context(args.ca)
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    state = secrets.token_urlsafe(8)
-    authorize = f"{base}/authorize?" + urllib.parse.urlencode({
-        "response_type": "code", "client_id": args.client_id,
-        "redirect_uri": args.redirect_uri, "code_challenge": challenge,
-        "code_challenge_method": "S256", "state": state,
-        "scope": " ".join(args.scope or ["rag:read", "rag:write"])})
+    scope = " ".join(args.scope or ["rag:read", "rag:write"])
 
-    # `/authorize` answers 302; urllib follows it to the consent page, which is
-    # the HTML this flow needs -- there is no callback server to receive a code,
-    # so the code is read off the redirect the consent POST produces instead.
-    html = _get(authorize, context)
+    if not args.consent and _supports_device_grant(base, context):
+        payload = _device_flow(base, args.client_id, scope, context)
+    else:
+        payload = _consent_flow(base, args.client_id, args.redirect_uri, scope,
+                                args.username, context)
 
-    # `urllib` follows the 303 to `redirect_uri` and fails to connect, since no
-    # callback server is listening; the Location header on that error is the
-    # answer we want, so the POST is issued with redirects disabled.
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *_args, **_kwargs):
-            return None
-
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=context), _NoRedirect)
-    password = os.getenv("RAG_STORE_PASSWORD") or getpass.getpass("password: ")
-    form = urllib.parse.urlencode({
-        "request_id": _field(html, "request_id"), "username": args.username,
-        "password": password, "decision": "approve"}).encode()
-    try:
-        opener.open(urllib.request.Request(
-            f"{base}/authorize/consent", data=form,
-            headers={"content-type": "application/x-www-form-urlencoded"}),
-            timeout=30)
-        raise RuntimeError("the consent POST returned no redirect")
-    except urllib.error.HTTPError as exc:
-        location = exc.headers.get("location") or ""
-        if not location:
-            raise
-
-    payload = _post_form(f"{base}/token", {
-        "grant_type": "authorization_code", "code": _code_from_location(location),
-        "redirect_uri": args.redirect_uri, "client_id": args.client_id,
-        "code_verifier": verifier}, context)
     _write_tokens(args.token_file, payload)
     print(f"tokens written to {args.token_file} "
           f"(access {payload.get('expires_in', '?')}s, refresh stored)")

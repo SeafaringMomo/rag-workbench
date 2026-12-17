@@ -40,6 +40,19 @@ class GraphEdge:
     extra: dict = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class GraphSearchResult:
+    """One page of entity-name matches.
+
+    `hits` holds the entity ids in the store's own order. `truncated` is the
+    only signal that more matched: the store reports the returned count as
+    `total`, so `total == len(hits)` always holds and cannot answer that.
+    """
+
+    hits: list[str] = field(default_factory=list)
+    truncated: bool = False
+
+
 @runtime_checkable
 class GraphPort(Protocol):
     """Entity and relation storage, plus the traversals the graph page needs."""
@@ -69,6 +82,14 @@ class GraphPort(Protocol):
 
     def search(self, query: str, limit: int = 30) -> list[str]:
         """Entity ids whose name or description contains `query`."""
+        ...
+
+    def search_page(self, query: str, limit: int = 30) -> "GraphSearchResult":
+        """The same search, reporting whether the store had more to give.
+
+        `total` is the number of hits returned, not the number that matched --
+        a caller that needs "are there more" reads `truncated`, never `total`.
+        """
         ...
 
     def delete_node(self, entity_id: str) -> bool:
