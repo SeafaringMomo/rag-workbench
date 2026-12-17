@@ -86,6 +86,18 @@ class StoreClient:
                 params: dict | None = None,
                 headers: dict | None = None) -> dict:
         """One call, with one refresh-and-retry if the token was rejected."""
+        return self.request_with_headers(method, path, json=json, params=params,
+                                         headers=headers)[0]
+
+    def request_with_headers(self, method: str, path: str, *,
+                             json: dict | None = None,
+                             params: dict | None = None,
+                             headers: dict | None = None) -> tuple[dict, dict]:
+        """`(body, response headers)`.
+
+        A `HEAD` has no body by definition -- its answers (size, etag, type) are
+        headers -- so the caller needs them rather than a decoded `{}`.
+        """
         for attempt in (1, 2):
             with self._http() as client:
                 response = client.request(method, path, json=json, params=params,
@@ -93,7 +105,7 @@ class StoreClient:
             if response.status_code == 401 and attempt == 1:
                 self._invalidate_token()
                 continue
-            return self._decode(response)
+            return self._decode(response), dict(response.headers)
         raise UpstreamError("unreachable")  # pragma: no cover
 
     def health(self) -> dict:

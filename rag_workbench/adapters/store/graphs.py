@@ -91,10 +91,17 @@ class StoreGraphAdapter:
             raise
 
     def search(self, query: str, limit: int = 30) -> list[str]:
+        """Entity ids matching `query`.
+
+        The gateway answers `{"hits": [{"entity_id", "score", ...}], "total"}`;
+        only the ids are returned because `GraphPort.search` is what LightRAG's
+        `search_labels` needs, and it works on names.
+        """
         payload = self._client.request("GET", "/v1/graph/search",
                                        params={"q": query, "limit": limit})
-        # The gateway answers with entity names under `entities`.
-        return [str(name) for name in payload.get("entities", [])]
+        return [str(hit.get("entity_id") or "")
+                for hit in payload.get("hits", [])
+                if hit.get("entity_id")]
 
     def delete_node(self, entity_id: str) -> bool:
         try:

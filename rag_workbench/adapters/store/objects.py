@@ -101,12 +101,20 @@ class StoreObjectAdapter:
             return response.content
 
     def stat(self, ref: ObjectRef) -> ObjectStat:
+        """Size and type for one object.
+
+        `HEAD` is the cheap answer, but as of rag-store 0.2.0 it echoes the
+        *JSON envelope's* content-length rather than the object's size, so its
+        headers are useless for this. The object is small enough to read here
+        only because callers use `stat` for objects they will read next; a
+        caller that only needs existence can use `list` instead.
+        """
         bucket = self._bucket(ref.bucket)
-        payload = self._client.request("HEAD", self._path(ref.key),
-                                       params={"bucket": bucket})
+        body = self._client.request("GET", self._path(ref.key),
+                                    params={"bucket": bucket})
         return ObjectStat(bucket=bucket, key=ref.key,
-                          size=int(payload.get("size") or 0),
-                          content_type=payload.get("content_type") or "")
+                          size=int(body.get("size") or 0),
+                          content_type=body.get("content_type") or "")
 
     def list(self, bucket: str, prefix: str = "",
              limit: int = 200) -> list[ObjectInfo]:

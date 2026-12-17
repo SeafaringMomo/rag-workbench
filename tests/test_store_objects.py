@@ -137,10 +137,16 @@ def test_a_404_still_raises_for_a_missing_object() -> None:
     assert exc.value.status == 404
 
 
-def test_stat_reports_size_and_type(adapter) -> None:
+def test_stat_reports_the_object_size_not_the_envelope(adapter, calls) -> None:
+    """rag-store's HEAD echoes the JSON envelope's length, not the object's.
+
+    The adapter therefore reads the metadata with GET; the returned size must be
+    the object's, which is what callers compare against.
+    """
     stat = adapter.stat(ObjectRef("b1", "k"))
 
     assert (stat.key, stat.size, stat.content_type) == ("k", 3, "text/plain")
+    assert calls[-1][0] == "GET"
 
 
 def test_list_returns_object_info(adapter) -> None:

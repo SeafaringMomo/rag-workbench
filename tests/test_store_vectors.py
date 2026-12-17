@@ -146,8 +146,10 @@ def graph_adapter(calls):
             return httpx.Response(200, json={"removed": 1})
         if request.method == "DELETE":
             return httpx.Response(200, json={"removed": 1})
-        if "/search" in url:
-            return httpx.Response(200, json={"entities": ["A", "B"]})
+        if "/search" in url and "/graph/" in url:
+            return httpx.Response(200, json={"query": "A", "total": 2, "hits": [
+                {"entity_id": "A", "score": 1.0, "entity_type": "t"},
+                {"entity_id": "B", "score": 0.5, "entity_type": "t"}]})
         if "/neighbors" in url:
             return httpx.Response(200, json={"neighbors": [{
                 "neighbor": "B", "direction": "both",
@@ -213,5 +215,6 @@ def test_delete_node_reports_whether_it_existed(graph_adapter) -> None:
     assert graph_adapter.delete_node("A") is True
 
 
-def test_search_returns_entity_names(graph_adapter) -> None:
+def test_search_returns_entity_ids_from_the_hits_list(graph_adapter) -> None:
+    """The gateway answers `hits[]`, not a bare `entities` list."""
     assert graph_adapter.search("A") == ["A", "B"]
