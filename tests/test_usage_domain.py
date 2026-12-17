@@ -137,3 +137,54 @@ def test_an_explicit_domain_survives_a_later_init(ledger) -> None:
     # The version guard, not the task name, decides: a caller that labelled a
     # row deliberately must not have it relabelled by a restart.
     assert _rows()[0]["domain"] == "other"
+
+
+# --------------------------------------------------------------- the scope
+def test_scoped_sets_the_domain_for_nested_calls(ledger) -> None:
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped("split", "sp_9"):
+        usage_store.record_usage("m", "chunking")
+
+    row = _rows()[0]
+    assert (row["domain"], row["job_id"]) == ("split", "sp_9")
+
+
+def test_scope_is_restored_after_the_block(ledger) -> None:
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped("split", "sp_9"):
+        pass
+    usage_store.record_usage("m", "chat")
+
+    assert _rows()[0]["domain"] == "other"
+
+
+def test_an_explicit_domain_wins_over_the_scope(ledger) -> None:
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped("split", "sp_9"):
+        usage_store.record_usage("m", "lightrag", domain="ingest")
+
+    assert _rows()[0]["domain"] == "ingest"
+
+
+def test_scopes_do_not_leak_into_each_other(ledger) -> None:
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped("split", "sp_1"):
+        with usage_scope.scoped("ingest", "in_2"):
+            usage_store.record_usage("m", "lightrag")
+        usage_store.record_usage("m", "chunking")
+
+    assert [(r["domain"], r["job_id"]) for r in _rows()] == [
+        ("ingest", "in_2"), ("split", "sp_1")]
+
+
+def test_a_domain_defaults_to_other_when_empty(ledger) -> None:
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped("", ""):
+        usage_store.record_usage("m", "chunking")
+
+    assert _rows()[0]["domain"] == "other"

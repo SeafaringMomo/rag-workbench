@@ -153,9 +153,15 @@ def record_usage(model: str, task: str, input_tokens: int = 0, output_tokens: in
                  job_id: str = ""):
     """Append one model call to the ledger.
 
-    `domain` is resolved by the caller (the usage scope in a later step); an
-    unlabelled call is recorded as `other` rather than guessed from `task`.
+    The domain is resolved in this order: the explicit argument, then the
+    current usage scope, then `other`. Resolving it here rather than at every
+    call site is what keeps the four `registry` call paths from each having to
+    remember it.
     """
+    from rag_workbench.core import usage_scope
+
+    resolved_domain = domain or usage_scope.current_domain()
+    resolved_job = job_id or usage_scope.current_job_id()
     with connection() as db:
         db.execute(
             "INSERT INTO usage(created_at,model,task,input_tokens,output_tokens,"
@@ -163,7 +169,7 @@ def record_usage(model: str, task: str, input_tokens: int = 0, output_tokens: in
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (datetime.now(timezone.utc).isoformat(), model, task, input_tokens,
              output_tokens, input_tokens + output_tokens, latency_ms, int(success),
-             int(estimated), error, domain or "other", job_id or ""))
+             int(estimated), error, resolved_domain, resolved_job))
 
 
 def usage_summary():
