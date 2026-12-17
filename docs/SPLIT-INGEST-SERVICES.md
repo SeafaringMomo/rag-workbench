@@ -483,7 +483,7 @@ PORT_BACKENDS=objects:store,vectors:store,graphs:direct,kv:local
 | 健康 | `GET /v1/health` | 三后端 `connected` |
 | 建集合 | `POST /v1/vector/collections` | 201；维度不符 422 且不改写既有集合 |
 | 写片段 | `PUT .../documents/{id}/chunks` | 200；`pages`/`sections` 生效 |
-| 检索 | `POST /v1/vector/chunks/search` | 200；返回 `score`；`top_k` 上限 50 |
+| 检索 | `POST /v1/vector/chunks/search` | 200；返回 `score` 与 `distance`；`radius` 生效；`top_k` 上限 200（可配置） |
 | 读回/删文档/删集合 | `GET`/`DELETE` | 通过 |
 | 对象读写 | `PUT`/`GET`/`HEAD`/`DELETE /v1/objects/{key}?bucket=` | 中文/空格/括号 key 原样往返 |
 | bucket 语义 | 写入不存在 bucket 返回 404，须先 `POST /v1/objects/buckets` | 与文档一致 |
@@ -491,39 +491,67 @@ PORT_BACKENDS=objects:store,vectors:store,graphs:direct,kv:local
 | 图节点/边 | `POST /v1/graph/nodes`、`POST /v1/graph/edges` | MERGE 幂等 |
 | 删节点 | `DELETE /v1/graph/nodes/{id}` | DETACH |
 
-### 10.3 接入约束
+### 10.3 接入约束（依据 rag-store 0.2.0 修复后版本）
 
-**(a) 向量行结构固定。** `PUT .../chunks` 携带未声明字段（如 `entity_name`）返回
-200 `written: 1`，该字段在检索与读回时消失；`POST /v1/vector/collections` 携带
-`fields` 返回 201 且不改变集合结构；`radius`、`output_fields` 被接受但不生效。
-`VectorPort` 仅承诺 rag-store 声明的 10 列，任何策略不得依赖额外列。
+**(a) 向量行结构固定，未知字段被拒绝。** 请求体为 `extra="forbid"`：
+`PUT .../chunks` 携带未声明字段（如 `entity_name`）返回 **422** 并点名该字段；
+`POST /v1/vector/collections` 携带 `fields`、检索携带 `output_fields` 同样返回 422。
+`VectorPort` 仅承诺 rag-store 声明的 10 列，任何策略不得依赖额外列。适配器必须在
+本地拒绝这些字段，避免把 422 当成上游故障。
 
-**(b) 图边为有向。** 写入 `A→B` 后 B 的邻居方向为 `in`；写入 `B→A` 后同一节点对
-产生两条边。LightRAG 的 `BaseGraphStorage` 要求无向语义（其 Neo4j 实现使用
-`-[r:DIRECTED]-`）。该差异由 rag-store 侧修复。
+**(b) 图边为无向。** 端点按字典序规范化后 `MERGE (lo)-[r:DIRECTED]-(hi)`；重复写
+`A→B` 与 `B→A` 只保留一条关系。写入时给出的方向存于关系属性，读取时按该方向返回；
+未给方向的历史边 `neighbors.direction` 为 `both`。`GraphPort` 的
+`upsert_edges` / `neighbors` / `delete_edge` 按无向语义实现，两条运行时一致。
 
-**(c) 无 REST 删边路由。** `DELETE /v1/graph/edges` 返回 404；该能力仅在 MCP
-`graph_edge_delete` 中提供，而 MCP 默认关闭。由 rag-store 侧修复。
+**(c) REST 删边已提供。** `DELETE /v1/graph/edges?source=&target=` 返回
+`{"removed": n}`；无向匹配，给出任一端即可；边不存在返回 `removed: 0`（幂等）。
+`GraphPort.delete_edge` 在两个运行时上都必须实现，不再有 `NotSupported` 降级。
 
-**(d) `top_k` 上限 50。** 超出返回 422。端口层将检索上限夹取到 50，两套运行时
-一致。
+**(d) `top_k` 上限由 `RAG_STORE_MAX_TOP_K` 决定，默认 200。** 超限返回 422 并在
+消息中给出现值。端口层的 `validate_top_k` 默认上限取 200，可通过
+`TOP_K_LIMIT` 配置覆盖；`direct` 运行时遵守同一上限，保证切换后检索结果一致。
 
-**(e) 认证需实现 refresh。** access token 有效期 3600 秒且 refresh 轮换。
+**(e) 检索返回 `score` 与 `distance`。** `score` 为余弦相似度（越大越相似），
+`distance = 1 - score`（越小越接近）。`chunks_list` 的读回不是相似度检索，
+其 `distance` 为 `null`。`VectorHit` 携带两者，`distance` 可空。
+
+**(f) `radius` 为可选余弦相似度下限。** 低于它的命中被丢弃；省略则不过滤。
+`VectorPort.search` 接受 `radius: float | None = None`，两个运行时都映射到底层
+能力（`direct` 在结果侧过滤）。
+
+**(g) 认证需实现 refresh。** access token 有效期 3600 秒且 refresh 轮换。
 `StoreRuntime` 维护 `token_store`（0600 文件 + 内存缓存），在过期前 60 秒刷新；
 收到 401 时先刷新并重试一次，仍失败则标记「需要重新连接」。
 
-**(f) TLS 通过 `verify` 参数。** `httpx` 默认仅信任 `certifi`。工作台新增
+**(h) TLS 通过 `verify` 参数。** `httpx` 默认仅信任 `certifi`。工作台新增
 `RAG_STORE_CA_CERT` 并传予 `httpx.Client(verify=<path>)`；不使用 `SSL_CERT_FILE`，
 避免影响访问模型服务的连接。
 
-### 10.4 阻塞项
+**(i) 大对象经预签名直连 MinIO。** 超过 `RAG_STORE_MAX_INLINE_KB` 的对象，网关
+返回 413 并在 `detail.presign_endpoint` 给出预签名端点；字节在 workbench 与
+MinIO `9000` 之间直接传输，不经过网关，**不在网关审计范围内**。因此
+`StoreObjectAdapter.get` 走预签名后必须由平台自行记审计（`operation=objects.get`，
+`bytes_out` 为实际字节数）。`direct` 运行时的 `presign` 同样抛 `NotSupported`，
+但 `get` 不限大小。
 
-| 缺口 | 影响 | 状态 |
+**(j) 角色可自查。** `GET /v1/me` 返回 subject、scopes、role 与 grants。平台启动
+自检时调用一次，把 role 记入日志；`member` 角色下 `presign.url` 被字段策略隐藏，
+大对象将无法读取——自检发现 `member` 时给出明确告警。
+
+### 10.4 阻塞项（已全部解决）
+
+| 项 | 修复 | 实测 |
 |---|---|---|
-| 自定义列 / 调用方指定 id | LightRAG 三个向量命名空间无存储位置 | rag-store 修复中 |
-| 图边无向 | 边数与度数计算错误 | rag-store 修复中 |
-| REST 删边 | 删除文档遗留孤儿边 | rag-store 修复中 |
-| `top_k` > 50 | 大 `chunk_top_k` 失效 | 端口层夹取，不阻塞 |
+| 未知字段静默丢弃 | 请求体 `extra="forbid"` → 422 并点名 | 通过 |
+| `fields` 参数被忽略 | 同上 → 422 | 通过 |
+| 图边有向 | 无向后重复写只保留一条；`edges` 去重 | 通过 |
+| 无 REST 删边 | 新增 `DELETE /v1/graph/edges`，幂等 | 通过 |
+| `top_k` 上限 50 | 配置项 `RAG_STORE_MAX_TOP_K`，默认 200 | 通过（`top_k=100` 返回 200） |
+| 无 `distance`、无 `radius` | 两者均已提供 | 通过 |
+| 无法自查角色 | 新增 `GET /v1/me` | 通过（`role=admin`） |
+
+无剩余阻塞项。P16 可与其他计划同时排期。
 
 ### 10.5 LightRAG 接入方式：自包含适配层（甲方案）
 
@@ -667,8 +695,10 @@ class VectorPort(Protocol):
 | `GraphPort` | `upsert_nodes` / `upsert_edges` / `get_node` / `neighbors` / `subgraph` / `search` / `delete_node` / `delete_edge` | 节点键 `entity_id`；边属性 `description`/`keywords`/`weight`/`source_id`/`extra` |
 | `KVPort` | `get` / `put` / `delete` / `iter` | 本地或 store 支持时启用 |
 
-`GraphPort.delete_edge` 在 store 侧就绪前抛出 `NotSupported`，由策略捕获并显式
-降级为删除节点，同时在审计中记录 warning。
+`GraphPort.delete_edge` 在两个运行时上都必须实现：store 侧已提供
+`DELETE /v1/graph/edges`（无向、幂等），`direct` 侧用无向 `DELETE` 匹配。
+保留 `NotSupported` 类型仅用于「运行时确实不具备该能力」的情形，当前没有这样的
+端口方法。
 
 ### 11.2 运行时切换
 
@@ -692,7 +722,7 @@ def runtime() -> StorageRuntime:
 - 向量维度与集合维度一致；
 - 对象 key 合法（无 `..` 段、单段 ≤255 字节、不以 `/` 开头、不含控制字符）；
 - bucket 写入前必须 `ensure`（`direct` 同样执行，保持语义一致）；
-- `top_k` 夹取至 ≤50；
+- `top_k` 夹取至 ≤200（`TOP_K_LIMIT` 可配置）；
 - 文档 id 符合 1–128 字符、字母/数字/`-`/`_`。
 
 **存储操作审计**（`audit/storage_ops.py`，落于中台账本）：
@@ -868,7 +898,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 | `rag_workbench/adapters/store/token_store.py` | OAuth token 持久化（0600）、过期前 60 秒刷新、401 重试一次 |
 | `rag_workbench/adapters/store/objects.py` | `/v1/objects/*`；413 → 预签名 |
 | `rag_workbench/adapters/store/vectors.py` | `/v1/vector/*` |
-| `rag_workbench/adapters/store/graphs.py` | `/v1/graph/*`；`delete_edge` 抛 `NotSupported` |
+| `rag_workbench/adapters/store/graphs.py` | `/v1/graph/*`，含 `delete_edge`（`DELETE /v1/graph/edges`，幂等） |
 | `rag_workbench/adapters/store/__init__.py` | `StoreRuntime` |
 
 **验收**
@@ -1152,9 +1182,9 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 | T2 | 切分任务体与**内层池**的调用落 `domain='split'`；入库抽取落 `ingest` | P0 |
 | T3 | 注册 `NullStrategy` 后 `ingest_plane` 无需修改即可调度 | P6 |
 | T4 | 同一组 `VectorRow` 经两个运行时写入后读回字段逐一相等 | P2、P3 |
-| T5 | 维度不符、非法 key、未 ensure 的 bucket、`top_k>50` 在两个运行时均被拒绝且消息一致 | P1 |
+| T5 | 维度不符、非法 key、未 ensure 的 bucket、`top_k` 超上限在两个运行时均被拒绝且消息一致 | P1 |
 | T6 | 两条路径产生字段结构相同的 `storage_ops` 行 | P5 |
-| T7 | `delete_edge` 未支持时抛 `NotSupported` 并记录 warning | P1、P3 |
+| T7 | `delete_edge` 在 store 侧调 `DELETE /v1/graph/edges`、在 direct 侧用无向匹配；两侧均幂等 | P1、P3 |
 | T8 | OAuth：401→刷新→重试；刷新失败→需重新连接；token 文件权限 0600 | P3 |
 | T9 | TLS：`RAG_STORE_CA_CERT` 生效；缺失时错误可操作 | P3 |
 | T10 | 快照：设置写入后下一次请求反映新值；服务侧不 import `runtime_settings` | P8 |
