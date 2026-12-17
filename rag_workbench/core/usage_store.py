@@ -78,6 +78,30 @@ def connection():
         CREATE INDEX IF NOT EXISTS idx_job_items_job ON job_items(job_id);
         CREATE INDEX IF NOT EXISTS idx_job_steps_job ON job_steps(job_id);
         """)
+        # Usage domains: `split`, `ingest`, `chat`, `other`. The split and
+        # ingest processes keep their own ledgers, so a domain is what lets the
+        # two pages show separate token totals. `job_id` attributes a call to
+        # the run that made it, which a time window cannot do once two jobs
+        # overlap.
+        usage_columns = {row[1] for row in db.execute("PRAGMA table_info(usage)")}
+        if "domain" not in usage_columns:
+            db.execute("ALTER TABLE usage ADD COLUMN domain TEXT NOT NULL DEFAULT 'other'")
+        if "job_id" not in usage_columns:
+            db.execute("ALTER TABLE usage ADD COLUMN job_id TEXT NOT NULL DEFAULT ''")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_usage_domain ON usage(domain, created_at)")
+        # Label the rows written before the columns existed. Guarded by
+        # `user_version` so a row a caller labelled deliberately is never
+        # relabelled by a restart.
+        if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            db.execute("""
+                UPDATE usage SET domain = CASE
+                  WHEN task IN ('chunking','qa')               THEN 'split'
+                  WHEN task = 'lightrag'                       THEN 'ingest'
+                  WHEN task IN ('chat','rag_chat','embedding') THEN 'chat'
+                  ELSE 'other' END
+                WHERE domain = 'other'
+            """)
+            db.execute("PRAGMA user_version = 1")
         columns = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
         if "chunk_size" not in columns:
             db.execute("ALTER TABLE documents ADD COLUMN chunk_size INTEGER NOT NULL DEFAULT 900")
@@ -124,11 +148,22 @@ def init_db():
 
 
 def record_usage(model: str, task: str, input_tokens: int = 0, output_tokens: int = 0,
-                 latency_ms: int = 0, success: bool = True, estimated: bool = False, error: str | None = None):
+                 latency_ms: int = 0, success: bool = True, estimated: bool = False,
+                 error: str | None = None, domain: str | None = None,
+                 job_id: str = ""):
+    """Append one model call to the ledger.
+
+    `domain` is resolved by the caller (the usage scope in a later step); an
+    unlabelled call is recorded as `other` rather than guessed from `task`.
+    """
     with connection() as db:
-        db.execute("INSERT INTO usage(created_at,model,task,input_tokens,output_tokens,total_tokens,latency_ms,success,estimated,error) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (datetime.now(timezone.utc).isoformat(), model, task, input_tokens, output_tokens,
-                    input_tokens + output_tokens, latency_ms, int(success), int(estimated), error))
+        db.execute(
+            "INSERT INTO usage(created_at,model,task,input_tokens,output_tokens,"
+            "total_tokens,latency_ms,success,estimated,error,domain,job_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (datetime.now(timezone.utc).isoformat(), model, task, input_tokens,
+             output_tokens, input_tokens + output_tokens, latency_ms, int(success),
+             int(estimated), error, domain or "other", job_id or ""))
 
 
 def usage_summary():
