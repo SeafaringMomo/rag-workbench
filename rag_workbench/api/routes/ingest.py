@@ -74,18 +74,18 @@ async def targets():
     minio_error = ""
     minio_ready = True
     try:
-        from rag_workbench.core.object_store import storage_mode
-        if storage_mode() == "gateway":
-            from rag_workbench.clients import object_store as gateway_store
-            health = gateway_store.health()
-            minio_available = health.get("status") == "connected"
-            minio_error = health.get("error") or ""
-            # `bucket_ready` is the gateway's read-only check of its *configured*
-            # bucket. A write establishes the target itself (`put_bytes` ensures
-            # it), so an absent bucket is not an error — it is a first-write fact
-            # worth showing rather than hiding.
-            minio_ready = health.get("bucket_ready", True) is not False
-    except Exception as exc:  # the gateway being down is an expected state
+        # A probe through the port, which is the same path a write takes. A
+        # missing bucket is a first-write fact, not an outage: the write
+        # establishes it, so the page says so rather than disabling the target.
+        from rag_workbench.ports.errors import UpstreamError
+        from rag_workbench.runtime import runtime
+        try:
+            runtime().objects().list(engines.lightrag_bucket(), limit=1)
+        except UpstreamError as exc:
+            if exc.status != 404:
+                raise
+            minio_ready = False
+    except Exception as exc:  # the backend being down is an expected state
         minio_available = False
         minio_error = str(exc)[:200]
 

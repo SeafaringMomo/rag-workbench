@@ -1,100 +1,66 @@
-"""Object storage facade: direct MinIO SDK or MCP gateway.
+"""Object storage facade used by the older conversion and document services.
 
-Two backends behind one small set of verbs, chosen by `RAG_STORE_STORAGE_MODE`:
+The call signatures predate the port layer and are positional
+(`put_bytes(payload, key, content_type, bucket)`), so they are kept as thin
+wrappers over `ObjectPort`. New code calls the port directly.
 
-* `gateway` (default) — through the MCP object service, so the workbench never
-  holds MinIO credentials for routine reads and writes;
-* `direct` — the MinIO SDK, kept as an escape hatch for a MinIO the gateway
-  cannot reach.
-
-The direct path is imported lazily in each function: the gateway path must keep
-working on a machine where the MinIO SDK is absent.
+There is one backend decision in the codebase and it lives in
+`rag_workbench.runtime`; this module no longer makes it.
 """
 from __future__ import annotations
 
-import os
-from pathlib import Path
+import logging
 
 from rag_workbench.config import settings
+from rag_workbench.ports.objects import ObjectRef
+
+logger = logging.getLogger(__name__)
 
 
-def storage_mode() -> str:
-    mode = os.getenv("RAG_STORE_STORAGE_MODE", "gateway").strip().lower()
-    return mode if mode in {"gateway", "direct"} else "gateway"
+def _objects():
+    from rag_workbench.runtime import runtime
+    return runtime().objects()
 
 
-# ------------------------------------------------------------------ gateway
-def _gateway():
-    from rag_workbench.clients import object_store
-    return object_store
+def _ref(object_name: str, bucket: str | None) -> ObjectRef:
+    return ObjectRef(bucket=bucket or settings.minio_bucket, key=object_name)
 
 
-# ------------------------------------------------------------------- direct
-def _direct_client():
-    from rag_workbench.core.settings_store import minio_client
-    return minio_client()
-
-
-# --------------------------------------------------------------------- API
 def ensure_bucket(bucket: str | None = None):
-    """Create the bucket when missing; returns the client (direct) or its name."""
-    bucket = bucket or settings.minio_bucket
-    if storage_mode() == "gateway":
-        return _gateway().ensure_bucket(bucket)
-    from rag_workbench.core.settings_store import ensure_bucket as _ensure
-    return _ensure(bucket=bucket)
+    """Create the bucket when missing; returns its name."""
+    name = bucket or settings.minio_bucket
+    _objects().ensure_bucket(name)
+    return name
 
 
 def put_bytes(data: bytes, object_name: str, content_type: str,
               bucket: str | None = None) -> str:
-    bucket = bucket or settings.minio_bucket
-    if storage_mode() == "gateway":
-        # The gateway client ensures the target bucket before writing; the direct
-        # path below does the same through `ensure_bucket`.
-        return _gateway().put_bytes(object_name, data, content_type, bucket)
-    import io
-    store = ensure_bucket(bucket)
-    store.put_object(bucket, object_name, io.BytesIO(data),
-                     length=len(data), content_type=content_type)
+    _objects().put(_ref(object_name, bucket), data, content_type)
     return object_name
 
 
 def put_file(path: str, object_name: str, content_type: str,
              bucket: str | None = None) -> str:
-    bucket = bucket or settings.minio_bucket
-    if storage_mode() == "gateway":
-        return _gateway().put_file(path, object_name, content_type, bucket)
-    store = ensure_bucket(bucket)
-    store.fput_object(bucket, object_name, path, content_type=content_type)
+    _objects().put_file(_ref(object_name, bucket), path, content_type)
     return object_name
 
 
 def get_bytes(object_name: str, bucket: str | None = None) -> bytes:
-    bucket = bucket or settings.minio_bucket
-    if storage_mode() == "gateway":
-        return _gateway().get_bytes(object_name, bucket)
-    response = _direct_client().get_object(bucket, object_name)
-    try:
-        return response.read()
-    finally:
-        response.close()
-        response.release_conn()
+    return _objects().get(_ref(object_name, bucket))
 
 
 def remove_file(object_name: str, bucket: str | None = None) -> None:
     if not object_name:
         return
-    bucket = bucket or settings.minio_bucket
-    if storage_mode() == "gateway":
-        _gateway().remove(object_name, bucket)
-        return
-    _direct_client().remove_object(bucket, object_name)
+    _objects().remove(_ref(object_name, bucket))
 
 
 def client():
-    """Direct SDK client, for callers that still need it (direct mode only)."""
-    if storage_mode() == "gateway":
+    """Only meaningful on the direct backend; kept for the notebook scripts."""
+    from rag_workbench.runtime import backend_for
+    if backend_for("objects") != "direct":
         raise RuntimeError(
-            "object_store.client() is only available in direct mode; "
-            "use get_bytes/put_bytes/remove_file instead")
-    return _direct_client()
+            "object_store.client() is only available when the object port is "
+            "bound to the direct backend; use the port methods instead")
+    from rag_workbench.core.settings_store import minio_client
+    return minio_client()

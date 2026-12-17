@@ -93,32 +93,33 @@ def test_repeated_text_maps_in_chunk_order() -> None:
     assert [item["page"] for item in mapping] == [0, 1]
 
 
-class RecordingGateway:
-    """Stands in for the MCP vector client and captures the upsert arguments."""
+
+class RecordingVectors:
+    """A vector port that records what it was asked to write."""
 
     def __init__(self) -> None:
-        self.calls: list[dict] = []
+        self.writes: list[dict] = []
 
-    def call(self, tool: str, arguments: dict, **_: object) -> dict:
-        self.calls.append({"tool": tool, **arguments})
-        return {"collection": arguments["collection"],
-                "document_id": arguments["document_id"],
-                "written": len(arguments["chunks"])}
+    def upsert(self, collection, document_id, rows, *, replace=False):
+        self.writes.append({"collection": collection,
+                            "document_id": document_id, "rows": rows,
+                            "replace": replace})
+        return len(rows)
 
 
 @pytest.fixture()
-def gateway(monkeypatch) -> RecordingGateway:
-    from rag_workbench.clients import vector_store
-    recorder = RecordingGateway()
-    monkeypatch.setattr(vector_store, "storage_mode", lambda: "gateway")
-    monkeypatch.setattr(vector_store, "_client", lambda: recorder)
+def vectors(monkeypatch) -> RecordingVectors:
+    from rag_workbench import runtime
+
+    recorder = RecordingVectors()
+    monkeypatch.setattr(runtime, "runtime",
+                        lambda: SimpleNamespace(vectors=lambda: recorder))
     return recorder
 
 
-def test_insert_chunks_sends_per_chunk_page_and_section(gateway, monkeypatch) -> None:
+def test_insert_chunks_sends_per_chunk_page_and_section(vectors) -> None:
     from rag_workbench.services import embedding
 
-    monkeypatch.setattr(embedding, "storage_mode", lambda: "gateway")
     provenance = [{"page": 0, "section": "Overview"},
                   {"page": 1, "section": "Retrieval"}]
 
@@ -129,54 +130,57 @@ def test_insert_chunks_sends_per_chunk_page_and_section(gateway, monkeypatch) ->
         title="guide", url="minio://bucket/documents/doc1/guide.docx")
 
     assert written == 2
-    call = gateway.calls[0]
-    assert call["tool"] == "chunks_upsert"
-    assert call["pages"] == [0, 1]
-    assert call["sections"] == ["Overview", "Retrieval"]
-    assert call["title"] == "guide"
-    assert call["url"] == "minio://bucket/documents/doc1/guide.docx"
+    rows = vectors.writes[0]["rows"]
+    assert [row.page for row in rows] == [0, 1]
+    assert [row.section for row in rows] == ["Overview", "Retrieval"]
+    assert rows[0].title == "guide"
+    assert rows[0].url == "minio://bucket/documents/doc1/guide.docx"
 
 
-def test_insert_chunks_falls_back_to_the_first_heading_as_title(gateway, monkeypatch) -> None:
+def test_insert_chunks_falls_back_to_the_first_heading_as_title(vectors) -> None:
     """No explicit title: use the first section, not the file name."""
     from rag_workbench.services import embedding
-
-    monkeypatch.setattr(embedding, "storage_mode", lambda: "gateway")
 
     embedding.insert_chunks(
         "doc1", "guide.docx", ["first"],
         collection_name="tmp_documents", vectors=[[0.1, 0.2]],
         provenance=[{"page": 3, "section": "3.2 Measured throughput"}])
 
-    assert gateway.calls[0]["title"] == "3.2 Measured throughput"
-    assert gateway.calls[0]["pages"] == [3]
+    row = vectors.writes[0]["rows"][0]
+    assert row.title == "3.2 Measured throughput"
+    assert row.page == 3
 
 
-def test_insert_chunks_without_provenance_still_writes(gateway, monkeypatch) -> None:
+def test_insert_chunks_without_provenance_still_writes(vectors) -> None:
     """Old callers must keep working: provenance is optional."""
     from rag_workbench.services import embedding
-
-    monkeypatch.setattr(embedding, "storage_mode", lambda: "gateway")
 
     embedding.insert_chunks("doc1", "guide.docx", ["only"],
                             collection_name="tmp_documents", vectors=[[0.1, 0.2]])
 
-    call = gateway.calls[0]
-    assert "pages" not in call
-    assert call["title"] == "guide.docx"
+    row = vectors.writes[0]["rows"][0]
+    assert row.page is None
+    assert row.section is None
+    assert row.title == "guide.docx"
 
 
 def test_carry_over_provenance_matches_reindexed_chunks_by_text(monkeypatch) -> None:
     """Re-indexing keeps the page of an unchanged chunk and blanks a changed one."""
-    from rag_workbench.clients import vector_store
+    from rag_workbench import runtime
+    from rag_workbench.ports.vectors import VectorHit
     from rag_workbench.services import documents
 
-    monkeypatch.setattr(vector_store, "storage_mode", lambda: "gateway")
-    monkeypatch.setattr(vector_store, "has_collection", lambda name: True)
-    monkeypatch.setattr(vector_store, "document_chunks", lambda name, doc: [
-        {"content": "kept chunk", "page": 7, "metadata": {"section": "Appendix"}},
-        {"content": "old wording", "page": 9, "metadata": {"section": "Old"}},
-    ])
+    class Previous:
+        def document_chunks(self, name, doc):
+            return [VectorHit(chunk_id="d1-0", document_id="doc1",
+                              content="kept chunk", score=0.0, page=7,
+                              metadata={"section": "Appendix"}),
+                    VectorHit(chunk_id="d1-1", document_id="doc1",
+                              content="old wording", score=0.0, page=9,
+                              metadata={"section": "Old"})]
+
+    monkeypatch.setattr(runtime, "runtime",
+                        lambda: SimpleNamespace(vectors=lambda: Previous()))
 
     carried = documents._carry_over_provenance("doc1", "tmp_documents",
                                                ["kept chunk", "new wording"])
@@ -185,15 +189,16 @@ def test_carry_over_provenance_matches_reindexed_chunks_by_text(monkeypatch) -> 
                        {"page": None, "section": None}]
 
 
-def test_carry_over_provenance_is_skipped_in_direct_mode(monkeypatch) -> None:
-    """Direct mode has its own read path; no gateway call is attempted."""
-    from rag_workbench.clients import vector_store
+def test_carry_over_provenance_survives_a_read_failure(monkeypatch) -> None:
+    """A failed lookup leaves provenance unset rather than failing the reindex."""
+    from rag_workbench import runtime
     from rag_workbench.services import documents
 
-    def boom(*_args, **_kwargs):
-        raise AssertionError("document_chunks must not be called in direct mode")
+    class Broken:
+        def document_chunks(self, name, doc):
+            raise RuntimeError("collection missing")
 
-    monkeypatch.setattr(vector_store, "storage_mode", lambda: "direct")
-    monkeypatch.setattr(vector_store, "document_chunks", boom)
+    monkeypatch.setattr(runtime, "runtime",
+                        lambda: SimpleNamespace(vectors=lambda: Broken()))
 
     assert documents._carry_over_provenance("doc1", "tmp_documents", ["x"]) is None

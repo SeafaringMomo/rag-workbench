@@ -712,20 +712,17 @@ def _carry_over_provenance(doc_id: str, collection_name: str,
     whose text changed gets `None` rather than a stale page number. Returns
     `None` when nothing can be recovered, which leaves provenance unset.
     """
-    from rag_workbench.clients.vector_store import storage_mode
-    if storage_mode() != "gateway":
-        return None
     try:
-        from rag_workbench.clients import vector_store
-        if not vector_store.has_collection(collection_name):
-            return None
-        previous = vector_store.document_chunks(collection_name, doc_id)
+        from rag_workbench.runtime import runtime
+        previous = [hit for hit in
+                    runtime().vectors().document_chunks(collection_name, doc_id)]
     except Exception as exc:
         logger.warning("Provenance carry-over skipped doc_id=%s error=%s", doc_id, exc)
         return None
-    by_text = {item.get("content"): item for item in previous if item.get("content")}
-    return [{"page": (by_text.get(chunk) or {}).get("page"),
-             "section": ((by_text.get(chunk) or {}).get("metadata") or {}).get("section")}
+    by_text = {hit.content: hit for hit in previous if hit.content}
+    return [{"page": (by_text.get(chunk).page if by_text.get(chunk) else None),
+             "section": ((by_text.get(chunk).metadata or {}).get("section")
+                         if by_text.get(chunk) else None)}
             for chunk in chunks]
 
 

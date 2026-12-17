@@ -132,6 +132,19 @@ class StoreVectorAdapter:
             if exc.status != 404:
                 raise
 
+    def document_chunks(self, collection: str,
+                        document_id: str) -> list[VectorHit]:
+        name = self._collection(collection)
+        validate_document_id(document_id)
+        try:
+            payload = self._client.request(
+                "GET", f"{self._path(name)}/documents/{document_id}/chunks")
+        except UpstreamError as exc:
+            if exc.status == 404:
+                return []
+            raise
+        return [_hit(item) for item in payload.get("chunks", [])]
+
     def drop(self, collection: str) -> None:
         name = self._collection(collection)
         try:

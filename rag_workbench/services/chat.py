@@ -4,8 +4,6 @@ from __future__ import annotations
 from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
 from rag_workbench.core.usage_store import connection
-from rag_workbench.clients.vector_store import storage_mode
-from rag_workbench.services.embedding import ensure_collection
 
 
 def retrieve(query: str, top_k: int = 5, embedding_model: str | None = None,
@@ -24,40 +22,16 @@ def retrieve(query: str, top_k: int = 5, embedding_model: str | None = None,
             f"{', '.join(sorted(stored))}; selected model is {selected_embedding_model}. "
             "Rebuild the knowledge base with the selected model or choose the model used to index it."
         )
-    if storage_mode() == "gateway":
-        return _retrieve_via_gateway(collection_name, vectors[0], top_k)
-
-    from rag_workbench.core.settings_store import milvus_client
-    client = milvus_client()
-    if not client.has_collection(collection_name):
-        return []
-    ensure_collection(client, len(vectors[0]), collection_name)
-    results = client.search(collection_name=collection_name, data=vectors, limit=top_k,
-                            output_fields=["doc_id", "doc_name", "content", "chunk_index"],
-                            search_params={"metric_type": "COSINE", "params": {}})
-    return [{"id": hit["id"], "score": hit.get("distance", 0), **hit.get("entity", {})} for hit in results[0]]
-
-
-def _retrieve_via_gateway(collection_name: str, vector: list[float],
-                          top_k: int) -> list[dict]:
-    """Map the gateway's `RetrievedChunk` onto the native hit shape.
-
-    `answer()` and the API responses were written against
-    `{id, score, doc_id, doc_name, content, chunk_index}`, so the adapter keeps
-    that shape instead of pushing the gateway's richer model into every caller.
-    """
-    from rag_workbench.clients import vector_store
-    if not vector_store.has_collection(collection_name):
-        return []
-    hits = vector_store.search(collection_name, vector, top_k)
+    from rag_workbench.runtime import runtime
+    hits = runtime().vectors().search(collection_name, vectors[0], top_k=top_k)
     return [{
-        "id": chunk["chunk_id"],
-        "score": chunk.get("score", 0),
-        "doc_id": chunk.get("document_id", ""),
-        "doc_name": (chunk.get("metadata") or {}).get("doc_name") or chunk.get("title", ""),
-        "content": chunk.get("content", ""),
-        "chunk_index": chunk.get("chunk_index", 0),
-    } for chunk in hits]
+        "id": hit.chunk_id,
+        "score": hit.score,
+        "doc_id": hit.document_id,
+        "doc_name": hit.metadata.get("doc_name") or hit.title,
+        "content": hit.content,
+        "chunk_index": hit.chunk_index,
+    } for hit in hits]
 
 
 def answer(query: str, top_k: int = 5, temperature: float | None = None,

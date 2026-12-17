@@ -216,18 +216,47 @@ def test_the_target_report_names_the_resolved_collection(client, monkeypatch) ->
 
 def test_the_target_report_surfaces_a_bucket_not_created_yet(client, monkeypatch) -> None:
     """A first write creates the bucket, so the report says so instead of failing."""
-    monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
-    from rag_workbench.clients import object_store as gateway_store
-    from rag_workbench.core import object_store as core_object_store
+    from types import SimpleNamespace
 
-    monkeypatch.setattr(core_object_store, "storage_mode", lambda: "gateway")
-    monkeypatch.setattr(gateway_store, "health",
-                        lambda: {"status": "connected", "bucket_ready": False})
+    from rag_workbench import runtime as runtime_module
+    from rag_workbench.ports.errors import UpstreamError
+
+    monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
+
+    class MissingBucket:
+        def list(self, bucket, prefix="", limit=200):
+            raise UpstreamError("not_found: no such bucket", status=404)
+
+    monkeypatch.setattr(runtime_module, "runtime", lambda: SimpleNamespace(
+        objects=lambda: MissingBucket(), vectors=lambda: None,
+        graphs=lambda: None, kv=lambda: None))
 
     body = client.get("/api/ingest/targets").json()
 
     assert body["minio"]["available"] is True
     assert body["minio"]["bucket_ready"] is False
+
+
+def test_the_target_report_marks_an_unreachable_backend(client, monkeypatch) -> None:
+    """A backend that refuses the probe is unavailable, not merely unready."""
+    from types import SimpleNamespace
+
+    from rag_workbench import runtime as runtime_module
+
+    monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
+
+    class Down:
+        def list(self, bucket, prefix="", limit=200):
+            raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(runtime_module, "runtime", lambda: SimpleNamespace(
+        objects=lambda: Down(), vectors=lambda: None,
+        graphs=lambda: None, kv=lambda: None))
+
+    body = client.get("/api/ingest/targets").json()
+
+    assert body["minio"]["available"] is False
+    assert "connection refused" in body["minio"]["error"]
 
 
 # ----------------------------------------------------------------- settings

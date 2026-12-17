@@ -6,7 +6,6 @@ import re
 import logging
 from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
-from rag_workbench.clients.vector_store import storage_mode
 
 logger = logging.getLogger(__name__)
 
@@ -97,44 +96,22 @@ def insert_chunks(doc_id: str, doc_name: str, chunks: list[str], replace: bool =
     if settings.embedding_dimension and settings.embedding_dimension != dim:
         raise ValueError(f"Configured dimension {settings.embedding_dimension} differs from model dimension {dim}")
     document_title = title or _first_section(chunks, provenance) or doc_name
-    if storage_mode() == "gateway":
-        from rag_workbench.clients import vector_store
-        vector_store.upsert_chunks(collection_name, doc_id, chunks, vectors,
-                                   doc_name=doc_name, replace=replace,
-                                   embedding_model=embedding_model or "",
-                                   title=document_title, url=url,
-                                   provenance=provenance)
-        logger.info("Vectors persisted via MCP gateway collection=%s doc_id=%s "
-                    "rows=%d dimension=%d replace=%s",
-                    collection_name, doc_id, len(chunks), dim, replace)
-        return len(chunks)
+    from rag_workbench.ports.vectors import VectorRow
+    from rag_workbench.runtime import runtime
 
-    from rag_workbench.core.settings_store import milvus_client
-    client = milvus_client()
-    ensure_collection(client, dim, collection_name)
     rows = []
-    for i, (chunk, vector) in enumerate(zip(chunks, vectors)):
-        info = provenance[i] if provenance and i < len(provenance) else {}
-        rows.append({
-            "id": f"{doc_id}-{i}", "doc_id": doc_id, "doc_name": doc_name,
-            "chunk_index": i, "content": chunk, "vector": vector,
-            "title": document_title,
-            "url": url or None,
-            "page": info.get("page"),
-            "metadata": {"section": info.get("section"),
-                         "embedding_model": embedding_model or "",
-                         "chunk_index": i},
-        })
-    if replace:
-        # Upsert current indexes, then remove stale trailing indexes.
-        client.upsert(collection_name=collection_name, data=rows)
-        client.delete(collection_name=collection_name,
-                      filter=f'doc_id == "{doc_id}" and chunk_index >= {len(rows)}')
-    else:
-        client.insert(collection_name=collection_name, data=rows)
-    logger.info("Milvus vectors persisted collection=%s doc_id=%s rows=%d dimension=%d replace=%s",
-                collection_name, doc_id, len(rows), dim, replace)
-    return len(rows)
+    for index, (chunk, vector) in enumerate(zip(chunks, vectors)):
+        info = provenance[index] if provenance and index < len(provenance) else {}
+        rows.append(VectorRow(
+            content=chunk, vector=list(vector),
+            page=(info or {}).get("page"), section=(info or {}).get("section"),
+            title=document_title, url=url, doc_name=doc_name,
+            embedding_model=embedding_model or ""))
+    written = runtime().vectors().upsert(collection_name, doc_id, rows,
+                                         replace=replace)
+    logger.info("Vectors persisted collection=%s doc_id=%s rows=%d dimension=%d replace=%s",
+                collection_name, doc_id, written, dim, replace)
+    return written
 
 
 def _first_section(chunks: list[str], provenance: list[dict] | None) -> str:
@@ -148,21 +125,6 @@ def _first_section(chunks: list[str], provenance: list[dict] | None) -> str:
 
 def delete_document_vectors(doc_id: str, collection_name: str | None = None) -> None:
     collection_name = collection_name or settings.collection
-    if storage_mode() == "gateway":
-        from rag_workbench.clients import vector_store
-        vector_store.delete_document(collection_name, doc_id)
-        logger.info("Vectors deleted via MCP gateway collection=%s doc_id=%s",
-                    collection_name, doc_id)
-        return
-    from rag_workbench.core.settings_store import milvus_client
-    client = milvus_client()
-    collection_name = collection_name or settings.collection
-    if client.has_collection(collection_name):
-        description = client.describe_collection(collection_name)
-        vector_field = next((f for f in description.get("fields", []) if f.get("name") == "vector"), None)
-        dim = int((vector_field or {}).get("params", {}).get("dim", 0))
-        if dim <= 0:
-            raise ValueError(f"Collection {collection_name} has no valid vector field")
-        ensure_collection(client, dim, collection_name)
-        client.delete(collection_name=collection_name, filter=f'doc_id == "{doc_id}"')
-        logger.info("Milvus vectors deleted collection=%s doc_id=%s", collection_name, doc_id)
+    from rag_workbench.runtime import runtime
+    runtime().vectors().delete_document(collection_name, doc_id)
+    logger.info("Vectors deleted collection=%s doc_id=%s", collection_name, doc_id)

@@ -201,6 +201,33 @@ class DirectVectorAdapter:
             return
         client.delete(collection_name=name, filter=f'doc_id == "{document_id}"')
 
+    def document_chunks(self, collection: str,
+                        document_id: str) -> list[VectorHit]:
+        name = self._collection(collection)
+        validate_document_id(document_id)
+        client = self._client_factory()
+        if not client.has_collection(name):
+            return []
+        rows = client.query(collection_name=name,
+                            filter=f'doc_id == "{document_id}"',
+                            output_fields=["*"])
+        return [self._lookup_hit(row) for row in rows]
+
+    def _lookup_hit(self, row: dict) -> VectorHit:
+        """A stored row read back: there is no similarity score to report."""
+        metadata = row.get("metadata") or {}
+        return VectorHit(
+            chunk_id=str(row.get("id") or ""),
+            document_id=str(row.get("doc_id") or ""),
+            content=row.get("content") or "",
+            score=0.0,
+            distance=None,
+            title=row.get("title") or "",
+            url=row.get("url") or "",
+            page=row.get("page"),
+            chunk_index=int(row.get("chunk_index") or 0),
+            metadata=metadata if isinstance(metadata, dict) else {})
+
     def drop(self, collection: str) -> None:
         name = self._collection(collection)
         client = self._client_factory()

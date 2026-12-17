@@ -288,21 +288,51 @@ def test_lightrag_chunker_override_is_restored_after_a_failure() -> None:
 
 # ------------------------------------------------------------- object store
 def test_object_facade_forwards_the_bucket(monkeypatch) -> None:
-    """The bucket argument must reach the gateway, not be dropped on the floor."""
+    """The bucket argument must reach the port, not be dropped on the floor."""
     import rag_workbench.core.object_store as facade
+    from rag_workbench import runtime
 
     seen: dict[str, object] = {}
-    fake = SimpleNamespace(
-        put_bytes=lambda key, data, ctype, bucket=None: seen.update(
-            bucket=bucket, key=key),
-        get_bytes=lambda key, bucket=None: b"",
-        remove=lambda key, bucket=None: seen.update(bucket=bucket),
-        ensure_bucket=lambda bucket=None: seen.update(bucket=bucket))
-    monkeypatch.setattr(facade, "_gateway", lambda: fake)
-    monkeypatch.setattr(facade, "storage_mode", lambda: "gateway")
+
+    class Recorder:
+        def put(self, ref, data, content_type):
+            seen.update(bucket=ref.bucket, key=ref.key)
+
+        def get(self, ref):
+            seen.update(bucket=ref.bucket)
+            return b""
+
+        def remove(self, ref):
+            seen.update(bucket=ref.bucket)
+
+        def ensure_bucket(self, bucket):
+            seen.update(bucket=bucket)
+
+    monkeypatch.setattr(runtime, "runtime",
+                        lambda: SimpleNamespace(objects=lambda: Recorder()))
 
     facade.put_bytes(b"x", "k", "text/plain", "bucket2")
-    assert seen["bucket"] == "bucket2"
+    assert (seen["bucket"], seen["key"]) == ("bucket2", "k")
 
     facade.remove_file("k", "bucket2")
     assert seen["bucket"] == "bucket2"
+
+
+def test_the_object_facade_defaults_to_the_configured_bucket(monkeypatch) -> None:
+    """A caller that omits the bucket writes to MINIO_BUCKET, not nowhere."""
+    import rag_workbench.core.object_store as facade
+    from rag_workbench import runtime
+    from rag_workbench.config import settings
+
+    seen: dict[str, object] = {}
+
+    class Recorder:
+        def put(self, ref, data, content_type):
+            seen["bucket"] = ref.bucket
+
+    monkeypatch.setattr(runtime, "runtime",
+                        lambda: SimpleNamespace(objects=lambda: Recorder()))
+
+    facade.put_bytes(b"x", "k", "text/plain")
+
+    assert seen["bucket"] == settings.minio_bucket

@@ -102,14 +102,16 @@ def test_the_store_ports_are_the_store_adapters(monkeypatch) -> None:
 def test_storage_mode_is_not_read_anywhere_else() -> None:
     """The whole point: one switch, not fourteen.
 
-    The service layer still branches on `storage_mode()` until the call sites
-    are migrated; this test is that migration's acceptance check.
+    `clients/` holds the retired MCP clients. They still define their own
+    `storage_mode()`, but nothing calls it: the four services that did now ask
+    the runtime. The directory is deleted with the rest of the MCP path.
     """
     import pathlib
     root = pathlib.Path("rag_workbench")
     hits = [str(p) for p in root.rglob("*.py")
             if "storage_mode()" in p.read_text(encoding="utf-8")
-            and "adapters" not in p.parts and p.name != "runtime.py"
+            and "adapters" not in p.parts
+            and "clients" not in p.parts
             and p.parent.name != "runtime"]
 
     assert hits == []

@@ -77,6 +77,15 @@ class VectorPort(Protocol):
     def delete_document(self, collection: str, document_id: str) -> None:
         ...
 
+    def document_chunks(self, collection: str,
+                        document_id: str) -> list[VectorHit]:
+        """The rows written for one document.
+
+        Used by the re-chunk path to carry page/section over from the previous
+        split. `distance` is `None` here: this is a lookup, not a match.
+        """
+        ...
+
     def drop(self, collection: str) -> None:
         """Delete the collection and its rows; irreversible."""
         ...
