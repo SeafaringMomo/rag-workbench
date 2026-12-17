@@ -99,13 +99,13 @@ class Settings:
     lightrag_chunk_overlap_token_size: int = int(
         os.getenv("LIGHTRAG_CHUNK_OVERLAP_SIZE", "100"))
     # ------------------------------------------------------- storage gateway
-    # `gateway` sends vector and object IO through the rag-store service;
-    # `direct` keeps the Milvus / MinIO SDK path for a storage the gateway
-    # cannot reach. The gateway runs as its own service (its own repository),
-    # so the workbench reads the handful of values it needs to *reach* it here
-    # rather than importing the package. Variables are `RAG_STORE_*`, matching
-    # the gateway's own `.env`.
-    storage_mode: str = os.getenv("RAG_STORE_STORAGE_MODE", "gateway")
+    # Which backend serves each storage port is decided in
+    # `rag_workbench/runtime` from `STORAGE_BACKEND` / `PORT_BACKENDS`; it is
+    # deliberately not a field here, so nothing can read a second copy of it.
+    # The gateway runs as its own service (its own repository), so the
+    # workbench reads the handful of values it needs to *reach* it here rather
+    # than importing the package. Variables are `RAG_STORE_*`, matching the
+    # gateway's own `.env`.
     gateway_url: str = os.getenv("RAG_STORE_PUBLIC_URL", "")
     gateway_host: str = os.getenv("RAG_STORE_GATEWAY_HOST", "127.0.0.1")
     gateway_port: int = int(os.getenv("RAG_STORE_GATEWAY_PORT", "8765"))

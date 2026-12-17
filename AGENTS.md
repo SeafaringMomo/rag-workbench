@@ -76,12 +76,25 @@ npm test         # vitest
 ```
 
 The storage gateway is started from its own checkout (`cd ../rag-store`, then
-`.venv/bin/python -m rag_store.gateway.main` or `rag-store`), with
-`RAG_STORE_MCP_ENABLED=true` because this client uses its MCP mounts. With
-`RAG_STORE_STORAGE_MODE=gateway` (the default) it must be running before an
-upload; `direct` falls back to the Milvus / MinIO SDKs.
+`.venv/bin/python -m rag_store.gateway.main` or `rag-store`). This client speaks
+its REST `/v1` surface, which is on by default; the MCP mounts are not used.
+With `STORAGE_BACKEND=store` (the default) it must be running before an upload;
+`STORAGE_BACKEND=direct`, or a `PORT_BACKENDS` override for one port, falls back
+to the Milvus / MinIO / Neo4j SDKs.
 
 ## Architecture notes
+
+**One switch picks the backend; the service layer never knows which.** Storage
+is reached through four ports in `rag_workbench/ports/` (objects, vectors,
+graphs, kv) and `rag_workbench/runtime/__init__.py` is the only module that
+reads `STORAGE_BACKEND` / `PORT_BACKENDS`. `adapters/direct/` talks to the SDKs,
+`adapters/store/` talks to rag-store's `/v1`, and both must pass
+`tests/test_port_equivalence.py` — including the message an illegal input
+produces. Never branch on the backend below `runtime/`: `tests/test_storage_runtime.py`
+asserts `storage_mode()` appears nowhere else. Validation lives in
+`ports/validate.py`, so a bad collection name is refused before either backend
+sees it, and `audit/storage_ops.py` records every write so the direct path stays
+comparable with the gateway's own audit log.
 
 **Two engines, one model layer.** `rag_workbench/services/lightrag_bridge.py` adapts
 the workbench `model_registry` to LightRAG's `llm_model_func` / `EmbeddingFunc`
@@ -194,9 +207,11 @@ routes working (the SPA fallback) without swallowing unknown `/api/*` paths —
 `.env` (git-ignored) is the source of truth; `.env.example` is the template and
 must be updated whenever a knob is added. Key groups: server (HOST/PORT/CORS),
 models (`CHAT_MODEL`, `EMBEDDING_MODEL`, `MODELS`), chunking, storage (Milvus /
-MinIO), gateway connection (`RAG_STORE_STORAGE_MODE`, `RAG_STORE_PUBLIC_URL`,
+MinIO), gateway connection (`STORAGE_BACKEND`, `PORT_BACKENDS`,
+`RAG_STORE_PUBLIC_URL`,
 `RAG_STORE_GATEWAY_HOST`/`RAG_STORE_GATEWAY_PORT`, `RAG_STORE_AUTH_MODE`,
-`RAG_STORE_DEV_TOKEN`, `RAG_STORE_MAX_INLINE_KB`), LightRAG (`LIGHTRAG_VECTOR_STORAGE`,
+`RAG_STORE_DEV_TOKEN`, `RAG_STORE_CLIENT_ID`, `RAG_STORE_CA_CERT`,
+`RAG_STORE_TOKEN_FILE`, `RAG_STORE_MAX_INLINE_KB`), LightRAG (`LIGHTRAG_VECTOR_STORAGE`,
 `LIGHTRAG_WORKSPACE`, `LIGHTRAG_CHUNK_TOKEN_SIZE`, `MINIO_BUCKET_LIGHTRAG`,
 `DEFAULT_ENGINE`, `LIGHTRAG_ENGINE_POOL_SIZE`), the split/ingest pipeline
 (`STAGING_DIR`, `AI_CHUNK_*`, `QA_*`).
