@@ -17,6 +17,7 @@ import logging
 from urllib.parse import quote
 
 from rag_workbench.adapters.store.client import StoreClient
+from rag_workbench.audit.storage_ops import record_storage_op
 from rag_workbench.ports.errors import UpstreamError
 from rag_workbench.ports.objects import ObjectInfo, ObjectRef, ObjectStat
 from rag_workbench.ports.validate import validate_object_key
@@ -59,6 +60,8 @@ class StoreObjectAdapter:
                 "data": base64.b64encode(data).decode("ascii"),
                 "content_type": content_type},
             params={"bucket": bucket})
+        record_storage_op(backend="store", operation="objects.put",
+                          target=bucket, bytes_in=len(data), status="ok")
         return ObjectStat(bucket=bucket, key=ref.key, size=len(data),
                           content_type=content_type)
 

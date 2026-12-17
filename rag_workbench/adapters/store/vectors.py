@@ -14,6 +14,7 @@ import base64
 import logging
 
 from rag_workbench.adapters.store.client import StoreClient
+from rag_workbench.audit.storage_ops import record_storage_op
 from rag_workbench.ports.errors import UpstreamError
 from rag_workbench.ports.validate import (validate_collection, validate_dimension,
                                           validate_document_id, validate_top_k)
@@ -92,6 +93,11 @@ class StoreVectorAdapter:
             "PUT", f"{self._path(name)}/documents/{document_id}/chunks",
             json=payload)
         written = int(result.get("written") or len(rows))
+        record_storage_op(backend="store", operation="vectors.upsert",
+                          target=name,
+                          bytes_in=sum(len(row.content.encode("utf-8"))
+                                       + len(row.vector) * 4 for row in rows),
+                          status="ok")
         logger.info("store vectors written collection=%s doc_id=%s rows=%d",
                     name, document_id, written)
         return written

@@ -89,6 +89,25 @@ def connection():
         if "job_id" not in usage_columns:
             db.execute("ALTER TABLE usage ADD COLUMN job_id TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS idx_usage_domain ON usage(domain, created_at)")
+        # One row per storage operation, whichever backend served it. The
+        # columns mirror the gateway's own audit entries so a row from either
+        # path reads the same way; the direct path has no gateway to record it.
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS storage_ops (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            backend TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            target TEXT NOT NULL,
+            bytes_in INTEGER NOT NULL DEFAULT 0,
+            bytes_out INTEGER NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL,
+            error TEXT,
+            request_id TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_storage_ops_time ON storage_ops(created_at);
+        """)
         # Label the rows written before the columns existed. Guarded by
         # `user_version` so a row a caller labelled deliberately is never
         # relabelled by a restart.

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 from typing import Callable
 
 from rag_workbench.ports.errors import NotSupported
@@ -52,11 +53,28 @@ class DirectObjectAdapter:
 
     def put(self, ref: ObjectRef, data: bytes, content_type: str) -> ObjectStat:
         bucket = self._check(ref)
-        self.ensure_bucket(bucket)
-        self._client().put_object(bucket, ref.key, io.BytesIO(data),
-                                  length=len(data), content_type=content_type)
+        started = time.monotonic()
+        try:
+            self.ensure_bucket(bucket)
+            self._client().put_object(bucket, ref.key, io.BytesIO(data),
+                                      length=len(data), content_type=content_type)
+        except Exception as exc:
+            self._audit("objects.put", bucket, len(data), started, exc)
+            raise
+        self._audit("objects.put", bucket, len(data), started)
         return ObjectStat(bucket=bucket, key=ref.key, size=len(data),
                           content_type=content_type)
+
+    def _audit(self, operation: str, target: str, bytes_in: int,
+               started: float, error: Exception | None = None) -> None:
+        from rag_workbench.audit.storage_ops import record_storage_op
+
+        record_storage_op(
+            backend="direct", operation=operation, target=target,
+            bytes_in=bytes_in,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            status="error" if error else "ok",
+            error=str(error)[:2000] if error else "")
 
     def put_file(self, ref: ObjectRef, path: str,
                  content_type: str) -> ObjectStat:

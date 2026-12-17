@@ -11,6 +11,7 @@ Two things are deliberately narrower than the existing code in
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable
 
 from rag_workbench.ports.errors import ValidationError
@@ -105,16 +106,36 @@ class DirectVectorAdapter:
             self.ensure(name, dimension)
         payload = [self._row(name, document_id, index, row)
                    for index, row in enumerate(rows)]
-        client.upsert(collection_name=name, data=payload)
-        if replace:
-            # Upsert already replaced the rows written above; this drops the
-            # stale tail left by an earlier, longer split.
-            client.delete(collection_name=name,
-                          filter=f'doc_id == "{document_id}" and '
-                                 f"chunk_index >= {len(payload)}")
+        bytes_in = sum(len(row.content.encode("utf-8")) + len(row.vector) * 4
+                       for row in rows)
+        started = time.monotonic()
+        try:
+            client.upsert(collection_name=name, data=payload)
+            if replace:
+                # Upsert already replaced the rows written above; this drops the
+                # stale tail left by an earlier, longer split.
+                client.delete(collection_name=name,
+                              filter=f'doc_id == "{document_id}" and '
+                                     f"chunk_index >= {len(payload)}")
+        except Exception as exc:
+            self._audit("vectors.upsert", name, bytes_in, started, exc)
+            raise
+        self._audit("vectors.upsert", name, bytes_in, started)
         logger.info("Milvus vectors written collection=%s doc_id=%s rows=%d",
                     name, document_id, len(payload))
         return len(payload)
+
+    def _audit(self, operation: str, target: str, bytes_in: int,
+               started: float, error: Exception | None = None) -> None:
+        """One row per operation; the port is where a caller cannot forget it."""
+        from rag_workbench.audit.storage_ops import record_storage_op
+
+        record_storage_op(
+            backend="direct", operation=operation, target=target,
+            bytes_in=bytes_in,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            status="error" if error else "ok",
+            error=str(error)[:2000] if error else "")
 
     def _row(self, collection: str, document_id: str, index: int,
              row: VectorRow) -> dict:
