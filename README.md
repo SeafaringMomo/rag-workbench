@@ -210,13 +210,8 @@ LLM 与 embedding 都走工作台的 `model_registry`，因此模型选择与 To
 LightRAG 的 collection 名为 `<workspace>_<namespace>_<model>_<dim>d`，永远不等于工作台自己的
 collection。
 
-LightRAG 不再是 pip 依赖，而是**直接在项目根的同级检出里 import**：
-
-```bash
-git clone https://github.com/HKUDS/LightRAG.git   # 放到项目根，目录名必须是 LightRAG
-scripts/slim_lightrag.sh --dry-run                 # 可选：先看会删掉什么
-scripts/slim_lightrag.sh                           # 可选：删掉 server 前端、测试、示例
-```
+LightRAG 以裁剪后的 MIT 副本固定在 `LightRAG/`（见 `LightRAG/VENDOR.md`），
+不再需要在项目根再检出一份；升级时按该文件的保留清单同步上游即可。
 
 `rag_workbench/services/lightrag_runtime.py` 在运行时解析：先看是否已安装 `lightrag`
 包，没有就把 `LightRAG/` 插进 `sys.path` 再 import；两者都没有时报错并指出期望路径。

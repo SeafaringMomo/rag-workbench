@@ -77,7 +77,7 @@ class TokenStore:
 
     def _refresh_locked(self) -> str:
         if not self._refresh_token:
-            raise _ReconnectNeeded(
+            raise StoreReconnectNeeded(
                 "no refresh token available; run the store authorization flow "
                 "so the workbench can obtain one")
         # Re-read: another process may have rotated the token while we waited
@@ -99,7 +99,7 @@ class TokenStore:
     def _apply_locked(self, payload: dict) -> None:
         access = str(payload.get("access_token") or "")
         if not access:
-            raise _ReconnectNeeded("the token endpoint returned no access token")
+            raise StoreReconnectNeeded("the token endpoint returned no access token")
         self._access = access
         self._refresh_token = str(payload.get("refresh_token")
                                   or self._refresh_token or "")
@@ -126,5 +126,10 @@ class TokenStore:
             logger.warning("could not chmod the token file %s", self._path)
 
 
-class _ReconnectNeeded(RuntimeError):
-    """The stored credentials cannot be used; a human must reconnect."""
+class StoreReconnectNeeded(RuntimeError):
+    """The stored credentials cannot be used; a human must reconnect.
+
+    Public because a caller has to be able to tell "the store is unreachable"
+    from "the store is fine, but nobody has authorized this process yet" -- the
+    second is not an outage and the message says what to run.
+    """

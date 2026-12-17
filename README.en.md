@@ -230,14 +230,9 @@ accounting are shared. LightRAG names its collections
 `<workspace>_<namespace>_<model>_<dim>d`, which never equals the workbench's own
 collection.
 
-LightRAG is no longer a pip dependency; it is **imported from a checkout beside the
-project root**:
-
-```bash
-git clone https://github.com/HKUDS/LightRAG.git   # at the project root, directory name LightRAG
-scripts/slim_lightrag.sh --dry-run                 # optional: preview what will be removed
-scripts/slim_lightrag.sh                           # optional: drop the server UI, tests, examples
-```
+LightRAG ships as a trimmed MIT copy inside `LightRAG/` (see `LightRAG/VENDOR.md`);
+there is no second checkout to make. To upgrade, follow the keep-list in that
+file when re-syncing upstream.
 
 `rag_workbench/services/lightrag_runtime.py` resolves at runtime: an installed
 `lightrag` package wins; otherwise `LightRAG/` is inserted into `sys.path` and

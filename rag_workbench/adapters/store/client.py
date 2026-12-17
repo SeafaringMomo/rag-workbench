@@ -20,9 +20,25 @@ from typing import Callable
 
 import httpx
 
+from rag_workbench.adapters.store.token_store import StoreReconnectNeeded
 from rag_workbench.ports.errors import UpstreamError
 
 logger = logging.getLogger(__name__)
+
+
+def _ssl_verify(verify: str | bool):
+    """A CA path becomes a context; httpx deprecated passing the path itself.
+
+    Doing it here, once per client, also means the file is read once rather
+    than per request.
+    """
+    if not verify:
+        return False
+    if verify is True:
+        return True
+    import ssl
+
+    return ssl.create_default_context(cafile=str(verify))
 
 
 class StoreClient:
@@ -39,7 +55,7 @@ class StoreClient:
                  transport: httpx.BaseTransport | None = None):
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
-        self._verify = verify
+        self._verify = _ssl_verify(verify)
         self._timeout = timeout
         self._transport = transport
 
@@ -50,9 +66,14 @@ class StoreClient:
 
     def _token(self) -> str:
         source = self._token_provider
-        if callable(source):
-            return source()
-        return source.access_token()
+        try:
+            if callable(source):
+                return source()
+            return source.access_token()
+        except StoreReconnectNeeded as exc:
+            # Not an outage: the gateway may be perfectly healthy and simply has
+            # nobody authorized *this process* yet. Keep them distinguishable.
+            raise UpstreamError(str(exc), status=401) from exc
 
     def _headers(self, extra: dict | None = None) -> dict:
         headers = {"Authorization": f"Bearer {self._token()}"}

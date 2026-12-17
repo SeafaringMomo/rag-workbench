@@ -63,8 +63,8 @@ Optional extras: `uv sync --extra dev`.
 
 LightRAG is not a dependency: `services/lightrag_runtime.py` imports it from the
 vendored `LightRAG/` tree checked into this repository (an installed `lightrag`
-package wins if present). It is a trimmed MIT copy — see `LightRAG/VENDOR.md`;
-`scripts/slim_lightrag.sh` re-trims a fresh upstream tree.
+package wins if present). It is a trimmed MIT copy — see `LightRAG/VENDOR.md`
+for what was removed and the keep-list to apply when re-syncing upstream.
 
 Frontend (needs Node 20+):
 

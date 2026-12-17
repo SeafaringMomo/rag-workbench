@@ -8,7 +8,7 @@ without a second checkout; the workbench imports `lightrag` from it at runtime
 
 ## What was removed
 
-`scripts/slim_lightrag.sh` trims the tree to the modules the workbench imports.
+The tree was trimmed by hand to the modules the workbench imports.
 Removed: the upstream server stack (`lightrag/api/*`, except `__init__.py`), its
 web UI (`lightrag_webui/`), tests, examples, docs, scripts, evaluation and tools,
 plus build artifacts.
@@ -20,10 +20,7 @@ plus build artifacts.
 
 `LightRAG/` was taken from upstream and trimmed; it is **not** a git checkout, so
 there is no upstream history here. To update, replace the tree with a fresh
-upstream copy and re-run the trim script:
-
-```bash
-scripts/slim_lightrag.sh
-```
+upstream copy and re-apply the removals above, keeping
+`lightrag/api/__init__.py`.
 
 The version in use is recorded by `lightrag/__init__.py` (`1.5.9`).

@@ -23,7 +23,7 @@ data/
 logs/
 
 # LightRAG is vendored (trimmed, MIT) so a fresh clone runs without a second
-# checkout; see LightRAG/VENDOR.md and scripts/slim_lightrag.sh.
+# checkout; see LightRAG/VENDOR.md.
 *.sqlite3
 *.log
 
