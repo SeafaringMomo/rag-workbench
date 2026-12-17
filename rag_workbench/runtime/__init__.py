@@ -1,9 +1,9 @@
 """Which backend each port is bound to, decided in one place.
 
-Before this module the choice was made fourteen times, by three functions all
-called `storage_mode()`. A caller that reached a different one of those than its
-neighbour could write through two backends in the same request. Here the choice
-is made once and the callers only see a port.
+Before this module the choice was made fourteen times, by three same-named
+helpers in different packages. A caller that reached a different one of those
+than its neighbour could write through two backends in the same request. Here
+the choice is made once and the callers only see a port.
 
 `STORAGE_BACKEND` names the default (`store` or `direct`); `PORT_BACKENDS`
 overrides it per port, which is what lets the graph move to the store before its

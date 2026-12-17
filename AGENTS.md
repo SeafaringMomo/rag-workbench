@@ -8,10 +8,11 @@ source text — a **native** chunk store (chunk → embed → Milvus) and an opt
 **LightRAG** graph index (chunk → LLM entity/relation extraction → graph +
 vectors).
 
-Storage (Milvus, MinIO) is reached through an **MCP gateway**, which is a
-separate service in its own repository (`rag-store`, checked out beside this one).
-This repository never imports that package: it holds only the client side
-(`rag_workbench/clients/`) and the connection settings.
+Storage (Milvus, MinIO, Neo4j) is reached through a **storage port layer**, backed
+either by rag-store — a separate service in its own repository (`rag-store`,
+checked out beside this one) — or by the SDKs directly. This repository never
+imports that package: it holds only the adapters
+(`rag_workbench/adapters/{store,direct}/`) and the connection settings.
 
 ## Layout
 
@@ -30,7 +31,12 @@ rag_workbench/         the application package
                        engine pool), chunking, documents, conversions, chat,
                        lightrag_runtime, lightrag_bridge / lightrag_engine /
                        lightrag_ingest
-  clients/             outbound adapters: gateway client + direct SDK fallback
+  adapters/            storage adapters: store/ (rag-store `/v1`) and direct/
+                       (Milvus, MinIO, Neo4j SDKs, plus the local JSON KV)
+  ports/               the four storage interfaces, their data classes and the
+                       shared input validation
+  runtime/             the one place that decides which adapter backs each port
+  audit/               storage_ops, the per-operation record both backends write
   api/                 app.py (assembly) + routes/ (split by domain; split, ingest,
                        settings are the two-page flow)
 webui/                 React 19 + TypeScript UI, built to dist/ and served at /
@@ -170,10 +176,10 @@ passes it verbatim, so percent-encoding here would store `%E6%8A%A5…` literall
 Never build `documents/<id>/<name>` by hand.
 
 **A write establishes its bucket.** The gateway stopped creating buckets as a
-side effect of a write (`5350537`), so `clients/object_store.py` calls
-`bucket_ensure` before every put. Not cached per process: a bucket removed
-between two writes would otherwise stay in the cache and every later write
-would 404.
+side effect of a write (`5350537`), so `adapters/direct/objects.py` and
+`adapters/store/objects.py` both ensure the bucket before every put. Not cached
+per process: a bucket removed between two writes would otherwise stay in the
+cache and every later write would 404.
 
 **Storage crosses a process boundary.** The gateway serves bearer tokens and an
 unencrypted consent form, so remote access needs a TLS-terminating reverse proxy

@@ -12,6 +12,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from rag_workbench import runtime
 from rag_workbench.config import settings
 from rag_workbench.core.usage_store import init_db, list_conversions, update_conversion
 from rag_workbench.logging_config import configure_logging
@@ -85,6 +86,6 @@ def shutdown() -> None:
     from rag_workbench.services import ingest
     ingest.shutdown_pool()
     lightrag_engine.shutdown_engine()
-    # The MCP clients keep one long-lived session per service on their own loops.
-    from rag_workbench.clients import gateway
-    gateway.close_all()
+    # Store calls go through one short-lived httpx client per request
+    # (`adapters/store/client.py`), so there is no pooled session to close.
+    runtime.reset()

@@ -7,9 +7,9 @@ from rag_workbench.config import settings
 
 def test_packages_import() -> None:
     import rag_workbench.api.app as api
-    import rag_workbench.clients.gateway  # noqa: F401 - must not need the MCP repo
     import rag_workbench.core.usage_store  # noqa: F401
     import rag_workbench.parsing.document_parser  # noqa: F401
+    import rag_workbench.runtime  # noqa: F401 - the storage selection point
     import rag_workbench.services.documents  # noqa: F401
 
     assert api.app.title == "RAG Model Workbench"
