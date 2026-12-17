@@ -114,6 +114,14 @@ class Settings:
     # The object endpoint's inline ceiling, mirrored for `put_bytes`'s choice
     # between an inline upload and a presigned one.
     gateway_max_inline_kb: int = int(os.getenv("RAG_STORE_MAX_INLINE_KB", "1024"))
+    # The OAuth client pre-registered on the gateway (`rag-store-seed-client`),
+    # and the CA its self-signed TLS uses. The CA is passed to `httpx.verify`
+    # rather than exported as SSL_CERT_FILE, which would also change how the
+    # workbench reaches the model provider.
+    rag_store_client_id: str = os.getenv("RAG_STORE_CLIENT_ID", "workbench")
+    rag_store_ca_cert: str = os.getenv("RAG_STORE_CA_CERT", "")
+    rag_store_token_file: str = _path("RAG_STORE_TOKEN_FILE",
+                                      str(DATA_DIR / "store-tokens.json"))
 
     @property
     def gateway_base_url(self) -> str:
