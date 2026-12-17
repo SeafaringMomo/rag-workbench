@@ -11,6 +11,7 @@ without reaching for a database.
 from __future__ import annotations
 
 import csv
+import contextvars
 import io
 import json
 import logging
@@ -127,8 +128,13 @@ def generate_for_document(doc_id: str, *, pairs_per_chunk: int | None = None,
                 progress("qa", f"第 {chunk.index + 1}/{len(slices)} 片完成，"
                                 f"{len(pairs)} 对")
     else:
+        # `submit()` does not copy the caller's context, so a QA call issued
+        # from this pool would record `other` instead of the split domain. Each
+        # submission takes its own snapshot: one shared `Context` cannot be
+        # entered by two threads at once.
         with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            futures = {pool.submit(ask, chunk): chunk for chunk in slices}
+            futures = {pool.submit(contextvars.copy_context().run, ask, chunk): chunk
+                       for chunk in slices}
             for future in as_completed(futures):
                 chunk = futures[future]
                 try:

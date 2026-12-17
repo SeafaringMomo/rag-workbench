@@ -21,6 +21,7 @@ chunker; the manifest records that this happened.
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -258,8 +259,11 @@ def _collect_boundaries(body: str, windows: list[dict], document: dict,
                 logger.warning("Semantic window failed index=%s error=%s",
                                window["index"], exc)
     else:
+        # See `qa.py`: `submit()` drops the caller's context, so each window
+        # takes its own snapshot or the domain is lost.
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(ask, window): window for window in windows}
+            futures = {pool.submit(contextvars.copy_context().run, ask, window): window
+                       for window in windows}
             for future in as_completed(futures):
                 window = futures[future]
                 try:
