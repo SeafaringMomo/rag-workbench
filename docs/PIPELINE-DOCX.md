@@ -32,7 +32,7 @@ Neo4j。文中所有路径都是仓库内的真实实现，行号以当前 `main
                       │  profile = full / vectors / graph / archive  │
                       └───────┬───────────────┬──────────────────────┘
                               ▼               ▼
-                   MinIO (经网关 MCP)     LightRAG 引擎（引擎池）
+                   MinIO                  LightRAG 引擎（引擎池）
                    documents/…            ├─ Milvus: chunks/entities/relationships
                    chunksets/…            └─ Neo4j : <workspace> 标签的节点与边
 ```
@@ -58,7 +58,7 @@ Neo4j。文中所有路径都是仓库内的真实实现，行号以当前 `main
 了对 MinerU 和模型服务的并发。
 
 **这一步不碰任何数据库和对象存储**——这是刻意的：切分页在 Milvus / Neo4j /
-网关全部宕机时仍然可用（`services/split.py` 模块文档）。
+MinIO 全部宕机时仍然可用（`services/split.py` 模块文档）。
 
 ---
 
@@ -288,15 +288,14 @@ data/staging/<doc_id>/
    返回条数必须与输入一致，否则直接报错；同一批向量的维度必须唯一。
 2. **维度校验**：若配置了 `EMBEDDING_DIMENSION` 且与模型返回不一致，报错而不是
    静默写入（否则 Milvus 在插入时才报一个难懂的错）。
-3. **写入**：网关模式下调用 `vector_store.upsert_chunks`
-   （`clients/vector_store.py:63`）→ MCP 工具 `chunks_upsert` → 网关
-   `VectorStore.upsert_chunks` → Milvus。直连模式下本地 `pymilvus` 写入。
-   **注意建表是直连的**：原生路径在 `documents.py:489`（上传/转换）与
-   `documents.py:349`（materialize）都先用 `settings_store.milvus_client()` 直接连
-   Milvus 执行 `ensure_collection` + `load_collection`，之后才由 `insert_chunks`
-   按 `storage_mode` 决定数据走网关还是直连。也就是说**原生路径的 DDL 从不经过
-   网关**，只有写入和检索会经过。
-4. **行结构**（两条路径一致）：
+3. **写入**：调用 `vector_store.upsert_chunks`
+   （`clients/vector_store.py:63`）写入 Milvus；`insert_chunks` 按切片条数返回
+   写入行数。
+   **注意建表在客户端之外**：原生路径在 `documents.py:489`（上传/转换）与
+   `documents.py:349`（materialize）都先用 `settings_store.milvus_client()` 执行
+   `ensure_collection` + `load_collection`，之后才由 `insert_chunks` 写入数据。
+   `vector_store.upsert_chunks` 只会补建缺失的集合与索引，正常路径下已经存在。
+4. **行结构**：
 
    | 字段 | 值 |
    |---|---|
@@ -304,17 +303,16 @@ data/staging/<doc_id>/
    | `doc_id` | 文档 id |
    | `doc_name` | 原始文件名 |
    | `chunk_index` | 片序号 |
-   | `content` | 切片正文（网关侧截断到 65535 字符） |
-   | `vector` | float32 向量，base64 传输（`f32_base64`，小端） |
+   | `content` | 切片正文（集合定义为 `VARCHAR(65535)`，`embedding.py:53`） |
+   | `vector` | float32 向量 |
    | `title` | 文档标题（缺省取首片章节） |
    | `url` | `minio://<bucket>/<key>` |
    | `page` | 页码（逐片优先，文档级兜底） |
    | `metadata` | `{embedding_model, section, chunk_index}` JSON |
 
 5. **集合**：`apptest_collection`（`MILVUS_COLLECTION`），由 `documents.py:489`
-   直连 `ensure_collection` 建表并创建 `AUTOINDEX`（`COSINE`），随后
-   `load_collection`；网关侧的 `chunks_upsert` 只会补建缺失的集合与索引，正常
-   路径下已经存在。
+   用 `ensure_collection` 建表并创建 `AUTOINDEX`（`COSINE`），随后
+   `load_collection`。
 6. **替换语义**：`replace=True` 先 upsert 新行，再删除
    `doc_id == X and chunk_index >= len(new)` 的旧行，避免重切后残留尾巴。
 
@@ -373,10 +371,10 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
 |---|---|---|
 | 切分单位 | 字符（`CHUNK_SIZE=900`/`CHUNK_OVERLAP=120`） | token（`1200`/`100`） |
 | 嵌入调用方 | 工作台 `registry.embed` | LightRAG 经桥接调用 `registry.embed` |
-| 写入调用方 | 工作台 `chunks_upsert` | LightRAG 的 `MilvusVectorDBStorage` |
-| 传输路径 | 经 MCP 网关 | **直连** `MILVUS_URI`（不经网关） |
+| 写入调用方 | 工作台 `insert_chunks` | LightRAG 的 `MilvusVectorDBStorage` |
+| 传输路径 | 工作台 `vector_store` 客户端 | **直连** `MILVUS_URI` |
 | 集合 | `MILVUS_COLLECTION` | `<ws>_<namespace>_<model>_<dim>d` |
-| 集合创建 | 工作台直连 `ensure_collection`（不经网关） | LightRAG `_create_collection_if_not_exist` |
+| 集合创建 | 工作台 `ensure_collection` | LightRAG `_create_collection_if_not_exist` |
 | 图谱 | 无 | 有 |
 
 ---
@@ -483,8 +481,7 @@ Neo4j 数据库由 `NEO4J_DATABASE` 决定（本机 `neo4j`）；LightRAG 在连
 返回前统一归一化成 `{nodes:[{id,label,type,properties}], edges:[{id,source,target,
 description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部对象。
 
-> 图谱读取**不经过网关**：LightRAG 直接用 `NEO4J_URI` 连接。网关仓库里的
-> `/v1/graph/*` 与 `/mcp/graph` 是给其它调用方准备的，工作台目前不用。
+> 图谱读取**不经过任何存储客户端**：LightRAG 直接用 `NEO4J_URI` 连接。
 
 ---
 
@@ -505,7 +502,7 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 `_write_targets`（`ingest.py:195`）的顺序：
 
 1. `_archive`：原件 → `documents/<doc_id>/<原文件名>`；四件套 →
-   `chunksets/<doc_id>/…`，全部经网关写入**该引擎的 bucket**（LightRAG 是
+   `chunksets/<doc_id>/…`，全部写入**该引擎的 bucket**（LightRAG 是
    `apptest-bucket-lightrag`；写前会 `bucket_ensure`）。
 2. 标记 `milvus` / `neo4j` 两个步骤为 `processing`。
 3. 从引擎池取引擎，`lightrag_ingest.index_document_lightrag(...)`：
@@ -565,7 +562,7 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 
 ## 10. 一条 docx 的实机验证序列
 
-前提：网关已启动且开启 MCP（`RAG_STORE_MCP_ENABLED=true`）。
+前提：Milvus / MinIO / Neo4j 可达。
 
 ```bash
 # 1) 切分（替换为真实文件名）
@@ -610,8 +607,8 @@ curl -s -X POST "http://127.0.0.1:8000/api/graph/subgraph?label=*&max_depth=2&ma
 1. **“切分页的固定切分 = 字符切分”**：不是。切分页只有 token 切分；字符切分只在
    旧上传接口的原生引擎里。
 2. **“问答对会被检索”**：不会。它们是导出物，不写任何索引。
-3. **“LightRAG 的向量也走网关”**：不。LightRAG 直连 Milvus 与 Neo4j；
-   只有工作台自己的原生向量和全部对象存储走网关。
+3. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：不。LightRAG 直连
+   Milvus 与 Neo4j；工作台的 `vector_store` 客户端只服务原生引擎的向量。
 4. **“切片下载和索引内容可能不一致”**：固定切分与 AI 切分都刻意保证一致——
    同一份归一化文本、同一套切分器、预切分通过内容哈希注入。
 5. **“模型生成的文本可能进索引”**：AI 切分只接受模型给出的、能在原文里找到的

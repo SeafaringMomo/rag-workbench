@@ -330,9 +330,7 @@ The tool list, `/v1` routes, auth flow and error semantics live in that reposito
 ## Data-flow documents
 
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) (Chinese): one docx end to end — parsing, chunking, QA pairs, embedding, Milvus writes, and LightRAG's entity/relation extraction into Neo4j.
-- [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md) (Chinese): the **planned** storage backend — rag-store only, `dev`/`oauth` auth, and how LightRAG would attach. **Not implemented**; the two boundaries above still describe the current code.
-- [`docs/RAG-STORE-REQUIREMENTS.md`](docs/RAG-STORE-REQUIREMENTS.md) (Chinese): the interface changes the workbench needs from rag-store to carry LightRAG's storage contracts (G1–G3, V1–V3).
-- [`docs/RAG-STORE-ISSUES.md`](docs/RAG-STORE-ISSUES.md) (Chinese): measured rag-store problems — OAuth bootstrap, edge semantics, MCP-vs-REST authorization gaps.
+- [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) (Chinese): the **technical plan** (pending review) for splitting split and ingest into separate services — three-process topology, layering and ports, two storage access paths, per-domain token accounting, and a P0–P16 implementation plan. **Not implemented.**
 
 ## Development notes
 

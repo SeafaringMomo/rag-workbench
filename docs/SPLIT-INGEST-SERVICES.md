@@ -1,0 +1,1249 @@
+# 切分与入库服务拆分及存储框架化技术方案
+
+| 项 | 内容 |
+|---|---|
+| 文档版本 | v1.0 |
+| 日期 | 2026-12-17 |
+| 分支 | `feat/split-ingest-service-split` |
+| 状态 | 待评审（评审通过前不实施） |
+| 适用范围 | `rag-workbench` 仓库；`rag-store` 网关仅作为外部依赖 |
+| 不在范围 | LightRAG 引擎内部实现、rag-store 自身接口实现 |
+
+---
+
+## 1. 背景与范围
+
+`rag-workbench` 当前为单进程单体应用，`services/split.py` 虽在模块文档中声明不访问
+数据库，但该边界仅由代码约定维持：同进程内的任意模块均可 import `ingest`、取得
+引擎池并写入 `documents` 表。该结构导致三项工程问题：
+
+1. LightRAG 实体抽取的 CPU/内存峰值与 UI、切分流程共享进程，大批量入库会阻塞
+   切分页响应；
+2. 切分与入库无法独立重启或独立扩缩容，任一侧变更均需整体停机；
+3. `usage` 表无域字段，切分（`task=chunking`/`qa`）与入库（`task=lightrag`）的
+   Token 消耗混于同一流水，无法分域统计。
+
+同时，平台与检索实现（`native` / `lightrag`）以及与存储 SDK（Milvus / MinIO /
+Neo4j）存在硬编码耦合：全仓 30 处分派点分布于 7 个文件，`storage_mode()` 分支
+散落 14 处，`direct` 路径完全绕过校验与审计。
+
+本方案覆盖三部分：
+
+1. 切分与入库拆分为独立进程，由中台统一代理与监控；
+2. 平台框架化：索引策略可插拔，解除与 `native` / `lightrag` 的直接耦合；
+3. 存储接入抽象为两套运行时（直连 / rag-store），两者均经平台端口层校验并产生
+   同构审计记录。
+
+---
+
+## 2. 现状基线
+
+以下事实用于确定方案约束，均通过代码阅读或运行验证取得。
+
+| 项 | 观测结果 | 来源 |
+|---|---|---|
+| 切分侧导入期依赖 | 单独 import `services/split.py` 时 `pymilvus`/`neo4j`/`minio`/`mcp`/LightRAG 存储类均未加载 | `sys.modules` 检查 |
+| token 切分依赖 | 仅 `lightrag.chunker` 与 `tiktoken` | 同上 |
+| 切分与入库交互方式 | 无进程内对象引用；仅经 `staging` 目录、`documents` 行、`jobs` 表 | 代码阅读 |
+| 检索实现位置 | `routes/chat.py:92`、`routes/graph.py:45,59,81` 均经 `lightrag_engine.get_engine()` → `ingest.query_engine()` | 代码阅读 |
+| 旧线 LightRAG 分支 | `services/documents.py:328,556,799`、`services/conversions.py:217` 均构造 LightRAG 引擎并打开 `data/lightrag/` | 代码阅读 |
+| contextvars 传播 | `ThreadPoolExecutor.submit()` 不传播；`run_coroutine_threadsafe` 与 `asyncio.to_thread` 传播 | 运行验证 |
+| 嵌套线程池 | `ai_chunking.py:261`、`qa.py:130` 的内层池丢失外层作用域；`copy_context()` 可修复 | 运行验证 |
+| 设置缓存可见性 | `core/runtime_settings.py:80` 为进程内 `lru_cache`，`set_settings` 仅本地 `invalidate()` | 代码阅读 |
+| 任务行自愈 | `runtime.recover_stale_conversions()` 仅处理 `conversions`，不处理 `jobs/job_items` | 代码阅读 |
+| `documents` 表列 | 无 `staged_at`、无 `state_updated_at` | `core/usage_store.py:103-114` |
+| UI 任务列表入口 | `SplitPage`/`IngestPage` 调用 `/api/jobs?kind=…`，`OverviewPage` 调用 `/api/jobs?limit=8` | 前端代码阅读 |
+| `ENGINE_*` 分派点 | 30 处，分布于 7 个文件 | `grep -c` |
+| `storage_mode()` 分支 | 14 处，含 3 个同名函数各自判定 | `grep` |
+
+---
+
+## 3. 目标结构
+
+### 3.1 部署拓扑
+
+```
+                        ┌───────────────────────────────────────────┐
+  浏览器 ── :1579 ────▶ │ rag-workbench  中台（控制面）              │
+                        │  UI / 目录 documents / 设置 / 账本        │
+                        │  /api/split/*  /api/ingest/*  ── 代理 ──┐  │
+                        │  /api/chat(lightrag) /api/graph/* ──────┼──┼──▶
+                        │  旧线 LightRAG 分支 ────────────────────┼──┼──▶
+                        └───────────────────────────────────────────┘  │
+                             ▲  /internal/documents/{id}/state（回调）   │
+                             │                                          │
+        ┌────────────────────┴─────────┐        ┌──────────────────────▼────────┐
+        │ rag-split   :8101             │        │ rag-ingest   :8102            │
+        │ 解析（MinerU/本地）           │        │ 策略调度 / data/lightrag/     │
+        │ 固定 token / AI 语义切分      │        │ MinIO 归档 / 向量+图谱写入    │
+        │ 问答对生成                    │◀───────│ 检索（问答 / 图谱）           │
+        │ data/staging / data/split.db  │ 拉取   │ data/ingest.db                │
+        │ 不访问存储后端                │ chunk- │                               │
+        └───────────────────────────────┘ set 包 └───────────────────────────────┘
+```
+
+三个进程由同一代码树、同一 `.venv`、同一 `.env` 启动（`config.py` 将相对路径
+锚定至 `PROJECT_ROOT`）。该约束为强制项：切分与入库必须使用同一 LightRAG 版本与
+同一 tiktoken 版本，否则固定切分在入库侧重切得到的边界将与下载切片不一致。
+
+### 3.2 分层
+
+```
+                 ┌──────────────────────────────────────────┐
+   业务层        │ split_plane / ingest_plane               │
+                 │ 仅调用 Ports，不感知后端                  │
+                 └──────────────────┬───────────────────────┘
+                                    │  Protocol
+                 ┌──────────────────▼───────────────────────┐
+   端口层        │ ports/: ObjectPort VectorPort GraphPort  │
+                 │          KVPort / validate               │
+                 └──────────────────┬───────────────────────┘
+                                    │ 由 Runtime 绑定
+                 ┌──────────────────▼───────────────────────┐
+   运行时        │ runtime/: DirectRuntime | StoreRuntime    │
+                 │ 唯一读取 STORAGE_BACKEND 的位置           │
+                 └────────┬─────────────────────┬───────────┘
+                          ▼                     ▼
+                ┌──────────────────┐  ┌──────────────────────┐
+   适配器       │ adapters/direct/ │  │ adapters/store/      │
+                │ pymilvus, minio, │  │ rag-store /v1 (httpx)│
+                │ neo4j SDK        │  │ + OAuth + TLS        │
+                └──────────────────┘  └──────────────────────┘
+
+   策略层      strategies/
+                 char_chunk.py      字符切分 + 自建集合（原 native）
+                 lightrag_graph.py  token 切分 + 图（原 lightrag）
+                 （新增策略 = 新增文件 + 注册一行）
+```
+
+### 3.3 依赖规则
+
+由 `tests/test_layout.py` 静态断言强制。
+
+| 层 | 允许 import | 禁止 |
+|---|---|---|
+| `shared` | 标准库、第三方非存储库 | 任何存储 SDK |
+| `ports` | `shared` | SDK、适配器 |
+| `runtime` | `shared`、`ports`、`adapters` | 业务层 |
+| `adapters/*` | `shared`、`ports` | 彼此（`direct` 不得 import `store`） |
+| `strategies/*` | `shared`、`ports` | SDK、适配器 |
+| `split_plane` | `shared` | 存储概念 |
+| `ingest_plane` | `shared`、`ports`、`strategies` | 适配器 |
+| `api`（中台） | `shared`、`ports`、`proxy` | `split_plane`、`ingest_plane` |
+
+`api/` 保持现路径不变：`tests/test_api_surface.py` 与 `tests/test_web_ui.py` 均
+import `rag_workbench.api.app`，多个测试通过 monkeypatch 操作
+`rag_workbench.api.routes.*`。移动该包将使两个测试必须修改，而这两个测试是
+「公开接口面不变」的验收依据。
+
+### 3.4 入口
+
+```
+[project.scripts]
+rag-workbench = "rag_workbench.api.app:main"   # 不变
+rag-split     = "rag_workbench.apps.split_app:main"
+rag-ingest    = "rag_workbench.apps.ingest_app:main"
+```
+
+---
+
+## 4. 数据归属
+
+每个表或目录仅有一个写者。
+
+| 表 / 目录 | 所有者 | 说明 |
+|---|---|---|
+| `documents` | 中台 | 唯一写者；切分/入库经回调上报状态 |
+| `app_settings` | 中台 | 设置页唯一写入点；值以快照下发 |
+| `usage`（split 域） | `rag-split` | `data/split.sqlite3` |
+| `usage`（ingest/chat 域） | `rag-ingest` | `data/ingest.sqlite3` |
+| `usage`（问答/转换/旧线） | 中台 | `data/usage.sqlite3` |
+| `jobs/job_items/job_steps`（split、qa） | `rag-split` | `data/split.sqlite3` |
+| `jobs/job_items/job_steps`（ingest、旧线 LightRAG） | `rag-ingest` | `data/ingest.sqlite3` |
+| 旧线原生任务（`ingest_tasks`、conversions） | 中台 | 不变 |
+| `data/staging/<doc_id>/` | `rag-split` | 入库经 HTTP 取包，不读该目录 |
+| `data/lightrag/` | `rag-ingest` | 唯一所有者；中台与旧线仅经 `/v1` |
+| `storage_ops`（存储操作审计） | 中台 | 两条存储路径共用 |
+
+---
+
+## 5. 接口契约
+
+服务间调用携带 `X-Service-Token`（来自 `SERVICE_TOKEN`，空值表示仅允许回环）。
+回环部署下为纵深防御措施，不构成认证体系。
+
+### 5.1 rag-split `:8101`
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/v1/jobs` | multipart，请求字段与 `/api/split/jobs` 保持一致；新增必填 `doc_id` 与 `settings` 快照（§6） |
+| GET | `/v1/jobs`、`/v1/jobs/{id}` | 任务列表/详情 |
+| GET | `/v1/documents/{id}/chunks`、`/chunks.zip`、`/parse.zip`、`/qa`、`/qa.zip` | 同上 |
+| POST | `/v1/documents/{id}/qa` | 问答对任务 |
+| DELETE | `/v1/documents/{id}` | 删除 staging；「已入库拒绝删除」判定由中台执行 |
+| GET | `/v1/documents/{id}/chunkset.zip` | 交接包（§5.4） |
+| POST | `/v1/estimate` | 成本预估 |
+| GET | `/v1/staging` | 暂存区占用 |
+| GET | `/v1/usage/summary` | 本域账本汇总 |
+| GET | `/v1/healthz` | 存活探针 |
+
+任务 id 前缀 `sp_`；问答对任务前缀 `qa_`。
+
+### 5.2 rag-ingest `:8102`
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/v1/jobs` | `{doc_ids, targets, settings}`；任务 id 前缀 `in_` |
+| GET | `/v1/jobs`、`/v1/jobs/{id}` | 任务列表/详情 |
+| GET | `/v1/targets` | 目标解析与可用性 |
+| POST | `/v1/index/text` | 旧线同步入库；返回写入结果 |
+| DELETE | `/v1/documents/{id}` | 删除索引 |
+| POST | `/v1/query` | `{message, mode, top_k, …}` → `{answer, sources, entities}` |
+| POST | `/v1/graph/subgraph`、`/labels/popular`、`/labels/search` | 请求与响应结构沿用 `routes/graph.py` |
+| GET | `/v1/status` | 策略实例状态 |
+| GET | `/v1/usage/summary` | `by_domain: {ingest, chat}` |
+| GET | `/v1/healthz` | 存活探针 |
+
+### 5.3 中台内部回调 `:1579`
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/internal/documents/{doc_id}/state` | 仅更新、不插入的幂等接口 |
+
+负载：
+
+```json
+{"status":"chunked","chunks":128,"chunker":"fixed","parse_engine":"mineru",
+ "qa_pairs":0,"staged_at":"2026-12-17T08:00:00Z","ingest_profile":"full",
+ "milvus_database":"apptest_database","neo4j_database":"neo4j",
+ "collection_name":"…","error":null,"job_id":"sp_…"}
+```
+
+约束：
+
+- `UPDATE … WHERE id=?` 影响 0 行时返回 `204` 并记录 warning，避免迟到回调复活
+  用户已删除的行；
+- 中台在创建行时写入 `name`/`sha256`/`created_at`/`staging_key`；上传字节经中台
+  转发，sha256 在转发时计算，无额外 IO；
+- `/v1/jobs` 返回 4xx 时中台删除该行；返回 5xx 或超时时保留行并置
+  `split_failed`；
+- `ingesting` 由中台在提交入库任务时写入；`/v1/jobs` 返回 409 时回退为 `chunked`。
+
+### 5.4 交接包 `GET /v1/documents/{id}/chunkset.zip`
+
+`manifest.json` 不可包含指向自身的 sha256，因此哈希置于独立文件
+`artifacts.json`，manifest 仅将 `schema_version` 升为 `1.2`。
+
+```
+chunkset.zip
+  chunks.jsonl / chunks.md / text.txt / manifest.json
+  artifacts.json
+  source.<ext>            （存在则包含）
+  parse.zip               （存在则包含）
+```
+
+```json
+{
+  "schema": "rag.chunkset.artifacts",
+  "schema_version": "1.0",
+  "doc_id": "…",
+  "artifacts": {
+    "chunks.jsonl":  {"sha256": "…", "bytes": 8123},
+    "chunks.md":     {"sha256": "…", "bytes": 9001},
+    "text.txt":      {"sha256": "…", "bytes": 41002},
+    "manifest.json": {"sha256": "…", "bytes": 812}
+  }
+}
+```
+
+`artifacts.json` 由 `staging.save_chunkset` 在写入时生成，不在下载时计算。入库侧
+逐件校验，不一致即失败并报告文件名；缺失 `artifacts.json` 时记录 warning 并继续，
+使升级前的暂存目录仍可入库。
+
+### 5.5 旧线 LightRAG 分支
+
+`services/documents.py` 的 `_ingest_lightrag` / `_reindex_lightrag`、`materialize`
+的 `engine=lightrag` 分支、`services/conversions.py:217` 的删除逻辑，改为调用
+`rag-ingest`：
+
+| 旧线动作 | 目标接口 |
+|---|---|
+| 上传/转换后 `engine=lightrag` 入库 | `POST /v1/index/text` |
+| `POST /api/documents/{id}/reindex`（lightrag 行） | `DELETE /v1/documents/{id}` 后 `POST /v1/index/text` |
+| `POST /api/documents/{id}/materialize`（`mode=graph`） | `POST /v1/index/text`（`skip_kg=false`） |
+| 删除 lightrag 文档 | `DELETE /v1/documents/{id}` |
+
+影响：
+
+- 中台不再构造 LightRAG 引擎；`runtime.shutdown()` 移除
+  `ingest.shutdown_pool()` 与 `lightrag_engine.shutdown_engine()`；
+- 旧线 `ingest_tasks` 步骤降为粗粒度（调用前后各记一次）；逐片进度需流式协议，
+  本期不实现；
+- 旧线调用为同步阻塞，超时采用 `SERVICE_CALL_TIMEOUT`（默认 1800 秒）。
+
+### 5.6 `/api/jobs` 聚合
+
+`/api/jobs?kind=&limit=` 由中台并行聚合三方：`rag-split`、`rag-ingest` 的同名接口
+与本进程 `list_jobs`；按 `created_at` 倒序合并并截断至 `limit`。任一服务不可用时
+返回其余部分，并在响应中携带 `"unavailable": ["split"]`。
+
+`/api/jobs/{job_id}` 按前缀路由：`sp_`/`qa_` → split，`in_` → ingest，其余 →
+本进程；前缀不匹配任何服务时返回 404。
+
+---
+
+## 6. 设置快照
+
+`app_settings` 仅由中台写入；两个服务不访问该表。中台按
+`app_settings > .env` 的既有解析顺序生成快照，随任务请求下发。
+
+```json
+"settings": {
+  "chunking":    {"chunk_token_size": 1200, "chunk_overlap_token_size": 100},
+  "ai_chunking": {"model": "", "window_chars": 3000, "max_chars": 1500,
+                  "min_chars": 200, "workers": 3, "fallback_fixed": true},
+  "qa":          {"pairs_per_chunk": 3, "max_pairs_per_chunk": 10,
+                  "model": "", "workers": 3},
+  "mineru":      {"backend": "pipeline", "parse_method": "auto", "lang": "ch",
+                  "formula_enable": true, "table_enable": true,
+                  "image_analysis": true, "timeout": 900, "fallback": true},
+  "models":      {"chat_model": "…", "embedding_model": "…"},
+  "upload":      {"max_mb": 100, "allowed_extensions": [".docx", "…"]}
+}
+```
+
+边界：部署值（MinerU 地址、存储端点与凭据、端口）仍由各进程从 `.env` 读取。快照
+仅包含 UI 可编辑项；三进程共享同一 `.env`，部署值天然一致。
+
+读取点改造：
+
+| 位置 | 现状 | 改造 |
+|---|---|---|
+| `services/split.py:_limits` / `estimate` | 函数内读取 `runtime_settings` | 接受 `settings.chunking` 参数 |
+| `services/ai_chunking.py:_options` | 同上 | 接受 `settings.ai_chunking` |
+| `services/qa.py:generate_for_document` | 同上 | 接受 `settings.qa` |
+| `parsing/mineru_client.py:_params` | 同上 | 接受 `settings.mineru` |
+| `ingest` 的 `chunk_token_size` 兜底 | 同上 | 优先使用 manifest 值，缺失时使用快照 |
+
+`models` 进入快照的原因：`lightrag_bridge.build_binding()` 当前仅读取 `.env`，
+设置页选择的模型对入库不生效。改造后入库按快照构造绑定，策略实例缓存键相应加入
+`(chat_model, embedding_model)`，否则更换模型仍命中旧实例。
+
+---
+
+## 7. Token 分域统计
+
+### 7.1 账本结构
+
+`usage` 表增量迁移：
+
+```sql
+ALTER TABLE usage ADD COLUMN domain TEXT NOT NULL DEFAULT 'other';
+ALTER TABLE usage ADD COLUMN job_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_usage_domain ON usage(domain, created_at);
+```
+
+`job_id` 使单任务用量可在并发场景下精确归属（`GROUP BY job_id`），无需按时间窗
+估算。
+
+历史行回填：
+
+```sql
+UPDATE usage SET domain = CASE
+  WHEN task IN ('chunking','qa')                THEN 'split'
+  WHEN task = 'lightrag'                        THEN 'ingest'
+  WHEN task IN ('chat','rag_chat','embedding')  THEN 'chat'
+  ELSE 'other' END
+WHERE domain = 'other';
+```
+
+回填后 `data/usage.sqlite3` 同时包含历史 `ingest` 行与新库中的入库用量，域累计按
+三库求和。
+
+### 7.2 作用域传递
+
+`shared/usage.py` 提供 `ContextVar`（域 + `job_id`）与
+`scoped(domain, job_id)` 上下文管理器；`record_usage(domain=None, job_id=None)`
+未显式传值时读取当前作用域。
+
+| 位置 | 实现方式 |
+|---|---|
+| 切分任务外层 `split_pool` | 任务体内部 `scoped("split", job_id)`；`submit()` 不继承调用方上下文 |
+| `ai_chunking.py:261` 内层池 | `pool.submit(contextvars.copy_context().run, fn, arg)` |
+| `qa.py:130` 内层池 | 同上 |
+| 入库 `engine.insert(...)` | 外层 `scoped("ingest", job_id)`；LightRAG loop 线程经 `run_coroutine_threadsafe` 继承 |
+| 入库进程检索 | 默认 `chat` |
+| 中台问答/转换/旧线 | `chat` / `other` |
+
+全部使用 `try/finally` 复位，避免跨任务泄漏。
+
+### 7.3 呈现
+
+- 任务完成时写入 `result.usage = {calls, input_tokens, output_tokens,
+  total_tokens}`，由服务侧 `GROUP BY job_id` 计算；页面沿用现有 2500ms 轮询；
+- 中台 `/api/usage` 聚合三库，返回
+  `by_domain: {split, ingest, chat, other}` 与 `unavailable: []`；
+- 切分页与入库页增加本域用量卡片与「本次 tokens」列；`Token 用量` 页增加按域
+  分组；`总览` 页总量下增加切分/入库两行。
+
+---
+
+## 8. 状态机与对账
+
+```
+（中台上传时创建）splitting ──成功──▶ chunked ──提交入库──▶ ingesting ──成功──▶ ready
+                      │                  ▲                    │
+                    失败                 └── 409 / 提交失败 ───┘
+                      ▼                                       ▼
+                 split_failed                            ingest_failed
+```
+
+- 行在创建时即存在（`name`/`sha256`/`created_at`/`staging_key`），目录完整性不依赖
+  任何服务回调；
+- 新增列 `state_updated_at`，每次状态转移写入；
+- 对账机制：
+  1. 每个服务启动时将账本中遗留的 `running` 任务标为失败，并对终态任务重发一次
+     回调；
+  2. 中台启动时读取两个服务的 `/v1/jobs?limit=200`，对齐 `splitting`/`ingesting`
+     行的终态；
+  3. 行停留超过 `STALE_TASK_SECONDS`（默认 1800）时页面标记「状态未确认」，并提供
+     手动「重新核对」入口；
+- 待入库列表判定改为 `status='chunked' AND staged_at IS NOT NULL`（中台不再访问
+  staging 目录）；迁移时为既有 `chunked` 行回填 `staged_at = created_at`。
+
+---
+
+## 9. 前端结构
+
+侧栏分组标题由「知识库」「分析」调整为「切分」「入库」：
+
+```
+总览                                   ← 保留
+切分
+  文档切分                             /split
+  迅速切分                             /settings/chunking
+  AI 辅助切分                          /settings/ai-chunking
+  问答对生成                           /settings/qa
+  MinerU 解析                          /settings/mineru
+入库
+  文档入库                             /ingest
+  入库默认值                           /settings/ingest
+分析
+  知识图谱                             /graph
+  知识问答                             /chat
+  文档转换                             /conversions
+Token 用量                             /usage（增加按域分组）
+存储设置 / 设置                        ← 页脚
+```
+
+- 设置页保持单一页面；`GroupSpec` 增加 `section: 'split' | 'ingest'`，页内子导航
+  按两组渲染；
+- 两个数据面各增加本域 Token 卡片与任务列表「本次 tokens」列；任务进入终态时
+  `invalidateQueries(['usage'])`；
+- 中台 `/api/health` 增加「切分服务」「入库服务」两项；服务不可用时页面显示明确
+  提示；
+- `/api/jobs` 返回 `unavailable` 时，三个使用该接口的页面显示非阻塞提示。
+
+---
+
+## 10. rag-store 接入
+
+### 10.1 环境参数
+
+| 项 | 值 |
+|---|---|
+| 网关地址 | `https://10.63.59.6:8765` |
+| TLS | 网关自带 CA；根证书 `rag-store-ca.crt`；SAN 含 `IP:10.63.59.6`，有效期至 2027-12-14 |
+| 认证 | `oauth`（授权码 + PKCE S256） |
+| client_id | `workbench` |
+| token | access 3600 秒；refresh 30 天，每次轮换 |
+| scope | `rag:read rag:write` |
+| 后端 | Milvus / MinIO / Neo4j 由网关连接 |
+| 网络 | 工作台 → `8765`；大对象预签名需 → MinIO `9000` |
+
+配置项：
+
+```dotenv
+STORAGE_BACKEND=store
+RAG_STORE_PUBLIC_URL=https://10.63.59.6:8765
+RAG_STORE_AUTH_MODE=oauth
+RAG_STORE_CLIENT_ID=workbench
+RAG_STORE_CA_CERT=/path/to/rag-store-ca.crt
+RAG_STORE_MAX_INLINE_KB=1024
+PORT_BACKENDS=objects:store,vectors:store,graphs:direct,kv:local
+```
+
+`rag-store` 修复完成前，`PORT_BACKENDS` 将 `graphs` 与 LightRAG 所需向量指向
+`direct`；修复完成后改为全 `store`，策略代码不变。
+
+### 10.2 已验证接口
+
+| 能力 | 接口 | 结果 |
+|---|---|---|
+| 健康 | `GET /v1/health` | 三后端 `connected` |
+| 建集合 | `POST /v1/vector/collections` | 201；维度不符 422 且不改写既有集合 |
+| 写片段 | `PUT .../documents/{id}/chunks` | 200；`pages`/`sections` 生效 |
+| 检索 | `POST /v1/vector/chunks/search` | 200；返回 `score`；`top_k` 上限 50 |
+| 读回/删文档/删集合 | `GET`/`DELETE` | 通过 |
+| 对象读写 | `PUT`/`GET`/`HEAD`/`DELETE /v1/objects/{key}?bucket=` | 中文/空格/括号 key 原样往返 |
+| bucket 语义 | 写入不存在 bucket 返回 404，须先 `POST /v1/objects/buckets` | 与文档一致 |
+| 大对象 | 超内联上限返回 413，`detail.presign_endpoint` 提供预签名路径 | 可用 |
+| 图节点/边 | `POST /v1/graph/nodes`、`POST /v1/graph/edges` | MERGE 幂等 |
+| 删节点 | `DELETE /v1/graph/nodes/{id}` | DETACH |
+
+### 10.3 接入约束
+
+**(a) 向量行结构固定。** `PUT .../chunks` 携带未声明字段（如 `entity_name`）返回
+200 `written: 1`，该字段在检索与读回时消失；`POST /v1/vector/collections` 携带
+`fields` 返回 201 且不改变集合结构；`radius`、`output_fields` 被接受但不生效。
+`VectorPort` 仅承诺 rag-store 声明的 10 列，任何策略不得依赖额外列。
+
+**(b) 图边为有向。** 写入 `A→B` 后 B 的邻居方向为 `in`；写入 `B→A` 后同一节点对
+产生两条边。LightRAG 的 `BaseGraphStorage` 要求无向语义（其 Neo4j 实现使用
+`-[r:DIRECTED]-`）。该差异由 rag-store 侧修复。
+
+**(c) 无 REST 删边路由。** `DELETE /v1/graph/edges` 返回 404；该能力仅在 MCP
+`graph_edge_delete` 中提供，而 MCP 默认关闭。由 rag-store 侧修复。
+
+**(d) `top_k` 上限 50。** 超出返回 422。端口层将检索上限夹取到 50，两套运行时
+一致。
+
+**(e) 认证需实现 refresh。** access token 有效期 3600 秒且 refresh 轮换。
+`StoreRuntime` 维护 `token_store`（0600 文件 + 内存缓存），在过期前 60 秒刷新；
+收到 401 时先刷新并重试一次，仍失败则标记「需要重新连接」。
+
+**(f) TLS 通过 `verify` 参数。** `httpx` 默认仅信任 `certifi`。工作台新增
+`RAG_STORE_CA_CERT` 并传予 `httpx.Client(verify=<path>)`；不使用 `SSL_CERT_FILE`，
+避免影响访问模型服务的连接。
+
+### 10.4 阻塞项
+
+| 缺口 | 影响 | 状态 |
+|---|---|---|
+| 自定义列 / 调用方指定 id | LightRAG 三个向量命名空间无存储位置 | rag-store 修复中 |
+| 图边无向 | 边数与度数计算错误 | rag-store 修复中 |
+| REST 删边 | 删除文档遗留孤儿边 | rag-store 修复中 |
+| `top_k` > 50 | 大 `chunk_top_k` 失效 | 端口层夹取，不阻塞 |
+
+### 10.5 LightRAG 接入方式：自包含适配层（甲方案）
+
+LightRAG 侧不 import 平台代码，自包含一个 `httpx` 客户端，直接调 rag-store
+`/v1`。适配层置于 vendored 树内，随 `lightrag` 轮子发布。
+
+**安装方式确认**：`lightrag` 以 editable 方式装入 venv
+（`__editable___lightrag_hku_1_5_9_finder.py` 的 `MAPPING` 指向
+`LightRAG/lightrag`），因此树内改动即时生效；轮子重建仅属发布流程。
+
+**扩展点**（两处，均无需修改上游逻辑）：
+
+| 检查 | 位置 | 处理 |
+|---|---|---|
+| 名称→模块路径 | `kg/__init__.py:162` `STORAGES` | 写入 `"lightrag.kg.rest_store_impl"` |
+| 兼容性白名单 | `kg/__init__.py:193` `verify_storage_implementation` | 追加名称到 `STORAGE_IMPLEMENTATIONS[<type>]["implementations"]` |
+| 环境变量要求 | `utils.py:7715` `check_storage_env_vars` | 自定义名不在 `STORAGE_ENV_REQUIREMENTS` 中，无需变量 |
+
+仅注册 `STORAGES` 不足：`verify_storage_implementation` 会因名称不在白名单而
+抛 `ValueError`；两处同时注册后验证通过（验证环境：`lightrag` 1.5.9，
+editable 安装）。
+
+**文件布局**
+
+```
+LightRAG/lightrag/kg/
+  rest_store_client.py      新增：单体 httpx 客户端（OAuth 刷新、TLS、错误映射）
+  rest_store_impl.py        新增：RestVectorDBStorage、RestGraphStorage
+  rest_store_register.py    新增：两处注册；导入即生效
+```
+
+模块路径写 `lightrag.kg.rest_store_impl`，由 `factory.py:40` 的
+`importlib.import_module(import_path, package="lightrag")` 在包内解析，平台无需
+将自己加入 `sys.path`；wheel 的 `packages.find` 已含 `lightrag*`，部署无额外步骤。
+
+**必须实现的方法**
+
+| 基类 | abstract | 必须覆盖的批量方法 |
+|---|---|---|
+| `BaseVectorStorage` | 8（`query`/`upsert`/`delete_entity`/`delete_entity_relation`/`get_by_id`/`get_by_ids`/`delete`/`get_vectors_by_ids`） | — |
+| `BaseGraphStorage` | 18（`has_node`/`has_edge`/`node_degree`/`edge_degree`/`get_node`/`get_edge`/`get_node_edges`/`upsert_node`/`upsert_edge`/`delete_node`/`remove_nodes`/`remove_edges`/`get_all_labels`/`get_knowledge_graph`/`get_all_nodes`/`get_all_edges`/`get_popular_labels`/`search_labels`） | `get_nodes_batch`、`node_degrees_batch`、`get_edges_batch`（默认实现为逐项调用，一次检索约 80–120 次往返） |
+
+**启用方式**：`LIGHTRAG_VECTOR_STORAGE=RestVectorDBStorage`、
+`LIGHTRAG_GRAPH_STORAGE=RestGraphStorage`。现有 `EnginePool` 与 `lightrag_engine.py`
+无需修改——它们已支持传入存储类名。
+
+**维护约定**：`LightRAG/` 为 vendored MIT 树，重新同步上游时须保留上述三个文件，
+并在 `VENDOR.md` 登记为本地新增。
+
+### 10.6 LightRAG 路径的可审计性
+
+甲方案下平台不拦截 LightRAG 发出的 HTTP 请求，审计证据由四个落点构成。
+
+**证据链**
+
+| 落点 | 记录内容 | 存储 |
+|---|---|---|
+| 读取暂存文件 | `doc_id`、字节数、`sha256(text)` | 平台 `storage_ops` |
+| `engine.insert()` 前后 | `trace_id`、`doc_id`、`job_id`、耗时、适配器计数器汇总 | 平台 `storage_ops` |
+| 适配器每次请求 | `X-Rag-Doc-Id` / `X-Rag-Job-Id` / `X-Rag-Trace` 请求头 | rag-store 审计表（含 `request_id`，平台只读） |
+| 入库完成后 | `row_count` / `node_count` 与 LightRAG 报告值对账 | 平台 `storage_ops`（`status=verified\|mismatch`） |
+
+**审计信封注入**。LightRAG 支持向存储类注入 kwargs：
+`vector_db_storage_cls_kwargs`、`graph_storage_cls_kwargs`（`lightrag.py:1259`），
+经 `_build_global_config()`（`:1855` 的 `asdict(self)`）进入 `global_config`，适配器
+在构造时读取。`LightRAGEngine.start()`（`lightrag_engine.py:125-130`）已传递这两个
+参数，无需修改 LightRAG：
+
+```python
+vector_db_storage_cls_kwargs={
+    "doc_id": doc_id, "job_id": job_id, "trace_id": trace_id,
+}
+```
+
+**适配器计数器**。适配器由平台传入的类负责构造，平台可在任务结束后读取其汇总：
+
+```python
+class RestVectorDBStorage(BaseVectorStorage):
+    counters: ClassVar[Counter] = Counter()   # 请求数、字节数、失败数、last_error
+```
+
+`engine.insert()` 返回后由 `ingest_plane` 读取并写一条汇总记录，而非每次请求一条。
+
+**事后对账**。入库完成后查询 `GET /v1/vector/collections/{c}` 的 `row_count` 与
+`GET /v1/graph/health` 的 `node_count`，与 LightRAG 报告的 `chunks_count` 比对，
+不一致记 `status=mismatch`。该检查用于发现「LightRAG 报告成功而 store 未完整写入」
+的情形。
+
+**不可覆盖的项**：单次 HTTP 的耗时细节、请求体内容、重试过程。前两项由
+rag-store 审计表（携带 `X-Rag-Doc-Id`）覆盖，第三项由适配器的 `last_error` 覆盖。
+请求体内容不需要记录——交接包 `artifacts.json` 已提供内容的 sha256 基线。
+
+### 10.7 LightRAG 与切分中间文件的关系
+
+LightRAG 不读取 `data/staging/`。数据入口是平台传入的内存字符串：
+
+```
+data/staging/<doc_id>/text.txt          （仅由 rag-split 写入）
+        │  services/ingest.py:174  staging.load_text(doc_id)
+        ▼
+   内存 str
+        │  services/ingest.py:228-238  index_document_lightrag(..., {"markdown": text})
+        ▼
+   lightrag_ingest.index_document_lightrag  → engine.insert(ids=[doc_id], file_paths=[filename])
+        ▼
+   LightRAG: chunk → embed → RestVectorDBStorage / RestGraphStorage → /v1
+```
+
+由此形成三个可断言的约束：
+
+1. **入口唯一**：LightRAG 仅接收 `text`、`doc_id`、`filename`，不接收文件路径，
+   无法读取其他文件；
+2. **内容可证**：调用前断言 `sha256(text)` 等于 `artifacts.json` 中 `text.txt` 的
+   哈希；
+3. **切片可证**：入库后 `GET /v1/vector/collections/{c}/documents/{doc_id}/chunks`
+   读回，与 `chunks.jsonl` 逐条比对。
+
+
+## 11. 框架化设计
+
+### 11.1 端口定义
+
+```python
+# ports/vectors.py
+class VectorPort(Protocol):
+    def ensure(self, collection: str, dimension: int) -> None: ...
+    def upsert(self, collection: str, document_id: str, rows: list[VectorRow],
+               *, replace: bool = False) -> int: ...
+    def search(self, collection: str, vector: list[float], *,
+               top_k: int = 5, filter: str | None = None) -> list[VectorHit]: ...
+    def delete_document(self, collection: str, document_id: str) -> None: ...
+    def drop(self, collection: str) -> None: ...
+```
+
+`VectorRow` 仅包含 rag-store 声明的 10 列。`DirectRuntime` 按同一结构写入，保证
+切换运行时后字段不丢失。
+
+| 端口 | 方法 | 共同子集约束 |
+|---|---|---|
+| `ObjectPort` | `ensure_bucket` / `put` / `get` / `stat` / `list` / `remove` / `remove_prefix` / `presign` | key 遵循 S3 规则：允许 Unicode，单段 ≤255 字节，不以 `/` 开头，不含 `..` |
+| `GraphPort` | `upsert_nodes` / `upsert_edges` / `get_node` / `neighbors` / `subgraph` / `search` / `delete_node` / `delete_edge` | 节点键 `entity_id`；边属性 `description`/`keywords`/`weight`/`source_id`/`extra` |
+| `KVPort` | `get` / `put` / `delete` / `iter` | 本地或 store 支持时启用 |
+
+`GraphPort.delete_edge` 在 store 侧就绪前抛出 `NotSupported`，由策略捕获并显式
+降级为删除节点，同时在审计中记录 warning。
+
+### 11.2 运行时切换
+
+```python
+# runtime/__init__.py
+def runtime() -> StorageRuntime:
+    backend = os.getenv("STORAGE_BACKEND", "store").strip().lower()
+    return _store_runtime() if backend == "store" else _direct_runtime()
+```
+
+`PORT_BACKENDS` 支持逐端口覆盖，格式 `objects:store,vectors:store,graphs:direct`。
+全仓仅此一处读取 `STORAGE_BACKEND`；现有 14 处 `storage_mode()` 分支与 3 个同名
+函数在迁移中移除。
+
+### 11.3 平台管控
+
+管控实现位于 `ports` 层，两套运行时共用同一份代码。
+
+**前置校验**（`ports/validate.py`）：
+
+- 向量维度与集合维度一致；
+- 对象 key 合法（无 `..` 段、单段 ≤255 字节、不以 `/` 开头、不含控制字符）；
+- bucket 写入前必须 `ensure`（`direct` 同样执行，保持语义一致）；
+- `top_k` 夹取至 ≤50；
+- 文档 id 符合 1–128 字符、字母/数字/`-`/`_`。
+
+**存储操作审计**（`audit/storage_ops.py`，落于中台账本）：
+
+```sql
+CREATE TABLE IF NOT EXISTS storage_ops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    backend TEXT NOT NULL,          -- store | direct
+    operation TEXT NOT NULL,        -- vectors.upsert / objects.put / graphs.upsert_nodes
+    target TEXT NOT NULL,           -- collection / bucket / node id
+    bytes_in INTEGER NOT NULL DEFAULT 0,
+    bytes_out INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,           -- ok | denied | error
+    error TEXT,
+    request_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_storage_ops_time ON storage_ops(created_at);
+```
+
+字段与 rag-store 审计条目对齐（`target`/`status`/`latency_ms`/`bytes_in`/
+`bytes_out`/`request_id`），使两条路径的记录可直接并列查看。
+
+`rag-store` 侧已实现校验与审计；平台侧记录的用途是覆盖 `direct` 路径——切换到
+`direct` 后网关审计不再产生，平台审计是唯一的跨路径证据。
+
+### 11.4 LightRAG 隔离
+
+LightRAG 为 vendored 第三方树（`LightRAG/`，MIT），平台无法改造其内部实现，只能
+控制其存储后端。已确认其存储可注册：`LightRAG/lightrag/kg/__init__.py:162` 的
+`STORAGES` 字典，`kg/factory.py:40` 通过
+`importlib.import_module(import_path, package="lightrag")` 加载，值为绝对模块
+路径即可。
+
+```
+adapters/lightrag/
+  vector.py    StoreVectorStorage(BaseVectorStorage)
+  graph.py     StoreGraphStorage(BaseGraphStorage)
+  registry.py  注册进 lightrag.kg.STORAGES
+```
+
+必须实现的方法数：
+
+| 基类 | abstract 方法 | 基类提供的默认实现 |
+|---|---|---|
+| `BaseVectorStorage` | 8 | 9 |
+| `BaseGraphStorage` | 18 | 12 |
+
+`BaseGraphStorage` 的批量方法（`get_nodes_batch`、`node_degrees_batch`、
+`get_edges_batch`）默认实现为逐项调用，在 HTTP 适配器上产生约 80–120 次往返/次
+检索。适配器必须覆盖批量方法，否则检索性能不可接受。
+
+该适配器依赖 rag-store 的自定义列与无向边先就绪。就绪前，
+`strategies/lightrag_graph` 经 `ports` 绑定 `DirectRuntime`，仍是策略而非平台
+一等概念。
+
+**解耦的可检验定义**（写入 `tests/test_layout.py`）：
+
+1. `strategies/` 目录无 `pymilvus` / `minio` / `neo4j` import，无
+   `rag_workbench.adapters` import；
+2. 业务层不出现 `storage_mode` 标识符；
+3. `ENGINE_NATIVE` / `ENGINE_LIGHTRAG` 全仓出现次数为 0；
+4. 注册一个 `NullStrategy` 后，`ingest_plane` 不作修改即可调度。
+
+### 11.5 策略接口
+
+```python
+# strategies/base.py
+@dataclass(frozen=True)
+class IndexRequest:
+    doc_id: str
+    filename: str
+    text: str
+    chunks: list[str] | None
+    chunk_size: int
+    chunk_overlap: int
+    targets: TargetSelection
+    settings: dict
+
+class IndexStrategy(Protocol):
+    name: str
+    def plan(self, req: IndexRequest) -> IndexPlan: ...
+    def index(self, req: IndexRequest, plan: IndexPlan,
+              rt: StorageRuntime, progress=None) -> IndexResult: ...
+    def delete(self, doc_id: str, rt: StorageRuntime) -> None: ...
+    def query(self, question: str, rt: StorageRuntime, **opts) -> QueryResult: ...
+```
+
+注册表：
+
+```python
+STRATEGIES = {"char_chunk": CharChunkStrategy(),
+              "lightrag_graph": LightRAGStrategy()}
+```
+
+`documents.engine` 列迁移为 `strategy`，映射 `native → char_chunk`、
+`lightrag → lightrag_graph`；API 响应保留 `engine` 别名字段一个版本。
+
+---
+
+## 12. 实施计划
+
+### 优先级定义
+
+| 级别 | 含义 |
+|---|---|
+| P0 | 阻塞前置。未完成时后续步骤无法开始 |
+| P1 | 框架化主体。单进程内完成，不拆服务 |
+| P2 | 服务拆分。在 P1 完成后可独立回滚 |
+| P3 | 收尾。文档、清理、外部依赖项 |
+
+### P0 — 账本与 Token 作用域
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/core/usage_store.py` | `usage` 表增加 `domain`、`job_id` 列与索引；执行历史回填 |
+| `rag_workbench/core/usage.py`（新增或并入 usage_store） | `ContextVar`、`scoped()` 上下文管理器、`record_usage(domain=None, job_id=None)` |
+| `rag_workbench/core/model_registry.py` | 4 处 `record_usage` 调用改为透传作用域 |
+| `rag_workbench/services/ai_chunking.py:261` | 内层池改用 `contextvars.copy_context()` |
+| `rag_workbench/services/qa.py:130` | 同上 |
+
+**验收**
+
+- AI 切分与问答对的模型调用在账本中记录 `domain='split'` 且 `job_id` 正确；
+- 入库抽取经 LightRAG loop 线程记录 `domain='ingest'`；
+- 并发两个任务时各自用量可独立聚合。
+
+### P1 — 端口层
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/ports/__init__.py` | `StorageRuntime` 协议 |
+| `rag_workbench/ports/objects.py` | `ObjectPort` 与 `ObjectKey` 数据类 |
+| `rag_workbench/ports/vectors.py` | `VectorPort`、`VectorRow`、`VectorHit`（10 列） |
+| `rag_workbench/ports/graphs.py` | `GraphPort`、`GraphNode`、`GraphEdge` |
+| `rag_workbench/ports/kv.py` | `KVPort` |
+| `rag_workbench/ports/validate.py` | 维度、key、bucket、`top_k`、文档 id 校验 |
+| `rag_workbench/ports/errors.py` | `NotSupported`、`ValidationError`、`UpstreamError` |
+
+**验收**
+
+- 端口层不 import 任何 SDK；
+- `validate()` 对 5 类非法输入各有一条失败测试。
+
+### P2 — 直连适配器
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/adapters/direct/objects.py` | 由 `core/object_store.py` 的 direct 分支迁入 |
+| `rag_workbench/adapters/direct/vectors.py` | 由 `services/embedding.py` 与 `clients/vector_store.py` 的 direct 分支迁入 |
+| `rag_workbench/adapters/direct/graphs.py` | 由 `services/lightrag_engine.py` 的 Neo4j 调用迁入 |
+| `rag_workbench/adapters/direct/__init__.py` | `DirectRuntime` |
+
+**验收**
+
+- 既有 265 个测试全部通过；
+- direct 适配器按 `VectorRow` 的 10 列写入，与 store 路径字段一致。
+
+### P3 — rag-store 适配器
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/adapters/store/client.py` | `httpx.Client` 封装；`X-Request-ID` 透传；错误码映射为端口异常 |
+| `rag_workbench/adapters/store/token_store.py` | OAuth token 持久化（0600）、过期前 60 秒刷新、401 重试一次 |
+| `rag_workbench/adapters/store/objects.py` | `/v1/objects/*`；413 → 预签名 |
+| `rag_workbench/adapters/store/vectors.py` | `/v1/vector/*` |
+| `rag_workbench/adapters/store/graphs.py` | `/v1/graph/*`；`delete_edge` 抛 `NotSupported` |
+| `rag_workbench/adapters/store/__init__.py` | `StoreRuntime` |
+
+**验收**
+
+- `httpx.MockTransport` 覆盖 401→刷新→重试、403、404、413、422、429、502、超时；
+- 同一组 `VectorRow` 经 `DirectRuntime`（fake SDK）与 `StoreRuntime`
+  （`MockTransport`）写入后，读回的 10 个字段逐一相等；
+- TLS：`RAG_STORE_CA_CERT` 生效，缺失时给出可操作错误。
+
+### P4 — 运行时收拢
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/runtime/__init__.py` | 新增；唯一读取 `STORAGE_BACKEND` 与 `PORT_BACKENDS` 的位置 |
+| `rag_workbench/core/object_store.py` | 删除；调用方改为经 `ports` |
+| `rag_workbench/clients/object_store.py` | 删除；能力并入 `adapters/store/objects.py` |
+| `rag_workbench/clients/vector_store.py` | 删除；能力并入两个适配器 |
+| `rag_workbench/clients/gateway.py` | 删除；MCP 客户端不再使用 |
+| `rag_workbench/core/settings_store.py` | 仅保留端点解析；删除 `milvus_client()` / `minio_client()` 的调用方 |
+| `rag_workbench/services/chat.py:27` | 改为经 `ports` |
+| `rag_workbench/services/embedding.py:100,151` | 同上 |
+| `rag_workbench/services/documents.py:716` | 同上 |
+| `rag_workbench/api/routes/ingest.py:78` | 同上 |
+
+**验收**
+
+- `grep "storage_mode()" rag_workbench` 返回 0；
+- `tests/test_mcp_clients.py` 重写或删除（MCP 客户端移除）。
+
+### P5 — 存储操作审计
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/audit/__init__.py`、`storage_ops.py` | 新增；`storage_ops` 表与写入函数 |
+| `rag_workbench/ports/*.py` | 每个端口方法在调用适配器前后各记一条 |
+
+**验收**
+
+- 同一操作在 `store` 与 `direct` 运行时下产生字段结构相同的记录；
+- `status` 覆盖 `ok` / `denied` / `error`。
+
+### P6 — 策略化
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/strategies/base.py` | `IndexRequest`、`IndexPlan`、`IndexResult`、`IndexStrategy` |
+| `rag_workbench/strategies/char_chunk.py` | 由 `services/documents.py` 的原生入库逻辑迁入 |
+| `rag_workbench/strategies/lightrag_graph.py` | 由 `services/ingest.py` 的 `_write_targets` 与 `services/lightrag_ingest.py` 迁入 |
+| `rag_workbench/strategies/__init__.py` | `STRATEGIES` 注册表 |
+| `rag_workbench/services/engines.py` | 删除；命名规则并入 `ports` |
+| `rag_workbench/services/ingest.py` | 改为策略调度器，删除 `EnginePool` |
+| `rag_workbench/services/documents.py` | 保留转换与 materialize；入库分支改为调用策略 |
+| `rag_workbench/api/routes/documents.py`、`conversions.py` | 适配策略调用 |
+| `rag_workbench/services/chunking.py` | 移除 `ENGINE_NATIVE` / `ENGINE_LIGHTRAG` 常量依赖 |
+| `rag_workbench/core/usage_store.py` | `documents.engine` → `strategy` 迁移与映射 |
+
+**验收**
+
+- `grep -r "ENGINE_NATIVE\|ENGINE_LIGHTRAG" rag_workbench` 返回 0；
+- 测试注册 `NullStrategy` 后 `ingest_plane` 无需修改即可调度；
+- 既有 `documents` 行迁移后策略映射正确。
+
+### P7 — 分层重构
+
+**修改点**
+
+| 文件 / 目录 | 变更 |
+|---|---|
+| `rag_workbench/shared/` | `config`、`paths`、`logging`、`object_keys`、`model_registry`、`usage`、`limits`、`parsing/` |
+| `rag_workbench/shared/parsing/dispatch.py` | `parse_document` 由 `services/documents.py` 迁入 |
+| `rag_workbench/shared/limits.py` | 切分上下限常量由 `chunking.py` / `ai_chunking.py` 迁入 |
+| `rag_workbench/split_plane/` | `chunking`、`ai_chunking`、`qa`、`staging`、`chunkset`、`split` |
+| `rag_workbench/ingest_plane/` | 策略调度、检索 |
+| `rag_workbench/apps/split_app.py`、`ingest_app.py` | 新增 |
+| `tests/test_layout.py` | 增加依赖方向断言 |
+
+**验收**
+
+- `split_plane` 不 import `ports` 以外的存储概念，不 import 任何 SDK；
+- `api` 不 import `split_plane` / `ingest_plane`；
+- `parse_document` 在切分侧与旧线共用同一实现。
+
+### P8 — 设置快照
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/services/split.py` | `_limits`、`estimate` 接受 `settings.chunking` |
+| `rag_workbench/services/ai_chunking.py` | `_options` 接受 `settings.ai_chunking` |
+| `rag_workbench/services/qa.py` | `generate_for_document` 接受 `settings.qa` |
+| `rag_workbench/parsing/mineru_client.py` | `_params` 接受 `settings.mineru` |
+| `rag_workbench/strategies/lightrag_graph.py` | 按快照 `models` 构造绑定；实例缓存键加入模型对 |
+| `rag_workbench/api/routes/split.py`、`ingest.py` | 构造快照并随请求下发 |
+
+**验收**
+
+- 设置页写入后，下一次任务请求的 `settings` 反映新值；
+- 切分/入库服务模块不 import `runtime_settings`；
+- 更换模型后产生新的策略实例。
+
+### P9 — 中台代理与回调
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/proxy/split.py`、`ingest.py` | 两个 httpx 客户端，带 `X-Service-Token` |
+| `rag_workbench/proxy/jobs.py` | `/api/jobs` 扇出合并与 `unavailable` 字段 |
+| `rag_workbench/api/routes/internal.py` | `/internal/documents/{doc_id}/state` |
+| `rag_workbench/api/routes/split.py`、`ingest.py` | 换源为代理；创建行、回滚、`ingesting` 置位 |
+| `rag_workbench/api/routes/chat.py`、`graph.py` | 换源为入库服务 |
+
+**验收**
+
+- 公开接口面不变（`test_api_surface.py` 不改字通过）；
+- 服务 5xx → 中台 502 且消息可读；
+- 回调对已删除行返回 204 且不复活行；
+- 一个服务下线时 `/api/jobs` 返回其余部分并带 `unavailable`。
+
+### P10 — rag-split 进程
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/apps/split_app.py` | FastAPI 装配、`main()`、启动自愈与回调重发 |
+| `rag_workbench/split_plane/jobs.py` | 独立账本 `data/split.sqlite3` |
+| `rag_workbench/split_plane/routes.py` | `/v1/*` 路由 |
+| `pyproject.toml` | 增加 `rag-split` 入口 |
+
+**验收**
+
+- 切分页在 Milvus / Neo4j / MinIO 全部不可用时仍可用；
+- 杀掉 split 进程后中台返回明确错误而非超时；
+- 重启后遗留 `running` 任务被标为失败并重发回调。
+
+### P11 — rag-ingest 进程
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/apps/ingest_app.py` | FastAPI 装配、`main()`、启动自愈与回调重发 |
+| `rag_workbench/ingest_plane/jobs.py` | 独立账本 `data/ingest.sqlite3` |
+| `rag_workbench/ingest_plane/routes.py` | `/v1/*` 路由，含 `/v1/index/text`、`/v1/query`、`/v1/graph/*` |
+| `rag_workbench/ingest_plane/prefetch.py` | 按 `doc_id` 拉取交接包并校验 sha256，缓存到本地工作目录 |
+| `pyproject.toml` | 增加 `rag-ingest` 入口 |
+
+**验收**
+
+- 问答与图谱经入库服务返回来源与实体；
+- 篡改交接包一个字节后入库失败并报告文件名；
+- 缺失 `artifacts.json` 的 v1.1 包仍可入库。
+
+### P12 — 旧线迁移至 `/v1`
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/services/documents.py` | `_ingest_lightrag`、`_reindex_lightrag`、`materialize` 的 lightrag 分支改为调 `rag-ingest` |
+| `rag_workbench/services/conversions.py:217` | 删除逻辑改为调 `DELETE /v1/documents/{id}` |
+| `rag_workbench/api/runtime.py` | 移除 `ingest.shutdown_pool()`、`lightrag_engine.shutdown_engine()` |
+
+**验收**
+
+- 旧线上传、重切、删除各执行一次，中台进程内不出现策略实例；
+- `grep "get_pool\|query_engine" rag_workbench/api` 返回 0。
+
+### P13 — documents 表迁移
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `rag_workbench/core/usage_store.py` | 增加 `staged_at`、`state_updated_at`；为既有 `chunked` 行回填 |
+| `rag_workbench/api/routes/ingest.py` | 待入库列表判定改为 `staged_at IS NOT NULL` |
+| `rag_workbench/core/reconcile.py` | 新增；中台启动时对齐两个服务的任务终态 |
+
+**验收**
+
+- 迁移后既有 `chunked` 行仍出现在待入库列表；
+- 入库中的文档从列表消失；
+- 停摆超时的行显示「状态未确认」。
+
+### P14 — 前端
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `webui/src/components/Shell.tsx` | 分组改为「切分」「入库」「分析」 |
+| `webui/src/pages/SettingsPage.tsx` | `GroupSpec` 增加 `section`；子导航按组渲染 |
+| `webui/src/pages/SplitPage.tsx`、`IngestPage.tsx` | 本域 Token 卡片、任务列表「本次 tokens」列 |
+| `webui/src/pages/UsagePage.tsx` | 按域分组 |
+| `webui/src/pages/OverviewPage.tsx` | 总量下增加切分/入库两行 |
+| `webui/src/api/endpoints.ts` | 新增用量与健康字段 |
+
+**验收**
+
+- 侧栏分组与小标题符合 §9；
+- 任务完成后页面即时显示本次用量；
+- 前端测试与既有 vitest 用例通过。
+
+### P15 — 文档与清理
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `AGENTS.md` | 更新架构说明、三层分层、两套存储接入 |
+| `README.md`、`README.en.md` | 三进程启动方式、`.env` 新增项 |
+| `.env.example` | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_CLIENT_ID`、`RAG_STORE_CA_CERT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS` |
+| `docs/PIPELINE-DOCX.md` | 拓扑图更新 |
+| `rag_workbench/runtime/`、`apps/` | 删除 `SPLIT_SERVICE_MODE`、`INGEST_SERVICE_MODE` 开关 |
+
+**验收**
+
+- 静态检查：中台不 import 两个平面；
+- `pytest tests -q` 全绿；
+- 前端构建与 vitest 通过。
+
+### P16 — LightRAG 存储适配器（自包含，外部依赖）
+
+**前置条件**：rag-store 完成自定义列、无向边、REST 删边三项修复。
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `LightRAG/lightrag/kg/rest_store_client.py` | 新增：单体 `httpx` 客户端（OAuth refresh、TLS `verify`、错误码映射、审计请求头） |
+| `LightRAG/lightrag/kg/rest_store_impl.py` | 新增：`RestVectorDBStorage`（8 个 abstract + 计数器）、`RestGraphStorage`（18 个 abstract + 3 个批量方法覆盖） |
+| `LightRAG/lightrag/kg/rest_store_register.py` | 新增：写入 `STORAGES` 并追加 `STORAGE_IMPLEMENTATIONS` 白名单 |
+| `LightRAG/VENDOR.md` | 登记三个本地新增文件；移除对 `slim_lightrag.sh` 的引用 |
+| `scripts/slim_lightrag.sh` | **删除**；重新同步上游时改为手工保留清单（`VENDOR.md` 说明） |
+| `rag_workbench/services/lightrag_engine.py` | `start()` 向 `vector_db_storage_cls_kwargs` / `graph_storage_cls_kwargs` 注入 `doc_id`/`job_id`/`trace_id`；任务结束后读取适配器 `counters` |
+| `rag_workbench/strategies/lightrag_graph.py` | 入库前后写审计记录、读回对账 |
+| `.env.example` | `LIGHTRAG_VECTOR_STORAGE=RestVectorDBStorage`、`LIGHTRAG_GRAPH_STORAGE=RestGraphStorage`；`PORT_BACKENDS` 默认改为全 `store` |
+
+**验收**
+
+- entities / relationships / chunks 三个命名空间 upsert → query → delete 往返通过；
+- `delete_entity_relation` 发出按字段过滤删除而非逐条读；
+- 批量读覆盖后单次检索的 HTTP 往返数 ≤ 5；
+- `verify_storage_implementation` 对两个自定义名返回通过；
+- 适配器发出的请求携带 `X-Rag-Doc-Id` / `X-Rag-Job-Id` / `X-Rag-Trace`，
+  rag-store 审计表可按 `doc_id` 过滤到对应条目；
+- 任务结束后 `storage_ops` 存在一行 `status=verified`（或 `mismatch`）汇总。
+
+### P17 — 清理 slim 脚本引用
+
+**修改点**
+
+| 文件 | 变更 |
+|---|---|
+| `.gitignore:26` | 移除 `slim_lightrag.sh` 注释 |
+| `AGENTS.md:67` | 移除脚本引用，改为 `VENDOR.md` 的保留清单 |
+| `README.md:217-218`、`README.en.md:238-239` | 移除脚本使用示例 |
+| `LightRAG/VENDOR.md:11,26` | 改为「替换整树 + 手工保留本地新增文件」 |
+
+**验收**
+
+- `grep -r "slim_lightrag" .` 返回 0（除历史提交）。
+
+---
+
+## 13. 测试
+
+### 13.1 新增测试
+
+| 编号 | 断言 | 对应步骤 |
+|---|---|---|
+| T1 | `strategies/` 无 SDK import；业务层无 `storage_mode`；`ENGINE_*` 出现 0 次 | P6、P7 |
+| T2 | 切分任务体与**内层池**的调用落 `domain='split'`；入库抽取落 `ingest` | P0 |
+| T3 | 注册 `NullStrategy` 后 `ingest_plane` 无需修改即可调度 | P6 |
+| T4 | 同一组 `VectorRow` 经两个运行时写入后读回字段逐一相等 | P2、P3 |
+| T5 | 维度不符、非法 key、未 ensure 的 bucket、`top_k>50` 在两个运行时均被拒绝且消息一致 | P1 |
+| T6 | 两条路径产生字段结构相同的 `storage_ops` 行 | P5 |
+| T7 | `delete_edge` 未支持时抛 `NotSupported` 并记录 warning | P1、P3 |
+| T8 | OAuth：401→刷新→重试；刷新失败→需重新连接；token 文件权限 0600 | P3 |
+| T9 | TLS：`RAG_STORE_CA_CERT` 生效；缺失时错误可操作 | P3 |
+| T10 | 快照：设置写入后下一次请求反映新值；服务侧不 import `runtime_settings` | P8 |
+| T11 | 代理契约：转发路径、`X-Service-Token`、5xx→502 | P9 |
+| T12 | 交接完整性：sha256 一致；篡改一个字节→失败并报文件名；缺 `artifacts.json` 仍可入库 | P11 |
+| T13 | 状态机与对账：4xx 删除行；回调不复活已删行；重启重发；超时标记 | P9、P13 |
+| T14 | 待入库列表：`staged_at` 为空不出现；迁移后旧行仍出现 | P13 |
+| T15 | 任务路由：`sp_`/`in_`/`qa_` 分发；无前缀走本进程；`unavailable` 字段 | P9 |
+| T16 | 旧线：lightrag 分支打到 `/v1/index/text` 与 `DELETE /v1/documents/{id}` | P12 |
+| T17 | 两个自定义存储名通过 `verify_storage_implementation`；仅注册 `STORAGES` 时失败 | P16 |
+| T18 | 适配器请求携带 `X-Rag-Doc-Id`/`X-Rag-Job-Id`/`X-Rag-Trace` | P16 |
+| T19 | 入库前 `sha256(text)` 与 `artifacts.json` 一致；不一致时拒绝入库 | P16 |
+| T20 | 入库后读回 chunks 与 `chunks.jsonl` 逐条相等；不符时记 `status=mismatch` | P16 |
+
+### 13.2 保持不变
+
+`tests/test_api_surface.py` 与 `tests/test_web_ui.py` 不作修改，作为「公开接口面
+不变」的验收依据。
+
+### 13.3 验证方式
+
+单元与契约测试使用 fake / `MockTransport`，不依赖运行中的 Milvus / MinIO /
+Neo4j / rag-store。真实环境验证按仓库惯例人工执行一次：三进程启动 + 一次增删查
++ 一次切分到入库全流程。
+
+---
+
+## 14. 风险
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| 问答/图谱改由入库服务提供 | 入库不可用时问答与图谱返回 503 | 页面明确提示；同期部署与重启；README 声明依赖 |
+| 入库依赖切分服务在线 | 切分成功后 split 不可用则该文档无法入库 | 入库在任务开始时拉取并缓存交接包，任务内不再依赖；跨任务仍依赖 |
+| 旧线改为 HTTP 调用 | 进度由逐片降为粗粒度；超时配置影响可用性 | 调用前后各记一次步骤；超时用 `SERVICE_CALL_TIMEOUT` |
+| 模型选择进入策略实例键 | 更换模型产生新实例，首次调用变慢 | 正确性代价；原行为是设置页对入库不生效 |
+| LightRAG 适配器 26 个方法 | 框架化中工作量最大项 | 独立排期（P16）；就绪前 `PORT_BACKENDS` 指向 `direct` |
+| 两套运行时行为漂移 | 切换后端结果不一致 | 共同子集写入 `ports`，由 T4/T5 强制 |
+| `ENGINE_*` 移除为破坏性重构 | 30 处分派点、7 个文件 | 先并存后删除；在单进程内完成（P0–P6） |
+| 三份 SQLite | 无法跨域 JOIN | 域聚合经 HTTP；`unavailable` 显式暴露 |
+| 回调丢失 | 行停留于 `splitting`/`ingesting` | 服务启动重发 + 中台启动对齐 + 超时标记 + 手动核对 |
+| 设置仅影响新任务 | 运行中任务使用旧参数 | 设计如此；manifest 记录本次实际值 |
+| 两棵代码树 / 两个 venv | 切分边界漂移 | 三进程同 `PROJECT_ROOT`；manifest 记录 `schema_version`；交接校验 sha256 |
+| rag-store 修复未完成 | 图与 LightRAG 向量不可用 | 逐端口 `PORT_BACKENDS` 切换，其余部分不阻塞 |
+| 账号改为 `member` | `presign.url` 被隐藏，大对象不可读 | 保持 `admin`，或调大 `RAG_STORE_MAX_INLINE_KB` |
+
+---
+
+## 15. 配置项汇总
+
+新增项需同步写入 `.env.example`。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `STORAGE_BACKEND` | `store` | `store` 或 `direct` |
+| `PORT_BACKENDS` | 空（全部跟随 `STORAGE_BACKEND`） | 逐端口覆盖：`objects:store,vectors:store,graphs:direct,kv:local` |
+| `RAG_STORE_CLIENT_ID` | `workbench` | OAuth 客户端 id |
+| `RAG_STORE_CA_CERT` | 空 | 网关 CA 路径，传予 `httpx.verify` |
+| `RAG_STORE_TOKEN_FILE` | `data/store-tokens.json` | token 持久化路径（0600） |
+| `SERVICE_TOKEN` | 空 | 服务间调用凭据；空表示仅回环 |
+| `SERVICE_CALL_TIMEOUT` | `1800` | 旧线同步入库超时（秒） |
+| `STALE_TASK_SECONDS` | `1800` | 任务停留超时阈值 |
+| `SPLIT_SERVICE_URL` | `http://127.0.0.1:8101` | 中台代理目标 |
+| `INGEST_SERVICE_URL` | `http://127.0.0.1:8102` | 中台代理目标 |
+| `LIGHTRAG_VECTOR_STORAGE` | `RestVectorDBStorage`（P16 后） | LightRAG 向量存储类 |
+| `LIGHTRAG_GRAPH_STORAGE` | `RestGraphStorage`（P16 后） | LightRAG 图存储类 |
+
+---
+
+## 16. 决策记录
+
+以下各项已确认，实施时按此执行。
+
+| 编号 | 决策 |
+|---|---|
+| D1 | 部署形态：同机三进程，产物经 HTTP 交接 |
+| D2 | 旧线 LightRAG 分支迁至 `rag-ingest`，中台不再构造引擎 |
+| D3 | 设置以完整快照随任务下发，两个服务不读 `app_settings` |
+| D4 | 设计文档位置：`docs/SPLIT-INGEST-SERVICES.md` |
+| D5 | `文档转换`页归属「分析」 |
+| D6 | 服务端口：`8101`（切分）、`8102`（入库） |
+| D7 | 保留迁移期 `SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 开关，P15 删除 |
+| D8 | 旧线 HTTP 调用超时使用 `SERVICE_CALL_TIMEOUT`（默认 1800 秒） |
+| D9 | `documents.engine` 列改名为 `strategy`；API 响应保留 `engine` 别名一个版本 |
+| D10 | LightRAG 适配层采用甲方案：`LightRAG/lightrag/kg/` 内自包含 `httpx` 客户端 |
+| D11 | 删除 `scripts/slim_lightrag.sh`；重新同步上游改为手工保留清单 |
+| D12 | LightRAG 路径审计由四个落点构成（§10.6），不做逐请求拦截 |
+| D13 | `rag-store` 修复未完成前，图与 LightRAG 向量经 `PORT_BACKENDS` 指向 `direct` |
+
+仍待确认：
+
+1. rag-store 修复完成后，`MILVUS_URI` / `NEO4J_URI` 是否从 `.env.example` 移除？
+   保留则 `DirectRuntime` 可作回退，移除则部署更简洁但失去回退路径。

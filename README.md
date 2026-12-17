@@ -318,13 +318,9 @@ float32 传输；对象超过内联上限时自动改为预签名直传/直取�
 
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md)：以 docx 为例，从解析、切片、
   问答对、向量化、Milvus 写入，到 LightRAG 抽取实体关系并写入 Neo4j 的完整链路。
-- [`docs/STORAGE-MODES.md`](docs/STORAGE-MODES.md)：存储后端的**规划**方案——只经
-  rag-store、dev / oauth 两档认证、LightRAG 如何接入。**尚未实现**，现状仍按上面的
-  两处边界工作。
-- [`docs/RAG-STORE-REQUIREMENTS.md`](docs/RAG-STORE-REQUIREMENTS.md)：按 LightRAG 的
-  存储契约向 rag-store 提出的接口需求（G1–G3、V1–V3）。
-- [`docs/RAG-STORE-ISSUES.md`](docs/RAG-STORE-ISSUES.md)：实测发现的 rag-store 问题，
-  含 oauth 自举路径、边语义、MCP 与 REST 的授权差异。
+- [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md)：切分与入库
+  拆分为独立服务的**技术方案**（待评审）：三进程拓扑、分层与端口、两套存储接入、
+  分域 Token 统计与 P0–P16 实施计划。**尚未实施**。
 
 ## 开发说明
 
