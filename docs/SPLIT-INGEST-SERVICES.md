@@ -485,9 +485,9 @@ PORT_BACKENDS=objects:store,vectors:store,graphs:direct,kv:local
 | 写片段 | `PUT .../documents/{id}/chunks` | 200；`pages`/`sections` 生效 |
 | 检索 | `POST /v1/vector/chunks/search` | 200；返回 `score` 与 `distance`；`radius` 生效；`top_k` 上限 200（可配置） |
 | 读回/删文档/删集合 | `GET`/`DELETE` | 通过 |
-| 对象读写 | `PUT`/`GET`/`HEAD`/`DELETE /v1/objects/{key}?bucket=` | 中文/空格/括号 key 原样往返 |
+| 对象读写 | `PUT`/`GET`/`HEAD`/`DELETE /v1/objects/{key}?bucket=` | 中文/空格/括号 key 原样往返；HEAD 头给对象大小，2 MiB 对象亦为 200 |
 | bucket 语义 | 写入不存在 bucket 返回 404，须先 `POST /v1/objects/buckets` | 与文档一致 |
-| 大对象 | 超内联上限返回 413，`detail.presign_endpoint` 提供预签名路径 | 可用 |
+| 大对象 | 超内联上限返回 413，`detail.presign_endpoint` 提供预签名路径 | 可用；`HEAD` 不受此限 |
 | 图节点/边 | `POST /v1/graph/nodes`、`POST /v1/graph/edges` | MERGE 幂等 |
 | 删节点 | `DELETE /v1/graph/nodes/{id}` | DETACH |
 
@@ -525,19 +525,42 @@ PORT_BACKENDS=objects:store,vectors:store,graphs:direct,kv:local
 收到 401 时先刷新并重试一次，仍失败则标记「需要重新连接」。
 
 **(h) TLS 通过 `verify` 参数。** `httpx` 默认仅信任 `certifi`。工作台新增
-`RAG_STORE_CA_CERT` 并传予 `httpx.Client(verify=<path>)`；不使用 `SSL_CERT_FILE`，
-避免影响访问模型服务的连接。
+`RAG_STORE_CA_CERT`，`StoreClient` 用它构造一次 `ssl.create_default_context(cafile=)`
+传给 `httpx.Client(verify=<context>)`（httpx 已弃用直接传路径）；不使用
+`SSL_CERT_FILE`，避免影响访问模型服务的连接。证书路径不存在时立即报错，不退化为
+「不校验」。
 
 **(i) 大对象经预签名直连 MinIO。** 超过 `RAG_STORE_MAX_INLINE_KB` 的对象，网关
 返回 413 并在 `detail.presign_endpoint` 给出预签名端点；字节在 workbench 与
 MinIO `9000` 之间直接传输，不经过网关，**不在网关审计范围内**。因此
 `StoreObjectAdapter.get` 走预签名后必须由平台自行记审计（`operation=objects.get`，
 `bytes_out` 为实际字节数）。`direct` 运行时的 `presign` 同样抛 `NotSupported`，
-但 `get` 不限大小。
+但 `get` 不限大小。**注意与 (k) 的区别**：`stat` 不受内联上限约束，`get` 受。
 
 **(j) 角色可自查。** `GET /v1/me` 返回 subject、scopes、role 与 grants。平台启动
 自检时调用一次，把 role 记入日志；`member` 角色下 `presign.url` 被字段策略隐藏，
 大对象将无法读取——自检发现 `member` 时给出明确告警。
+
+**(k) `HEAD` 返回对象元数据头，不受内联上限约束。** 响应无 body，元数据在头里：
+`Content-Length`（对象字节数）、`Content-Type`、`ETag`、`Last-Modified`、
+`X-Object-Bucket`、`X-Object-Key`。`StoreObjectAdapter.stat` 只读这些头，因此
+**超过内联上限的大对象也能取到大小**。不得再用 GET 全文来求 size。
+
+**(l) 图搜索返回 `hits[]`，`total` 是返回条数。** 响应为
+`{"workspace","query","total","truncated","hits":[{"entity_id","score","entity_type","description"}]}`。
+`total == len(hits)` 恒成立；判断「是否还有更多」只能读 `truncated`。`score` 是
+匹配等级（`1.0` 命中 `entity_id`，`0.5` 仅命中 `description`），不是相似度。
+`limit` 默认 20、上限 100，按 `entity_id` 升序返回，不支持分页与类型过滤。
+`GraphPort.search_page` 返回 `GraphSearchResult(hits, truncated)`；`search` 是只取
+id 的便捷方法。
+
+**(m) 授权：设备码优先。** `/.well-known/oauth-authorization-server` 的
+`grant_types_supported` 含 `urn:ietf:params:oauth:grant-type:device_code` 时，
+`scripts/store_authorize.py` 走 RFC 8628：申请 → 运维在浏览器批准 → 轮询 `/token`。
+轮询按 `authorization_pending` / `slow_down` 继续，其余错误终止；一个设备码只
+签发一次 token。旧网关没有该 grant 时回落为驱动同意页表单（依赖其 HTML 结构，
+仅作过渡）。`/authorize` 的错误码已可区分：未登记 client 为 `unauthorized_client`，
+未登记 redirect 为 `invalid_request`。
 
 ### 10.4 阻塞项（已全部解决）
 
@@ -550,8 +573,15 @@ MinIO `9000` 之间直接传输，不经过网关，**不在网关审计范围�
 | `top_k` 上限 50 | 配置项 `RAG_STORE_MAX_TOP_K`，默认 200 | 通过（`top_k=100` 返回 200） |
 | 无 `distance`、无 `radius` | 两者均已提供 | 通过 |
 | 无法自查角色 | 新增 `GET /v1/me` | 通过（`role=admin`） |
+| `HEAD` 不返回对象元数据 | 路由顺序修正 + 重写为返回真实头 | 通过（3 字节对象恒为 `cl=3`；2 MiB 对象 `200 cl=2097152`） |
+| 图搜索响应未文档化 | 补文档 + OpenAPI；`total` 改为返回条数并新增 `truncated` | 通过（`total=1, truncated=true`；`hits[]`） |
+| 无浏览器无法取长期凭据 | 新增 RFC 8628 设备码授权；`store_token.py --json` | 通过（待批准 → `authorization_pending` → 签发） |
+| `/authorize` 错误码不区分 | 未登记 client → `unauthorized_client` | 通过 |
 
 无剩余阻塞项。P16 可与其他计划同时排期。
+
+> 修复记录见 store 侧 `rag-store-document/RAG-WORKBENCH-DOCUMENT.md`；
+> 本仓库的原始反馈存档在 `docs/RAG-STORE-API-FEEDBACK.md`。
 
 ### 10.5 LightRAG 接入方式：自包含适配层（甲方案）
 

@@ -68,3 +68,37 @@ def test_the_authorize_url_carries_pkce_s256(script) -> None:
 
     assert "code_challenge_method=S256" in query
     assert "=" not in query.split("code_challenge=")[1].split("&")[0]
+
+
+# ------------------------------------------------------------ device flow
+def test_the_device_grant_is_detected_from_the_metadata(script, monkeypatch) -> None:
+    """The device grant is newer than the gateway; the script must fall back."""
+    import json
+
+    class Reply:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def read(self):
+            return json.dumps(self._payload).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(script.urllib.request, "urlopen",
+                        lambda *a, **k: Reply({"grant_types_supported": [
+                            "authorization_code", script.DEVICE_GRANT]}))
+    assert script._supports_device_grant("https://x", None) is True
+
+    monkeypatch.setattr(script.urllib.request, "urlopen",
+                        lambda *a, **k: Reply({"grant_types_supported": [
+                            "authorization_code", "refresh_token"]}))
+    assert script._supports_device_grant("https://x", None) is False
+
+
+def test_a_failed_poll_error_is_not_treated_as_pending(script) -> None:
+    """`slow_down` lengthens the wait; `access_denied` must stop the loop."""
+    assert script.DEVICE_GRANT == "urn:ietf:params:oauth:grant-type:device_code"

@@ -57,7 +57,7 @@ HEAD /v1/objects/documents/probe/big.bin?bucket=probe-bucket
 序列化，HEAD 语义丢弃 body 但保留了「假如有 body」的 `content-length`；
 构造载荷时先做了 inline 上限检查，所以超限即 413。
 
-### 修法一：让 HEAD 返回真实的元数据头（推荐）
+### 修法一：让 HEAD 返回真实的元数据头
 
 在 HEAD 分支返回空 body，并把对象元数据放进响应的 HTTP 头：
 
