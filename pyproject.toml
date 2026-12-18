@@ -47,6 +47,11 @@ dev = [
 # it over HTTP through the gateway.
 [tool.hatch.build.targets.wheel]
 packages = ["rag_workbench"]
+# The vendored tiktoken encodings have no file extension, so hatch's default
+# inclusion rules would skip them; the wheel must carry them or an offline
+# install cannot chunk. See rag_workbench/vendor/tiktoken/README.md.
+[tool.hatch.build.targets.wheel.force-include]
+"rag_workbench/vendor/tiktoken" = "rag_workbench/vendor/tiktoken"
 
 [project.scripts]
 rag-workbench = "rag_workbench.api.app:main"

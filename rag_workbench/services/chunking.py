@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 
 from rag_workbench.config import settings
 from rag_workbench.parsing.document_parser import chunk_provenance, document_text
+from rag_workbench.paths import TIKTOKEN_CACHE_DIR
 from rag_workbench.services import lightrag_runtime
 from rag_workbench.services.embedding import split_text
 
@@ -67,6 +69,30 @@ def chunk_unit(engine: str) -> str:
     return "token" if (engine or "").strip().lower() == ENGINE_LIGHTRAG else "char"
 
 
+def use_vendored_tokenizer_cache() -> str | None:
+    """Point tiktoken at the encodings checked into this repository.
+
+    `TiktokenTokenizer` loads `o200k_base` from OpenAI's blob storage on first
+    use, so a machine without egress to `openaipublic.blob.core.windows.net`
+    cannot chunk at all. `rag_workbench/vendor/tiktoken/` holds the file under
+    tiktoken's own cache key, so a copy of this folder works offline.
+
+    An explicit `TIKTOKEN_CACHE_DIR` / `DATA_GYM_CACHE_DIR` wins: an operator
+    who configured tiktoken's cache meant it. LightRAG's own
+    `~/.tiktoken_cache` adoption is left alone -- it only acts when nothing is
+    configured, so it also loses to an explicit value.
+
+    Returns the directory adopted, or None when one was already configured.
+    """
+    if "TIKTOKEN_CACHE_DIR" in os.environ or "DATA_GYM_CACHE_DIR" in os.environ:
+        return None
+    if not TIKTOKEN_CACHE_DIR.is_dir():
+        return None
+    os.environ["TIKTOKEN_CACHE_DIR"] = str(TIKTOKEN_CACHE_DIR)
+    logger.info("tiktoken cache: %s", TIKTOKEN_CACHE_DIR)
+    return str(TIKTOKEN_CACHE_DIR)
+
+
 def lightrag_tokenizer():
     """The tokenizer LightRAG itself constructs by default, cached.
 
@@ -76,6 +102,7 @@ def lightrag_tokenizer():
     global _tokenizer
     if _tokenizer is None:
         lightrag_runtime.ensure_importable()
+        use_vendored_tokenizer_cache()
         from lightrag.utils import TiktokenTokenizer
         _tokenizer = TiktokenTokenizer()
     return _tokenizer
