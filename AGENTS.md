@@ -72,6 +72,15 @@ vendored `LightRAG/` tree checked into this repository (an installed `lightrag`
 package wins if present). It is a trimmed MIT copy — see `LightRAG/VENDOR.md`
 for what was removed and the keep-list to apply when re-syncing upstream.
 
+The token chunker needs a tiktoken encoding, which LightRAG would otherwise
+download from OpenAI's blob storage on first use. The two encodings are checked
+in at `rag_workbench/vendor/tiktoken/` under tiktoken's own cache keys (sha1 of
+the URL, not the upstream names) and adopted by
+`services/chunking.use_vendored_tokenizer_cache()`; an explicit
+`TIKTOKEN_CACHE_DIR` wins. `tests/conftest.py` refuses to start the suite when
+they are missing or corrupt, because otherwise every chunking test blocks on a
+DNS lookup that cannot succeed. See `rag_workbench/vendor/tiktoken/README.md`.
+
 Frontend (needs Node 20+):
 
 ```bash

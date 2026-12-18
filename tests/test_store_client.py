@@ -206,9 +206,9 @@ def test_a_ca_path_becomes_an_ssl_context(tmp_path) -> None:
     """Passing the path straight to httpx is deprecated and warns per client."""
     import ssl
 
-    from rag_workbench.adapters.store.client import _ssl_verify
+    from rag_workbench.adapters.store.client import ssl_verify
 
-    context = _ssl_verify(str(_write_ca(tmp_path)))
+    context = ssl_verify(str(_write_ca(tmp_path)))
 
     assert isinstance(context, ssl.SSLContext)
     assert context.verify_mode == ssl.CERT_REQUIRED
@@ -216,22 +216,22 @@ def test_a_ca_path_becomes_an_ssl_context(tmp_path) -> None:
 
 def test_a_missing_ca_path_fails_loudly() -> None:
     """A typo in RAG_STORE_CA_CERT must not silently fall back to no CA."""
-    from rag_workbench.adapters.store.client import _ssl_verify
+    from rag_workbench.adapters.store.client import ssl_verify
 
     with pytest.raises(FileNotFoundError):
-        _ssl_verify("/nonexistent/ca.crt")
+        ssl_verify("/nonexistent/ca.crt")
 
 
 def test_verify_false_disables_verification() -> None:
-    from rag_workbench.adapters.store.client import _ssl_verify
+    from rag_workbench.adapters.store.client import ssl_verify
 
-    assert _ssl_verify(False) is False
+    assert ssl_verify(False) is False
 
 
 def test_verify_true_keeps_the_system_store() -> None:
-    from rag_workbench.adapters.store.client import _ssl_verify
+    from rag_workbench.adapters.store.client import ssl_verify
 
-    assert _ssl_verify(True) is True
+    assert ssl_verify(True) is True
 
 
 # ------------------------------------------------------------- token store

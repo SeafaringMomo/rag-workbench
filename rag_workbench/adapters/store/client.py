@@ -26,7 +26,7 @@ from rag_workbench.ports.errors import UpstreamError
 logger = logging.getLogger(__name__)
 
 
-def _ssl_verify(verify: str | bool):
+def ssl_verify(verify: str | bool):
     """A CA path becomes a context; httpx deprecated passing the path itself.
 
     Doing it here, once per client, also means the file is read once rather
@@ -55,7 +55,7 @@ class StoreClient:
                  transport: httpx.BaseTransport | None = None):
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
-        self._verify = _ssl_verify(verify)
+        self._verify = ssl_verify(verify)
         self._timeout = timeout
         self._transport = transport
 

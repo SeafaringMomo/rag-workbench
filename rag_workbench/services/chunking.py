@@ -84,7 +84,8 @@ def use_vendored_tokenizer_cache() -> str | None:
 
     Returns the directory adopted, or None when one was already configured.
     """
-    if "TIKTOKEN_CACHE_DIR" in os.environ or "DATA_GYM_CACHE_DIR" in os.environ:
+    if (os.environ.get("TIKTOKEN_CACHE_DIR")
+            or os.environ.get("DATA_GYM_CACHE_DIR")):
         return None
     if not TIKTOKEN_CACHE_DIR.is_dir():
         return None

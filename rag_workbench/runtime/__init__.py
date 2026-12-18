@@ -105,12 +105,14 @@ def _refresh_token(settings):
     """Exchange a refresh token at the gateway's `/token` endpoint."""
     import httpx
 
+    from rag_workbench.adapters.store.client import ssl_verify
+
     def refresh(token: str) -> dict:
         response = httpx.post(
             f"{settings.gateway_base_url}/token",
             data={"grant_type": "refresh_token", "refresh_token": token,
                   "client_id": settings.rag_store_client_id},
-            verify=settings.rag_store_ca_cert or True,
+            verify=ssl_verify(settings.rag_store_ca_cert or True),
             timeout=30)
         response.raise_for_status()
         return response.json()
