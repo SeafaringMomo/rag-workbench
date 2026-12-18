@@ -8,25 +8,26 @@
 
 ---
 
-## 1. 它解决什么问题
+## 1. 设计取舍
 
-原始文档到「能被检索」，中间有好几步容易互相牵制：切分要反复调参、入库失败要重跑、
-图谱抽取很贵不该每次都做。这个工作台把这几步拆开：
+文档从原始文件到可检索，涉及解析、切分、索引三个环节，各环节的变更频率与运行成本不同：
+切分参数需要反复调整，入库依赖外部存储的可用性，图谱抽取的成本显著高于向量写入。本项
+目按这些差异划分步骤：
 
-- **切分与入库是两个独立步骤**。切分只写本地暂存区，不需要数据库、不需要存储网关；
-  入库再决定写哪些存储。切分调参不触发任何索引重建。
-- **两种切分方式**。迅速切分（固定 token 窗口）与 AI 辅助切分（模型只给断点位置，
-  不给文本）。同一份文档可以切两遍、比较结果，再决定入库哪一版。
-- **三处存储各由开关控制**。MinIO（原件与切片包）、Milvus（向量）、Neo4j（图谱）
-  互不绑定，四种组合各有语义，不需要图谱时可以完全跳过（跳过的是最贵的那一步）。
-- **两种引擎互斥，不是叠加**。一份文档只由一个引擎索引，切分方式和存储位置由这个
-  选择一次决定，避免「同一份文档在两套索引里各说各话」。
-- **存储接入点只有一处**。业务代码不直接碰 Milvus / MinIO / Neo4j 的 SDK，也不判断
-  自己走的是哪种接法；换后端只改一个环境变量。
+- **切分与入库分离。** 切分只写本地暂存区，不访问数据库与存储网关；入库阶段再选择目标
+  存储。调整切分参数不会触发索引重建。
+- **两种切分方式并存。** 固定 token 窗口切分与 AI 辅助切分（模型返回断点位置，不返回
+  文本）。同一份文档可分别切分并比较结果，再决定入库版本。
+- **三处存储独立控制。** MinIO（原件与切片包）、Milvus（向量）、Neo4j（图谱）三个开关
+  相互独立，图谱抽取可按文档跳过，无需为该步骤承担成本。
+- **两种引擎互斥。** 一份文档仅由一个引擎索引，切分方式与全部存储位置由该选择统一确定，
+  不存在同一文档在两类索引中状态不一致的情况。
+- **存储接入点唯一。** 业务代码不直接引用 Milvus / MinIO / Neo4j 的 SDK，也不判断当前
+  的后端实现；切换后端只需一个环境变量。
 
 ## 2. 功能
 
-| 页面 | 做什么 |
+| 页面 | 功能 |
 | --- | --- |
 | 总览 | 流程入口、最近任务、本地暂存区占用、模型选择、各服务连通状态、Token 用量摘要 |
 | 文档切分 | 上传 → 解析 → 切分，产物只写 `data/staging/<doc_id>/`。切片预览、ZIP 下载（切片三种格式 + manifest + 原件 + 解析产物）；可选生成问答对；可单独用 MinerU 解析 |
@@ -37,19 +38,19 @@
 | Token 用量 | 按模型统计调用次数与 Token，按域（切分 / 入库 / 问答）分别计数 |
 | 设置 | 切分、AI 切分、问答对、MinerU、入库默认值五组，可在线修改、无需重启 |
 
-**切分方式的差别**
+**切分方式**
 
-- **迅速切分**：LightRAG 的固定 token 切分，参数是目标长度与重叠，单位是 **token**。
-- **AI 辅助切分**：模型看一个原文窗口，返回「新段落开头的 12–20 个连续字符」作为锚点；
-  服务端用 `str.find` 在原文里定位后切开。**模型生成的内容永远不会进入索引**，它只提供
-  位置。定位不到的锚点被丢弃并计入 `manifest.dropped_anchors`，不猜。
+- **固定切分**：LightRAG 的 token 窗口切分，参数为目标长度与重叠，单位为 **token**。
+- **AI 辅助切分**：模型读取一个原文窗口，返回「新段落开头的 12–20 个连续字符」作为锚点；
+  服务端以 `str.find` 在原文中定位后切开。模型输出不进入索引，仅用于确定位置；无法定位
+  的锚点被丢弃并计入 `manifest.dropped_anchors`，不做推断。
 
 **入库组合**
 
 | MinIO | Milvus | Neo4j | profile | 结果 |
 | :-: | :-: | :-: | --- | --- |
 | ✓ | ✓ | ✓ | `full` | 原件 + 向量 + 图谱 |
-| ✓ | ✓ | | `vectors` | 原件 + 向量，跳过实体抽取（最省） |
+| ✓ | ✓ | | `vectors` | 原件 + 向量，跳过实体抽取 |
 | ✓ | | ✓ | `graph` | 原件 + 图谱，不可向量检索 |
 | ✓ | | | `archive` | 只归档，不建索引 |
 | | ✓ | ✓ | `full` | 同 `full`，但不复制原件 |
@@ -104,12 +105,12 @@
 | `native` | 工作台字符切分（`CHUNK_SIZE` / `CHUNK_OVERLAP`） | `MINIO_BUCKET` | `MILVUS_COLLECTION` | 无 |
 | `lightrag` | LightRAG token 切分（`LIGHTRAG_CHUNK_TOKEN_SIZE`） | `MINIO_BUCKET_LIGHTRAG` | `<workspace>_chunks_<model>_<dim>d` 等 | Neo4j，标签 `<workspace>` |
 
-字符数与 token 数**不能互相套用**，所以两套参数各自独立。
+字符数与 token 数不可互换，两套参数相互独立。
 
-**一个 LightRAG 引擎，两处调用。** 它的工作目录存着文档/实体的 KV 分片，存储也绑定在
-解析后的 Milvus 库与 workspace 上，因此写入与查询必须命中同一个实例。`ingest.EnginePool`
-持有实例池，`lightrag_engine.get_engine()` 委托给它；构造过程串行（LightRAG 在构造时读
-环境变量），`LightRAGEngine` 自己拥有一个事件循环线程。
+**单一 LightRAG 实例，两处调用。** 该实例的工作目录保存文档与实体的 KV 分片，其存储也
+绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一实例。
+`ingest.EnginePool` 持有实例池，`lightrag_engine.get_engine()` 委托至该池；构造过程串行
+执行（LightRAG 在构造时读取环境变量），`LightRAGEngine` 独立持有一个事件循环线程。
 
 ## 4. 技术栈
 
@@ -125,8 +126,7 @@
 | 本地状态 | SQLite（Token 账本、任务进度、设置覆盖、存储审计） |
 | 测试 | pytest（后端）、vitest（前端） |
 
-依赖只有 `pyproject.toml` 里声明的那些；LightRAG 与 tiktoken 词表都是**随仓库提供**的，
-不额外拉取。
+运行依赖以 `pyproject.toml` 的声明为准；LightRAG 与 tiktoken 词表随仓库提供，无需额外下载。
 
 ## 5. 快速开始
 
@@ -140,22 +140,23 @@ uv run python app.py             # 或 uv run rag-workbench
 
 打开 `http://127.0.0.1:8000`（端口见 `.env` 的 `HOST` / `PORT`），API 文档在 `/docs`。
 
-**存储怎么接**：默认经 rag-store（`STORAGE_BACKEND=store`），先把它跑起来：
+**存储接入**：默认为 rag-store（`STORAGE_BACKEND=store`），需先启动该服务：
 
 ```bash
 cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 ```
 
-不想起网关时，在 `.env` 设 `STORAGE_BACKEND=direct` 直连 SDK；也可以只把某个端口切回去，
-例如 `PORT_BACKENDS=graphs:direct` 让图谱直连 Neo4j、其余仍走网关。
+不启用网关时，在 `.env` 设 `STORAGE_BACKEND=direct` 以直连 SDK；也可仅切换单个端口，
+例如 `PORT_BACKENDS=graphs:direct` 使图谱直连 Neo4j、其余端口仍经网关。
 
-**rag-store 使用 oauth 模式时**，先授权一次（设备码，浏览器批准即可，不需要跑回调服务）：
+**rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
+回调服务）：
 
 ```bash
 .venv/bin/python scripts/store_authorize.py
 ```
 
-token 写到 `RAG_STORE_TOKEN_FILE`（默认 `data/store-tokens.json`，权限 0600），之后自动刷新。
+凭据写入 `RAG_STORE_TOKEN_FILE`（默认 `data/store-tokens.json`，权限 0600），此后自动刷新。
 
 **前端**：
 
@@ -167,10 +168,10 @@ npm run build    # 产出 dist/，FastAPI 下次启动即挂载
 npm test         # vitest
 ```
 
-没有构建产物时 `/` 返回 503 并提示构建命令；未知的 `/api/*` 始终 404，不会被前端路由吞掉。
+未构建时 `/` 返回 503 并给出构建命令；未知的 `/api/*` 始终返回 404，不由前端路由接管。
 
-**离线部署**：LightRAG 源码、tiktoken 词表都在仓库内，整个目录打包搬到别处即可运行
-（`.venv` 需用 `uv venv --relocatable` 重建，见 §8）。
+**离线部署**：LightRAG 源码与 tiktoken 词表均在仓库内，整个目录打包迁移后即可运行
+（`.venv` 需以 `uv venv --relocatable` 重建，见 §8）。
 
 ## 6. 配置
 
@@ -186,22 +187,22 @@ npm test         # vitest
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`、`LIGHTRAG_GRAPH_STORAGE`、`LIGHTRAG_WORKSPACE`、`DEFAULT_ENGINE` |
 | 管道 | `STAGING_DIR`、`MINERU_URL` |
 
-切分、AI 切分、问答对、MinerU、入库默认值五组也可在「设置」页在线改，
-写入 `/api/settings/<group>`：立即生效、不改 `.env`，删除该组即恢复默认。
+切分、AI 切分、问答对、MinerU、入库默认值五组亦可在「设置」页修改，写入
+`/api/settings/<group>`：立即生效、不改写 `.env`，删除该组即恢复默认值。
 
 ## 7. 数据外发
 
-工作台会把数据发到四类外部服务：模型端点、MinerU、存储网关（或直连的数据库）、
-以及 LightRAG 在抽取实体时调用的同一个模型端点。每一处发什么、受什么开关控制、
-不经过工作台的是哪一段，见 **[`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md)**。
+工作台向四类外部服务发送数据：模型端点、MinerU、存储网关（或直连的数据库），以及
+LightRAG 在实体抽取时调用的同一个模型端点。各端点的数据内容、控制开关，以及不经过
+工作台的流量，见 **[`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md)**。
 
 要点：
 
-- 模型端点收到的是**原文片段**（AI 切分的窗口、问答对的切片、图谱抽取的切片）；
-- MinerU 收到的是**整份原始文件**；
-- 存储网关收到切分产物与向量；**LightRAG 的向量与图谱不经网关**，直连数据库；
-- 超过内联上限的对象读走预签名 URL，字节在工作台与 MinIO 之间直接传输，**不经网关**，
-  因此不在网关审计内——工作台自己记一行 `storage_ops`。
+- 模型端点接收**原文片段**（AI 切分窗口、问答对切片、图谱抽取切片）；
+- MinerU 接收**整份原始文件**；
+- 存储网关接收切分产物与向量；**LightRAG 的向量与图谱不经过网关**，直连数据库；
+- 超过内联上限的对象经预签名 URL 读取，字节在工作台与 MinIO 之间直接传输，**不经过
+  网关**，因此不在网关审计范围内；工作台另记一行 `storage_ops`。
 
 ## 8. 目录结构
 
@@ -228,11 +229,10 @@ tests/
 LightRAG/              裁剪版 LightRAG（MIT，见 LightRAG/VENDOR.md）
 ```
 
-行号无关：`webui/`、`data/`、`logs/`、`.env` 都由包位置解析，从任意目录启动或整目录
-搬走都指向同一处。
+与工作目录无关：`webui/`、`data/`、`logs/`、`.env` 均由包位置解析，从任意目录启动或
+整体迁移后指向同一位置。
 
-**可迁移的虚拟环境**：`uv` 默认的 `.venv` 含绝对路径，整包拷贝会失效。需要连环境一起
-迁移时：
+**可迁移的虚拟环境**：`uv` 默认的 `.venv` 含绝对路径，整包拷贝后失效。需连同环境迁移时：
 
 ```bash
 uv venv --relocatable --python 3.12
@@ -246,31 +246,31 @@ uv sync
 .venv/bin/python -m pytest tests/test_x.py
 ```
 
-- 测试用假实现而非真实服务，跑测试不需要 Milvus / MinIO / Neo4j / 网关。
-- 改动存储客户端、模型桥接或网关后，**手动连一次真实服务**验证；测试固定的是契约，
-  不是 provider 的行为。
-- `tests/conftest.py` 在收集阶段检查 tiktoken 词表；缺失时直接中止并给出恢复方法，
-  否则所有切分测试会挂在 DNS 查询上。
-- 新增接口要有契约测试（`tests/test_split_ingest_routes.py`）并登记到
+- 测试使用假实现，无需 Milvus / MinIO / Neo4j 或网关即可运行。
+- 修改存储客户端、模型桥接或网关后，需**连接真实服务手动验证一次**；测试固定的是契约，
+  而非 provider 的行为。
+- `tests/conftest.py` 在收集阶段校验 tiktoken 词表；缺失时立即中止并给出恢复方法，
+  以免全部切分测试阻塞于 DNS 查询。
+- 新增接口需提供契约测试（`tests/test_split_ingest_routes.py`）并登记至
   `tests/test_api_surface.py` 的固定清单。
 - 前端测试与代码同目录（`webui/src/**/*.test.ts`）。
 
-代码风格：Python 3.12、类型注解、`from rag_workbench...` 绝对导入、用 `logging` 不用
-`print`；注释与提交信息用英文，面向用户的文案可以是中文。
+代码风格：Python 3.12、类型注解、`from rag_workbench...` 绝对导入、使用 `logging`
+而非 `print`；注释与提交信息使用英文，面向用户的文案可为中文。
 
 ## 10. 边界与已知限制
 
-- Token 数以 API 返回的 usage 为准；没有 usage 时标记为估算。
-- PDF / 图片走 MinerU；未配置或不可达时回退 MarkItDown（PDF 提取质量较弱）。
-- 查询会拒绝用与索引不匹配的 embedding 模型；换模型需重建索引。
-- 转换任务在进程内线程池执行，重启时未完成的任务标记为失败可重试。
-- 请求日志只记路径、状态码与耗时，不记密钥、提示词正文或文档内容。
-- `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片仍可通过图谱访问。
+- Token 数以 API 返回的 usage 为准；无 usage 时标记为估算。
+- PDF 与图片经 MinerU 解析；未配置或不可达时回退 MarkItDown（PDF 提取质量较低）。
+- 查询拒绝使用与索引不匹配的 embedding 模型；更换模型需重建索引。
+- 转换任务在进程内线程池执行；重启时未完成的任务标记为失败且可重试。
+- 请求日志仅记录路径、状态码与耗时，不记录密钥、提示词正文或文档内容。
+- `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片仍可经图谱访问。
 
 ## 11. 相关文档
 
 - [`docs/FEATURES.md`](docs/FEATURES.md) — 功能说明书：每个页面的操作、参数含义与边界
-- [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — 数据外发接口：谁收到什么、怎么关掉
+- [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — 数据外发接口：各端点接收的数据内容与控制方式
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — 以 docx 为例的完整数据链路
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — 切分/入库拆分与存储框架的技术方案
 - [`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md) — 给存储网关的问题与需求记录

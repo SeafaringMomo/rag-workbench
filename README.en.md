@@ -9,55 +9,60 @@ the workbench's own **native** vector store, or a **LightRAG** graph index.
 
 ---
 
-## 1. Why it is split this way
+## 1. Design decisions
 
-Getting a document from a file to "retrievable" has several steps that tend to
-get in each other's way: chunking needs repeated tuning, a failed ingest should
-not force a re-parse, and graph extraction is expensive enough that it should
-not run on every attempt. So:
+Moving a document from file to retrievable involves parsing, chunking and
+indexing, which differ in change frequency and runtime cost: chunking
+parameters require repeated tuning, ingestion depends on external storage
+availability, and graph extraction costs substantially more than vector
+writes. The steps are partitioned accordingly:
 
-- **Split and ingest are two separate steps.** Splitting writes a local staging
-  area and needs no database and no storage gateway; ingesting decides which
-  stores to write. Tuning chunking triggers no reindex.
-- **Two chunkers.** Fixed token windows, or AI-assisted splitting where the
-  model returns only boundary *positions* — never text.
-- **Three stores, three independent switches.** MinIO (objects), Milvus
-  (vectors) and Neo4j (graph) are orthogonal; the expensive graph extraction
-  can be skipped entirely.
-- **Two engines, exclusive rather than layered.** One document is indexed by
-  exactly one engine, which fixes both the chunking strategy and every storage
-  location.
-- **One storage selection point.** Business code sees ports, never backends;
-  switching the storage path is one environment variable.
+- **Split and ingest are separate steps.** Splitting writes only to a local
+  staging area, without touching a database or the storage gateway; ingestion
+  then selects the target stores. Tuning chunking triggers no reindex.
+- **Two chunkers coexist.** Fixed token windows, or AI-assisted splitting in
+  which the model returns boundary *positions* only, never text. A document
+  can be split both ways and the results compared before choosing what to
+  ingest.
+- **Three stores, independently controlled.** MinIO (objects), Milvus
+  (vectors) and Neo4j (graph) are orthogonal; graph extraction can be skipped
+  per document.
+- **Two engines, mutually exclusive.** A document is indexed by exactly one
+  engine, which determines the chunking strategy and every storage location,
+  so a document cannot diverge between two indexes.
+- **A single storage selection point.** Business code references ports and
+  never the backend; switching the storage path requires one environment
+  variable.
 
 ## 2. Features
 
-| Page | What it does |
+| Page | Function |
 | --- | --- |
 | Overview | Flow entry points, recent jobs, staging usage, model selection, service health, token summary |
 | Split | Upload → parse → split; artifacts stay in `data/staging/<doc_id>/`. Chunk preview, ZIP download (three chunk formats + manifest + original + parse artifacts), optional Q&A pair generation, optional MinerU parsing |
-| Ingest | Pick staged documents, toggle MinIO / Milvus / Neo4j independently, choose bucket / Milvus database / workspace; per-document progress and errors |
+| Ingest | Select staged documents, toggle MinIO / Milvus / Neo4j independently, choose bucket / Milvus database / workspace; per-document progress and errors |
 | Knowledge graph | Entities by degree, fuzzy search, click-to-expand subgraph; force-directed canvas (sigma + graphology) |
 | Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode |
 | Conversion | Batch MinerU conversion to a unified JSON schema + Markdown, downloadable as ZIP |
 | Token usage | Calls and tokens per model, counted per domain (split / ingest / chat) |
 | Settings | Five editable groups (chunking, AI chunking, Q&A, MinerU, ingest defaults), no restart needed |
 
-**How the two chunkers differ**
+**Chunkers**
 
-- **Fixed** — LightRAG's token window chunker; sizes are **tokens**, not characters.
-- **AI-assisted** — the model sees one window of the original and returns a
+- **Fixed** — LightRAG's token window chunker; sizes are **tokens**, not
+  characters.
+- **AI-assisted** — the model reads one window of the original and returns a
   12–20 character verbatim anchor for each new section; the server locates it
-  with `str.find` and cuts there. **Model output never enters the index** — it
-  only marks positions. An anchor that cannot be found is dropped and counted
-  (`manifest.dropped_anchors`), never guessed.
+  with `str.find` and cuts there. Model output does not enter the index; it
+  determines positions only. An anchor that cannot be located is dropped and
+  counted (`manifest.dropped_anchors`); no inference is attempted.
 
 **Ingest combinations**
 
 | MinIO | Milvus | Neo4j | profile | Result |
 | :-: | :-: | :-: | --- | --- |
 | ✓ | ✓ | ✓ | `full` | original + vectors + graph |
-| ✓ | ✓ | | `vectors` | original + vectors, no entity extraction (cheapest) |
+| ✓ | ✓ | | `vectors` | original + vectors, entity extraction skipped |
 | ✓ | | ✓ | `graph` | original + graph, not vector-searchable |
 | ✓ | | | `archive` | archive only, no index |
 | | ✓ | ✓ | `full` | same, without copying the original |
@@ -65,9 +70,9 @@ not run on every attempt. So:
 | | | ✓ | `graph` | same |
 | | | | — | rejected (422) |
 
-Ticking Neo4j calls the LLM once per chunk to extract entities — an order of
-magnitude more expensive than vectors alone. Good for documents where graph
-retrieval pays off, not for bulk loading.
+Ticking Neo4j calls the LLM once per chunk for entity extraction, an order of
+magnitude more expensive than vectors alone. Appropriate for documents where
+graph retrieval is worth the cost; not for bulk loading.
 
 ## 3. Architecture
 
@@ -205,27 +210,28 @@ folder can be packaged and moved. Recreate `.venv` with
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`, `LIGHTRAG_GRAPH_STORAGE`, `LIGHTRAG_WORKSPACE`, `DEFAULT_ENGINE` |
 | Pipeline | `STAGING_DIR`, `MINERU_URL` |
 
-Five groups are also editable at runtime through `/api/settings/<group>`:
-effective immediately, without touching `.env`; deleting a group restores the
-defaults.
+Five groups are also editable at runtime through `/api/settings/<group>`: the
+change takes effect immediately and does not modify `.env`; deleting a group
+restores the defaults.
 
 ## 7. Data egress
 
 The workbench sends data to four kinds of external service: the model endpoint,
-MinerU, the storage gateway (or directly connected databases), and — for entity
-extraction — the same model endpoint again. What each one receives, which switch
-controls it, and which traffic bypasses the workbench entirely are documented in
-**[`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md)** (Chinese).
+MinerU, the storage gateway (or directly connected databases), and, for entity
+extraction, the same model endpoint again. The data each receives, the
+configuration that controls it, and the traffic that does not pass through the
+workbench are documented in **[`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md)**
+(Chinese).
 
-Highlights:
+Summary:
 
 - Model endpoints receive **source fragments** (AI-split windows, Q&A slices,
   graph-extraction slices).
 - MinerU receives **the whole original file**.
 - The gateway receives split artifacts and vectors; **LightRAG's vectors and
-  graph bypass the gateway** and connect to the databases directly.
+  graph do not pass through the gateway** and connect to the databases directly.
 - Objects above the inline ceiling are read through a presigned URL, so the
-  bytes travel between this process and MinIO outside the gateway's audit; the
+  bytes transfer between this process and MinIO outside the gateway's audit; the
   workbench records its own `storage_ops` row.
 
 ## 8. Layout
@@ -241,7 +247,7 @@ rag_workbench/
                        documents, conversions, chat,
                        lightrag_runtime / bridge / engine / ingest
   ports/               four storage interfaces, data classes, shared validation
-  runtime/             the one place that picks a backend per port
+  runtime/             the single place that selects a backend per port
   adapters/store/      rag-store `/v1` adapters
   adapters/direct/     SDK adapters + local JSON KV
   audit/               storage_ops, one shape for both backends
