@@ -205,3 +205,29 @@ refresh_token**，用它无法长期运行（access token 1 小时过期）。
   删边后节点存活；
 - token 刷新轮换：旧 refresh token 立即失效，新 token 可用；
 - `/v1/me` 返回角色与 scopes。
+
+---
+
+## 处理结论（2026-12-18 复核）
+
+store 侧修复记录：`rag-store-document/RAG-WORKBENCH-DOCUMENT.md`（基线 `eb2d189`，
+`283 passed`）。四项全部在线上网关复测通过。
+
+| 项 | 修复方式 | workbench 复测 |
+|---|---|---|
+| A1 | 采用修法一。根因是 Starlette 为含 GET 的路由自动追加 HEAD 且按声明顺序匹配，`GET /objects/{key}` 声明在前，HEAD 从不进入 `stat_object`；改为 HEAD 在前 + 重写为只读元数据、返回真实头 | 3 字节对象两种 key 长度均 `cl=3`；2 MiB 对象 `200 cl=2097152`；`etag`/`last-modified`/`x-object-bucket` 齐全 |
+| A2 | 补文档与 OpenAPI；同时修正 `total`（改为返回条数）并新增 `truncated`，补 `ORDER BY entity_id` | `total=1, truncated=true, hits[]`；重复调用顺序稳定 |
+| A3 | 实现 RFC 8628 设备码授权；`store_token.py` 增加 `--json` | 完整流程通过：申请 → 待批准 `authorization_pending` → 批准 → 签发含 refresh 的 token → 轮换成功 |
+| A4 | `/authorize` 由网关接管，未登记 client → `unauthorized_client` | 三种情况分别为 `unauthorized_client` / `invalid_request` / `302` |
+
+workbench 侧随之改动：`stat()` 改读响应头（大对象可测）、`GraphPort.search_page`
+携带 `truncated`、`scripts/store_authorize.py` 设备码优先。旧的同意页表单流程保留为
+**仅针对未升级网关的回退**，并已在脚本内标注；设备码可用时不会走它。
+
+### 复核时发现但未上报的新问题
+
+本轮验证没有发现需要 store 修复的新缺陷。以下两点属于**实现选择**而非缺陷，
+记录在此仅备查，不作为需求：
+
+- `slow_down` 只依据上次轮询时间判断、不递增间隔（RFC 8628 允许）；
+- `/device_authorization` 不校验 RFC 8707 的 `resource`，仅记录并回传。

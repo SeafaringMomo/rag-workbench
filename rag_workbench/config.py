@@ -120,10 +120,6 @@ class Settings:
     # workbench reaches the model provider.
     rag_store_client_id: str = os.getenv("RAG_STORE_CLIENT_ID", "workbench")
     rag_store_ca_cert: str = os.getenv("RAG_STORE_CA_CERT", "")
-    # Must equal what the gateway registered for the client, verbatim; the
-    # gateway compares the string, it does not resolve it.
-    rag_store_redirect_uri: str = os.getenv(
-        "RAG_STORE_REDIRECT_URI", "http://127.0.0.1:1579/oauth/callback")
     rag_store_token_file: str = _path("RAG_STORE_TOKEN_FILE",
                                       str(DATA_DIR / "store-tokens.json"))
 
