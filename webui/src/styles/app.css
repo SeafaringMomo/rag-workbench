@@ -102,6 +102,9 @@ pre {
 }
 
 .nav-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 14px 10px 4px;
   color: var(--text-muted);
   font-size: 11px;

@@ -233,12 +233,32 @@ def test_closing_the_pool_stops_every_engine(monkeypatch) -> None:
     assert pool.describe() == []
 
 
-def test_the_working_directory_separates_configurations() -> None:
+def test_profiles_on_one_workspace_share_a_working_directory() -> None:
+    """LightRAG allows one live backing file per `workspace:namespace`.
+
+    `vectors` and `full` write different storages but own the same document and
+    chunk KV rows, so two directories would make the second engine refuse to
+    start with `SharedNamespaceBackingConflictError`.
+    """
     a = ingest._dir_name(("full", "db1", "neo4j", "ws"))
     b = ingest._dir_name(("vectors", "db1", "neo4j", "ws"))
 
+    assert a == b
+    assert "db1" in a and "ws" in a
+
+
+def test_a_different_workspace_gets_a_different_directory() -> None:
+    a = ingest._dir_name(("full", "db1", "neo4j", "ws1"))
+    b = ingest._dir_name(("full", "db1", "neo4j", "ws2"))
+
     assert a != b
-    assert "full" in a and "db1" in a and "ws" in a
+
+
+def test_a_different_milvus_database_gets_a_different_directory() -> None:
+    a = ingest._dir_name(("full", "db1", "neo4j", "ws"))
+    b = ingest._dir_name(("full", "db2", "neo4j", "ws"))
+
+    assert a != b
 
 
 # ---------------------------------------------------------------- prechunk

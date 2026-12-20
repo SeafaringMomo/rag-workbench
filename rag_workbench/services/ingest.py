@@ -439,8 +439,16 @@ class EnginePool:
 
 
 def _dir_name(key: tuple) -> str:
-    profile, milvus_database, neo4j_database, workspace = key
-    parts = [profile, milvus_database or "default", neo4j_database or "default",
+    """The working directory for one engine configuration.
+
+    Keyed by the *storage namespace*, not by the profile. LightRAG keeps one
+    in-memory copy per `workspace:namespace` and refuses a second live copy
+    backed by a different file, so two profiles on the same workspace must share
+    a directory. `vectors` and `full` differ in whether the graph is written,
+    not in which documents/chunks KV they own -- those are the same rows.
+    """
+    _, milvus_database, neo4j_database, workspace = key
+    parts = [milvus_database or "default", neo4j_database or "default",
              workspace or "base"]
     return os.path.join(*[part.replace("/", "_") for part in parts])
 

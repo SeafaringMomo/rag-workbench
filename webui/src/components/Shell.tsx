@@ -2,13 +2,11 @@ import { useEffect } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   ArrowLeftRight, Database, FileText, HardDrive, LayoutDashboard,
-  MessageSquare, Moon, Settings, Share2, Sun, BarChart3, Sparkles,
-  MessagesSquare, ScanText, SlidersHorizontal,
+  MessageSquare, Moon, Settings, Share2, Sun, BarChart3, Cpu, Compass,
 } from 'lucide-react'
 import { useAppStore } from '../store'
 import { useQuery } from '@tanstack/react-query'
 import { fetchConfig } from '../api/endpoints'
-import type { SettingsGroup } from '../api/types'
 
 interface NavEntry {
   to: string
@@ -17,40 +15,26 @@ interface NavEntry {
 }
 
 /**
- * The two working groups mirror the two steps of the pipeline, and each also
- * lists its own settings as a direct entry point. A gear icon used to be the
- * only way into the settings page, which meant "where do I change the AI
- * chunker" had no answer in the navigation.
+ * Navigation lists places you go to do work, not configuration. Grouping is by
+ * pipeline stage: build an index, then use it. Settings live in one entry at
+ * the bottom, and each page's gear icon jumps straight to the group that page
+ * reads from -- putting every settings group in the sidebar made it long and
+ * left no visual difference between "work here" and "configure here".
  */
-const NAV_SPLIT: NavEntry[] = [
+const NAV_PROCESS: NavEntry[] = [
   { to: '/split', label: '文档切分', icon: FileText },
-  { to: '/settings/chunking', label: '迅速切分', icon: SlidersHorizontal },
-  { to: '/settings/ai-chunking', label: 'AI 辅助切分', icon: Sparkles },
-  { to: '/settings/qa', label: '问答对生成', icon: MessagesSquare },
-  { to: '/settings/mineru', label: 'MinerU 解析', icon: ScanText },
-]
-
-const NAV_INGEST: NavEntry[] = [
   { to: '/ingest', label: '文档入库', icon: Database },
-  { to: '/settings/ingest', label: '入库默认值', icon: SlidersHorizontal },
 ]
 
-const NAV_ANALYSIS: NavEntry[] = [
-  { to: '/graph', label: '知识图谱', icon: Share2 },
+const NAV_USE: NavEntry[] = [
   { to: '/chat', label: '知识问答', icon: MessageSquare },
+  { to: '/graph', label: '知识图谱', icon: Share2 },
+]
+
+const NAV_TOOLS: NavEntry[] = [
+  { to: '/conversions', label: '文档转换', icon: ArrowLeftRight },
   { to: '/usage', label: 'Token 用量', icon: BarChart3 },
 ]
-
-const NAV_OTHER: NavEntry[] = [
-  { to: '/conversions', label: '文档转换', icon: ArrowLeftRight },
-]
-
-/** Settings groups that the sidebar already reaches by name. */
-export const SETTINGS_GROUP_LINKS: SettingsGroup[] = [
-  'chunking', 'ai-chunking', 'qa', 'mineru', 'ingest',
-]
-
-const IS_SETTINGS = (to: string) => to.startsWith('/settings/')
 
 /** App frame: navigation, theme toggle and the toast stack. */
 export default function Shell() {
@@ -70,25 +54,24 @@ export default function Shell() {
           <span className="brand__mark">R</span>
           <span>rag-workbench</span>
         </div>
+
         <NavLink to="/" end
                  className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
           <LayoutDashboard size={16} /> 总览
         </NavLink>
 
-        <Section title="切分" entries={NAV_SPLIT} />
-        <Section title="入库" entries={NAV_INGEST} />
-        <Section title="分析" entries={NAV_ANALYSIS} />
-
-        {NAV_OTHER.map(entry => <Entry key={entry.to} entry={entry} />)}
+        <Section title="处理" icon={Cpu} entries={NAV_PROCESS} />
+        <Section title="使用" icon={Compass} entries={NAV_USE} />
+        <Section title="工具" entries={NAV_TOOLS} />
 
         <div className="sidebar__foot">
           <NavLink to="/storage"
                    className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
             <HardDrive size={16} /> 存储设置
           </NavLink>
-          <NavLink to="/settings" end
+          <NavLink to="/settings"
                    className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
-            <Settings size={16} /> 全部设置
+            <Settings size={16} /> 设置
           </NavLink>
           <div className="row row--between small muted">
             <span>v{config.data?.version ?? '…'}</span>
@@ -115,25 +98,22 @@ export default function Shell() {
   )
 }
 
-function Section({ title, entries }: { title: string; entries: NavEntry[] }) {
+function Section({ title, icon: Icon, entries }: {
+  title: string
+  icon?: typeof FileText
+  entries: NavEntry[]
+}) {
   return (
     <>
-      <div className="nav-group">{title}</div>
-      {entries.map(entry => <Entry key={entry.to} entry={entry} />)}
+      <div className="nav-group">
+        {Icon && <Icon size={11} />} {title}
+      </div>
+      {entries.map(({ to, label, icon: EntryIcon }) => (
+        <NavLink key={to} to={to}
+                 className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
+          <EntryIcon size={16} /> {label}
+        </NavLink>
+      ))}
     </>
-  )
-}
-
-/**
- * A settings entry only highlights on its own group; without `end`, every
- * settings link would light up on all settings pages at once.
- */
-function Entry({ entry }: { entry: NavEntry }) {
-  const Icon = entry.icon
-  return (
-    <NavLink to={entry.to} end={IS_SETTINGS(entry.to)}
-             className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
-      <Icon size={16} /> {entry.label}
-    </NavLink>
   )
 }

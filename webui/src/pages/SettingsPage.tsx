@@ -21,9 +21,16 @@ interface FieldSpec {
 
 interface GroupSpec {
   id: SettingsGroup
+  /** Which pipeline stage this group configures; the page groups by it. */
+  section: 'split' | 'ingest'
   title: string
   hint: string
   fields: FieldSpec[]
+}
+
+const SECTION_LABELS: Record<GroupSpec['section'], string> = {
+  split: '切分',
+  ingest: '入库',
 }
 
 /**
@@ -35,6 +42,7 @@ interface GroupSpec {
 const GROUPS: GroupSpec[] = [
   {
     id: 'chunking',
+    section: 'split',
     title: '迅速切分',
     hint: 'LightRAG 的固定 token 切分。长度与重叠都以 token 计。',
     fields: [
@@ -46,6 +54,7 @@ const GROUPS: GroupSpec[] = [
   },
   {
     id: 'ai-chunking',
+    section: 'split',
     title: 'AI 辅助切分',
     hint: '模型识别语义断点，返回原文锚点；服务端在原文中定位后切开。',
     fields: [
@@ -62,6 +71,7 @@ const GROUPS: GroupSpec[] = [
   },
   {
     id: 'qa',
+    section: 'split',
     title: '问答对生成',
     hint: '每个切片最多生成 X 对，实际允许少于 X。',
     fields: [
@@ -73,6 +83,7 @@ const GROUPS: GroupSpec[] = [
   },
   {
     id: 'mineru',
+    section: 'split',
     title: 'MinerU 解析',
     hint: '扫描件与复杂版式。解析产物可在切分页下载。',
     fields: [
@@ -95,6 +106,7 @@ const GROUPS: GroupSpec[] = [
   },
   {
     id: 'ingest',
+    section: 'ingest',
     title: '入库默认值',
     hint: '入库页的预填名称。LightRAG 的集合名由 workspace 推导，不能任意指定。',
     fields: [
@@ -125,15 +137,21 @@ export default function SettingsPage() {
         </div>
       </header>
       <div className="grid" style={{ gridTemplateColumns: '210px minmax(0, 1fr)' }}>
-        {/* Every group is also a sidebar entry, but this local list keeps the
-            page usable when reached from the gear icons or a bookmark. */}
+        {/* Grouped by the pipeline stage they belong to, matching the two
+            working pages. A flat list of five groups gave no clue which page a
+            setting affects. */}
         <nav className="card" style={{ padding: 10 }}>
-          {GROUPS.map(spec => (
-            <NavLink key={spec.id} to={`/settings/${spec.id}`}
-                     className={({ isActive }) =>
-                       `nav-link${isActive ? ' nav-link--active' : ''}`}>
-              {spec.title}
-            </NavLink>
+          {(['split', 'ingest'] as const).map(section => (
+            <div key={section}>
+              <div className="nav-group">{SECTION_LABELS[section]}</div>
+              {GROUPS.filter(spec => spec.section === section).map(spec => (
+                <NavLink key={spec.id} to={`/settings/${spec.id}`}
+                         className={({ isActive }) =>
+                           `nav-link${isActive ? ' nav-link--active' : ''}`}>
+                  {spec.title}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <GroupForm key={active.id} spec={active} />
@@ -198,7 +216,8 @@ function GroupForm({ spec }: { spec: GroupSpec }) {
   }
 
   return (
-    <Card title={spec.title} hint={spec.hint}
+    <Card title={spec.title}
+          hint={<>{SECTION_LABELS[spec.section]} · {spec.hint}</>}
           actions={
             <>
               <button className="btn" disabled={reset.isPending}
