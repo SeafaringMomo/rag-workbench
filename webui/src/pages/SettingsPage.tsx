@@ -121,10 +121,12 @@ export default function SettingsPage() {
       <header className="page-head">
         <div>
           <h1>设置</h1>
-          <p>各页面的齿轮图标会直接跳到对应分组。修改立即生效，无需重启。</p>
+          <p>修改立即生效，无需重启；删除整组即恢复 .env 默认值。</p>
         </div>
       </header>
       <div className="grid" style={{ gridTemplateColumns: '210px minmax(0, 1fr)' }}>
+        {/* Every group is also a sidebar entry, but this local list keeps the
+            page usable when reached from the gear icons or a bookmark. */}
         <nav className="card" style={{ padding: 10 }}>
           {GROUPS.map(spec => (
             <NavLink key={spec.id} to={`/settings/${spec.id}`}

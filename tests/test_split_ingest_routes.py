@@ -352,3 +352,48 @@ def _row_context_many(rows):
             return SimpleNamespace(fetchone=lambda: rows[0] if rows else None,
                                    fetchall=lambda: list(rows))
     return lambda: contextlib.nullcontext(Context())
+
+
+# ------------------------------------------------------------ usage by domain
+def test_usage_can_be_read_per_domain(client) -> None:
+    """The split and ingest pages show their own cost, not the whole ledger."""
+    from rag_workbench.core import usage_scope, usage_store
+
+    with usage_scope.scoped("split"):
+        usage_store.record_usage("m1", "chunking", input_tokens=10, output_tokens=5)
+    with usage_scope.scoped("ingest"):
+        usage_store.record_usage("m1", "lightrag", input_tokens=100, output_tokens=50)
+
+    body = client.get("/api/usage?domain=split").json()
+
+    assert body["totals"]["total_tokens"] == 15
+    assert body["totals"]["calls"] == 1
+    assert body["domain"] == "split"
+
+
+def test_usage_rejects_an_unknown_domain(client) -> None:
+    assert client.get("/api/usage?domain=nonsense").status_code == 422
+
+
+def test_overall_usage_reports_every_domain(client) -> None:
+    from rag_workbench.core import usage_scope, usage_store
+
+    with usage_scope.scoped("chat"):
+        usage_store.record_usage("m1", "chat", input_tokens=1, output_tokens=1)
+
+    body = client.get("/api/usage").json()
+
+    assert body["domains"]["chat"]["calls"] == 1
+    assert "split" not in body["domains"] or body["domains"]["split"]["calls"] == 0
+
+
+def test_a_jobs_usage_is_reported_by_job_id(client) -> None:
+    from rag_workbench.core import usage_scope, usage_store
+
+    with usage_scope.scoped("split", "job-42"):
+        usage_store.record_usage("m1", "qa", input_tokens=7, output_tokens=3)
+
+    body = client.get("/api/usage/jobs/job-42").json()
+
+    assert body["total_tokens"] == 10
+    assert body["job_id"] == "job-42"

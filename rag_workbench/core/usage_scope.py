@@ -24,6 +24,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 DOMAIN_OTHER = "other"
+# The three domains the UI reports separately. `split` covers every model call a
+# split job makes (AI anchors and Q&A pairs); `ingest` covers entity extraction
+# and embedding; `chat` covers question answering.
+DOMAIN_SPLIT = "split"
+DOMAIN_INGEST = "ingest"
+DOMAIN_CHAT = "chat"
 
 _domain: ContextVar[str] = ContextVar("usage_domain", default=DOMAIN_OTHER)
 _job_id: ContextVar[str] = ContextVar("usage_job_id", default="")

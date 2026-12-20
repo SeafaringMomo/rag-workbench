@@ -10,6 +10,7 @@ import {
 } from '../api/endpoints'
 import type { Chunker } from '../api/types'
 import { useAppStore } from '../store'
+import DomainUsageCard from '../components/DomainUsageCard'
 import SplitJobList from '../components/split/SplitJobList'
 import ChunkPreview from '../components/split/ChunkPreview'
 
@@ -328,6 +329,8 @@ export default function SplitPage() {
         </section>
 
         <div className="stack">
+          <DomainUsageCard domain="split"
+                           hint="AI 锚点调用与问答对生成的消耗，不含入库。" />
           <SplitJobList
             jobs={jobs.data ?? []}
             loading={jobs.isLoading}

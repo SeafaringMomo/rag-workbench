@@ -166,25 +166,28 @@ async def create_ingest_job(req: IngestRequest,
 def run_ingest_job(job_id: str, doc_ids: list[str], targets: ingest.Targets,
                    plan: ingest.IngestPlan) -> None:
     """Background body: one document at a time, failures isolated."""
-    failures = 0
-    for doc_id in doc_ids:
-        try:
-            ingest.ingest_document(job_id=job_id, doc_id=doc_id,
-                                   targets=targets, plan=plan)
-        except Exception:
-            failures += 1
-            runtime.logger.exception("Ingest item failed job_id=%s doc_id=%s",
-                                     job_id, doc_id)
-    job = get_job(job_id) or {}
-    items = job.get("items") or []
-    failed = [item for item in items if item["status"] == "failed"]
-    if failed and len(failed) == len(items):
-        update_job(job_id, status="failed", message="全部文档入库失败")
-    elif failed:
-        update_job(job_id, status="partial",
-                   message=f"{len(failed)} 个文档失败")
-    else:
-        update_job(job_id, status="completed", message="入库完成")
+    from rag_workbench.core import usage_scope
+
+    with usage_scope.scoped(usage_scope.DOMAIN_INGEST, job_id):
+        failures = 0
+        for doc_id in doc_ids:
+            try:
+                ingest.ingest_document(job_id=job_id, doc_id=doc_id,
+                                       targets=targets, plan=plan)
+            except Exception:
+                failures += 1
+                runtime.logger.exception("Ingest item failed job_id=%s doc_id=%s",
+                                         job_id, doc_id)
+        job = get_job(job_id) or {}
+        items = job.get("items") or []
+        failed = [item for item in items if item["status"] == "failed"]
+        if failed and len(failed) == len(items):
+            update_job(job_id, status="failed", message="全部文档入库失败")
+        elif failed:
+            update_job(job_id, status="partial",
+                       message=f"{len(failed)} 个文档失败")
+        else:
+            update_job(job_id, status="completed", message="入库完成")
 
 
 @router.delete("/api/ingest/documents/{doc_id}")

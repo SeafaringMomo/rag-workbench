@@ -1,44 +1,27 @@
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
-import { get } from '../api/client'
+import { fetchUsage } from '../api/endpoints'
+import type { UsageDomain } from '../api/types'
 import { Card, Empty, formatTime } from '../components/ui'
 
-interface UsageRow {
-  created_at: string
-  model: string
-  task: string
-  input_tokens: number
-  output_tokens: number
-  total_tokens: number
-  latency_ms: number
-  success: number
-  estimated: number
-  error?: string | null
-}
-
-interface UsageSummary {
-  calls: number
-  successes: number
-  input_tokens: number
-  output_tokens: number
-  total_tokens: number
-  models: { model: string; calls: number; total_tokens: number; successes: number }[]
-  recent: UsageRow[]
-}
+/** Fixed order so the table does not reshuffle as domains gain rows. */
+const DOMAIN_LABELS: { key: UsageDomain; label: string }[] = [
+  { key: 'split', label: '切分' },
+  { key: 'ingest', label: '入库' },
+  { key: 'chat', label: '问答' },
+  { key: 'other', label: '其他' },
+]
 
 /** The ledger view: per-model totals and the most recent calls. */
 export default function UsagePage() {
-  const usage = useQuery({
-    queryKey: ['usage'],
-    queryFn: () => get<UsageSummary>('/api/usage'),
-  })
+  const usage = useQuery({ queryKey: ['usage'], queryFn: () => fetchUsage() })
 
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Token 用量</h1>
-          <p>所有模型调用的本地账本，包括切分、问答对生成与知识问答。</p>
+          <p>所有模型调用的本地账本，按切分 / 入库 / 问答三个域分别统计。</p>
         </div>
         <button className="btn" onClick={() => usage.refetch()}>
           <RefreshCw size={14} /> 刷新
@@ -50,6 +33,34 @@ export default function UsagePage() {
         <Stat title="输入 tokens" value={usage.data?.input_tokens ?? '—'} />
         <Stat title="输出 tokens" value={usage.data?.output_tokens ?? '—'} />
       </div>
+
+      <Card title="按域" hint="三个域合计等于总量；历史记录归入 other。">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>域</th>
+              <th className="num">调用</th>
+              <th className="num">输入 tokens</th>
+              <th className="num">输出 tokens</th>
+              <th className="num">合计</th>
+            </tr>
+          </thead>
+          <tbody>
+            {DOMAIN_LABELS.map(({ key, label }) => {
+              const totals = usage.data?.domains?.[key]
+              return (
+                <tr key={key}>
+                  <td>{label}</td>
+                  <td className="num">{totals?.calls ?? 0}</td>
+                  <td className="num">{(totals?.input_tokens ?? 0).toLocaleString('zh-CN')}</td>
+                  <td className="num">{(totals?.output_tokens ?? 0).toLocaleString('zh-CN')}</td>
+                  <td className="num">{(totals?.total_tokens ?? 0).toLocaleString('zh-CN')}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </Card>
 
       <Card title="按模型">
         {usage.isLoading ? <Empty>加载中…</Empty>

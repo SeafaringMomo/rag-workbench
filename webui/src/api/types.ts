@@ -287,3 +287,48 @@ export interface ConversionList {
   mineru_extensions: string[]
   items: Conversion[]
 }
+
+// -------------------------------------------------------------- usage ledger
+/** The domains the ledger separates; each page reports its own. */
+export type UsageDomain = 'split' | 'ingest' | 'chat' | 'other'
+
+export interface UsageTotals {
+  calls: number
+  total_tokens: number
+  input_tokens: number
+  output_tokens: number
+}
+
+export interface UsageRow {
+  created_at: string
+  model: string
+  task: string
+  input_tokens: number
+  output_tokens: number
+  total_tokens: number
+  latency_ms: number
+  success: number
+  estimated: number
+  error?: string | null
+  domain?: UsageDomain
+  job_id?: string
+}
+
+export interface UsageSummary extends UsageTotals {
+  successes: number
+  models: { model: string; calls: number; total_tokens: number; successes: number }[]
+  /** Totals per domain; a domain with no calls is absent, not zeroed. */
+  domains: Partial<Record<UsageDomain, UsageTotals>>
+  recent: UsageRow[]
+}
+
+/** The same summary narrowed to one domain; `totals` is that domain's row. */
+export interface DomainUsageSummary extends UsageSummary {
+  domain: UsageDomain
+  totals: UsageTotals
+}
+
+/** One job's model cost, for the "this run" column on the split/ingest pages. */
+export interface JobUsage extends UsageTotals {
+  job_id: string
+}

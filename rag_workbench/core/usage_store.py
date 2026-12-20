@@ -195,8 +195,32 @@ def usage_summary():
     with connection() as db:
         totals = dict(db.execute("SELECT COUNT(*) calls, COALESCE(SUM(success),0) successes, COALESCE(SUM(input_tokens),0) input_tokens, COALESCE(SUM(output_tokens),0) output_tokens, COALESCE(SUM(total_tokens),0) total_tokens FROM usage").fetchone())
         totals["models"] = [dict(r) for r in db.execute("SELECT model, COUNT(*) calls, COALESCE(SUM(total_tokens),0) total_tokens, COALESCE(SUM(success),0) successes FROM usage GROUP BY model ORDER BY model")]
-        totals["recent"] = [dict(r) for r in db.execute("SELECT created_at,model,task,input_tokens,output_tokens,total_tokens,latency_ms,success,estimated,error FROM usage ORDER BY id DESC LIMIT 30")]
+        # Per-domain totals: the split and ingest pages show their own, and the
+        # overview shows all three. Rows predating the domain column are
+        # backfilled to `other`, so the four always sum to the total.
+        totals["domains"] = {row["domain"]: dict(row) for row in db.execute(
+            "SELECT domain, COUNT(*) calls, COALESCE(SUM(total_tokens),0) total_tokens,"
+            " COALESCE(SUM(input_tokens),0) input_tokens,"
+            " COALESCE(SUM(output_tokens),0) output_tokens"
+            " FROM usage GROUP BY domain")}
+        totals["recent"] = [dict(r) for r in db.execute("SELECT created_at,model,task,input_tokens,output_tokens,total_tokens,latency_ms,success,estimated,error,domain,job_id FROM usage ORDER BY id DESC LIMIT 30")]
         return totals
+
+
+def usage_for_job(job_id: str) -> dict:
+    """Model calls attributed to one job, which is how a page shows "this run".
+
+    The split and ingest runners open a `usage_scope` for the job, so every call
+    they make carries the id; a job that made no model calls answers zeros
+    rather than a missing key.
+    """
+    with connection() as db:
+        row = db.execute(
+            "SELECT COUNT(*) calls, COALESCE(SUM(total_tokens),0) total_tokens,"
+            " COALESCE(SUM(input_tokens),0) input_tokens,"
+            " COALESCE(SUM(output_tokens),0) output_tokens"
+            " FROM usage WHERE job_id=?", (job_id,)).fetchone()
+    return dict(row)
 
 
 def list_documents():

@@ -3,8 +3,9 @@ import { del, download, get, post, postForm, put } from './client'
 import type {
   AppConfig, ChunkSet, Chunker, Conversion, ConversionList, DocumentRow,
   EstimateResponse, HealthReport, IngestJobResponse, IngestRequest,
-  IngestTargetsReport, Job, QAPairs, SettingsGroup, SettingsGroups,
-  StorageProbeResult, StorageSettings,
+  IngestTargetsReport, Job, JobUsage, QAPairs, SettingsGroup, SettingsGroups,
+  DomainUsageSummary, StorageProbeResult, StorageSettings, UsageDomain,
+  UsageSummary,
 } from './types'
 
 // ------------------------------------------------------------------- config
@@ -146,6 +147,14 @@ export const createIngestJob = (body: IngestRequest) =>
   post<IngestJobResponse>('/api/ingest/jobs', body)
 export const deleteIndexedDocument = (docId: string) =>
   del<{ success: boolean }>(`/api/ingest/documents/${docId}`)
+
+// ------------------------------------------------------------------ usage
+export const fetchUsage = () => get<UsageSummary>('/api/usage')
+export const fetchDomainUsage = (domain: UsageDomain) =>
+  get<DomainUsageSummary>(`/api/usage?domain=${domain}`)
+/** One job's model cost; a job that made no model calls answers zeros. */
+export const fetchJobUsage = (jobId: string) =>
+  get<JobUsage>(`/api/usage/jobs/${jobId}`)
 
 // ---------------------------------------------------------------- settings
 export const fetchSettings = () => get<SettingsGroups>('/api/settings/groups')

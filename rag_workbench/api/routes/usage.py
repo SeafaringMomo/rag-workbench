@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from rag_workbench.config import settings
-from rag_workbench.core.usage_store import usage_summary
+from rag_workbench.core.usage_store import usage_for_job, usage_summary
 
 router = APIRouter()
+
+DOMAINS = {"split", "ingest", "chat", "other"}
 
 _ERROR_LINE = re.compile(
     r"^(\S+\s+\S+)\s+(ERROR|CRITICAL)\s+([^ ]+)(?:\s+\[[^]]+\])?\s+(.*)$")
@@ -21,8 +23,27 @@ _SECRET = re.compile(r"(api[_-]?key|token|authorization)\s*[:=]\s*\S+", re.I)
 
 
 @router.get("/api/usage")
-async def usage():
-    return usage_summary()
+async def usage(domain: str | None = None):
+    """Totals overall, or for one domain when `domain` is given.
+
+    The split and ingest pages ask for their own domain so the number they show
+    is the cost of that step, not of the whole workbench.
+    """
+    if domain is not None and domain not in DOMAINS:
+        raise HTTPException(422, f"unknown usage domain {domain!r}")
+    summary = usage_summary()
+    if domain is None:
+        return summary
+    return {**summary, "domain": domain,
+            "totals": summary["domains"].get(domain, {
+                "domain": domain, "calls": 0, "total_tokens": 0,
+                "input_tokens": 0, "output_tokens": 0})}
+
+
+@router.get("/api/usage/jobs/{job_id}")
+async def job_usage(job_id: str):
+    """Model cost of one split or ingest job."""
+    return {"job_id": job_id, **usage_for_job(job_id)}
 
 
 @router.get("/api/logs/recent-errors")

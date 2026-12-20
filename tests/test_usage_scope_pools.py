@@ -143,3 +143,82 @@ def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> Non
             pass
 
     assert fake_registry and set(fake_registry) == {"split"}
+
+
+# ------------------------------------------------- the job runners open a scope
+def _run_inline(monkeypatch, module, name: str):
+    """Swap a module's pool for an inline executor and run the submitted body.
+
+    The runners submit to a `ThreadPoolExecutor`, whose `submit()` does not copy
+    contextvars -- the point of the test is that the *body* opens the scope
+    itself rather than inheriting one.
+    """
+    from concurrent.futures import ThreadPoolExecutor as _Pool
+
+    class Inline:
+        def submit(self, fn, *args, **kwargs):
+            return _Pool(max_workers=1).submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(module, name, Inline())
+
+
+def test_a_split_job_records_the_split_domain(monkeypatch) -> None:
+    """Without this the split page's token card would always read zero."""
+    from rag_workbench.api.routes import split as split_routes
+    from rag_workbench.core import usage_store
+
+    seen: list[tuple[str, str]] = []
+    monkeypatch.setattr(split_routes, "split_service",
+                        SimpleNamespace(split_document=lambda **kw: seen.append(
+                            (usage_scope.current_domain(),
+                             usage_scope.current_job_id()))))
+    monkeypatch.setattr(split_routes, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(split_routes, "_close_job", lambda *a, **k: None)
+    monkeypatch.setattr(usage_store, "update_job", lambda *a, **k: None)
+    _run_inline(monkeypatch, split_routes, "split_pool")
+
+    split_routes.run_split_job(
+        job_id="j1", doc_id="d1", path="/nonexistent", filename="a.md",
+        payload=b"", content_type="text/markdown", chunker="fixed", size=100,
+        overlap=0, ai_options=None, use_mineru=False, qa_pairs=0, qa_model=None)
+
+    assert seen == [("split", "j1")]
+
+
+def test_an_ingest_job_records_the_ingest_domain(monkeypatch) -> None:
+    from rag_workbench.api.routes import ingest as ingest_routes
+    from rag_workbench.core import usage_store
+
+    seen: list[tuple[str, str]] = []
+
+    def fake_ingest(**kw):
+        seen.append((usage_scope.current_domain(), usage_scope.current_job_id()))
+
+    monkeypatch.setattr(ingest_routes.ingest, "ingest_document", fake_ingest)
+    monkeypatch.setattr(ingest_routes, "get_job", lambda job_id: {"items": []})
+    monkeypatch.setattr(usage_store, "get_job", lambda job_id: {"items": []})
+    monkeypatch.setattr(ingest_routes, "update_job", lambda *a, **k: None)
+
+    ingest_routes.run_ingest_job("j2", ["d1", "d2"], SimpleNamespace(), SimpleNamespace())
+
+    assert seen == [("ingest", "j2"), ("ingest", "j2")]
+
+
+def test_the_job_usage_rows_name_their_job() -> None:
+    """`usage_for_job` is what the page reads; the rows must carry the id."""
+    from rag_workbench.core import usage_store
+    import tempfile, pathlib
+
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = SimpleNamespace(database_path=str(pathlib.Path(tmp) / "l.sqlite3"))
+        original = usage_store.settings
+        usage_store.settings = settings
+        try:
+            usage_store.init_db()
+            with usage_scope.scoped("split", "j9"):
+                usage_store.record_usage("m1", "chunking", input_tokens=5,
+                                         output_tokens=3)
+            assert usage_store.usage_for_job("j9")["total_tokens"] == 8
+            assert usage_store.usage_for_job("other")["calls"] == 0
+        finally:
+            usage_store.settings = original

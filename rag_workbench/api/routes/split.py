@@ -156,23 +156,29 @@ def run_split_job(job_id: str, doc_id: str, path: str, filename: str,
                   qa_pairs: int, qa_model: str | None,
                   mineru_options: dict | None = None) -> None:
     """Pool body of a split; the temp file is removed whatever happens."""
+    from rag_workbench.core import usage_scope
+
     def job():
-        try:
-            split_service.split_document(
-                job_id=job_id, doc_id=doc_id, filename=filename, path=path,
-                raw=payload, content_type=content_type, chunker=chunker,
-                chunk_size=size, chunk_overlap=overlap, ai_options=ai_options,
-                use_mineru=use_mineru, mineru_options=mineru_options,
-                qa_pairs=qa_pairs, qa_model=qa_model)
-            update_job(job_id, status="completed", message="切分完成")
-        except Exception as exc:
-            runtime.logger.exception("Split job failed job_id=%s", job_id)
-            update_job(job_id, status="failed", error=str(exc)[:2000],
-                       message="切分失败")
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-            _close_job(job_id)
+        # `ThreadPoolExecutor.submit` does not copy the caller's context, so the
+        # scope is set inside the task. Without it every model call here would
+        # be recorded as `other` and the split page's token total would be zero.
+        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id):
+            try:
+                split_service.split_document(
+                    job_id=job_id, doc_id=doc_id, filename=filename, path=path,
+                    raw=payload, content_type=content_type, chunker=chunker,
+                    chunk_size=size, chunk_overlap=overlap, ai_options=ai_options,
+                    use_mineru=use_mineru, mineru_options=mineru_options,
+                    qa_pairs=qa_pairs, qa_model=qa_model)
+                update_job(job_id, status="completed", message="切分完成")
+            except Exception as exc:
+                runtime.logger.exception("Split job failed job_id=%s", job_id)
+                update_job(job_id, status="failed", error=str(exc)[:2000],
+                           message="切分失败")
+            finally:
+                if os.path.exists(path):
+                    os.unlink(path)
+                _close_job(job_id)
 
     split_pool.submit(job)
 

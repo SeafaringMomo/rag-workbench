@@ -9,6 +9,7 @@ import {
 import type { IngestTargetSettings } from '../api/types'
 import { useAppStore } from '../store'
 import { Badge, Card, Empty, formatTime } from '../components/ui'
+import DomainUsageCard from '../components/DomainUsageCard'
 import IngestJobList from '../components/ingest/IngestJobList'
 
 /**
@@ -227,6 +228,9 @@ export default function IngestPage() {
           </p>
         )}
       </Card>
+
+      <DomainUsageCard domain="ingest"
+                       hint="实体抽取与向量化的消耗，不含切分。" />
 
       <IngestJobList jobs={jobs.data ?? []} loading={jobs.isLoading}
                      onDelete={docId => {

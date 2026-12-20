@@ -65,6 +65,7 @@ def test_chat_system_and_usage_surface() -> None:
         ("GET", "/api/health"),
         ("POST", "/api/health/check"),
         ("GET", "/api/usage"),
+        ("GET", "/api/usage/jobs/{job_id}"),
         ("GET", "/api/logs/recent-errors"),
         ("POST", "/api/graph/labels/popular"),
         ("POST", "/api/graph/labels/search"),

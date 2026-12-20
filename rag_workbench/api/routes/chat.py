@@ -15,6 +15,7 @@ from rag_workbench.api import runtime
 from rag_workbench.api.model_guard import validate_model_selection
 from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
+from rag_workbench.core import usage_scope
 from rag_workbench.core.usage_store import get_setting
 from rag_workbench.services import lightrag_engine
 from rag_workbench.services.chat import answer
@@ -47,29 +48,30 @@ class EmbedRequest(BaseModel):
 async def chat(req: ChatRequest):
     try:
         history = _clean_history(req.conversation_history)
-        if req.engine == "lightrag":
-            return await _lightrag_chat(req, history)
-        if req.use_rag:
+        with usage_scope.scoped(usage_scope.DOMAIN_CHAT):
+            if req.engine == "lightrag":
+                return await _lightrag_chat(req, history)
+            if req.use_rag:
+                chat_model = req.chat_model or get_setting("chat_model", settings.chat_model)
+                embedding_model = req.embedding_model or get_setting("embedding_model", settings.embedding_model)
+                validate_model_selection(chat_model, embedding_model)
+                result = answer(req.message, req.top_k, req.temperature, req.max_tokens,
+                                chat_model, embedding_model, req.collection_name or settings.collection,
+                                conversation_history=history)
+                return {"model": chat_model, "embedding_model": embedding_model, **result}
+            options = {}
+            if req.temperature is not None:
+                options["temperature"] = req.temperature
+            if req.max_tokens is not None:
+                options["max_tokens"] = req.max_tokens
             chat_model = req.chat_model or get_setting("chat_model", settings.chat_model)
-            embedding_model = req.embedding_model or get_setting("embedding_model", settings.embedding_model)
-            validate_model_selection(chat_model, embedding_model)
-            result = answer(req.message, req.top_k, req.temperature, req.max_tokens,
-                            chat_model, embedding_model, req.collection_name or settings.collection,
-                            conversation_history=history)
-            return {"model": chat_model, "embedding_model": embedding_model, **result}
-        options = {}
-        if req.temperature is not None:
-            options["temperature"] = req.temperature
-        if req.max_tokens is not None:
-            options["max_tokens"] = req.max_tokens
-        chat_model = req.chat_model or get_setting("chat_model", settings.chat_model)
-        if chat_model not in {m.name for m in settings.models
-                              if m.category.lower() in {"deepseek", "chat", "llm"}}:
-            raise HTTPException(422, "Selected chat model is not configured as a chat model")
-        result = registry.chat(chat_model, [*history, {"role": "user", "content": req.message}],
-                               task="chat", **options)
-        return {"model": chat_model, "answer": result.choices[0].message.content,
-                "usage": result.usage.model_dump() if result.usage else None, "sources": []}
+            if chat_model not in {m.name for m in settings.models
+                                  if m.category.lower() in {"deepseek", "chat", "llm"}}:
+                raise HTTPException(422, "Selected chat model is not configured as a chat model")
+            result = registry.chat(chat_model, [*history, {"role": "user", "content": req.message}],
+                                   task="chat", **options)
+            return {"model": chat_model, "answer": result.choices[0].message.content,
+                    "usage": result.usage.model_dump() if result.usage else None, "sources": []}
     except HTTPException:
         raise
     except Exception as exc:
