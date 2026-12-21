@@ -149,6 +149,21 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 不启用网关时，在 `.env` 设 `STORAGE_BACKEND=direct` 以直连 SDK；也可仅切换单个端口，
 例如 `PORT_BACKENDS=graphs:direct` 使图谱直连 Neo4j、其余端口仍经网关。
 
+**三进程部署（可选）**：切分与入库可各占一个进程，使切分在存储全部下线时仍可用，
+并让 LightRAG 引擎只有一个所有者。
+
+```bash
+# 三个进程同一代码树、同一 .venv、同一 .env
+.venv/bin/python -m rag_workbench.apps.split_app    # :8101
+.venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
+SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
+```
+
+`SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 为迁移期开关：`local`（默认）在控制进程内
+运行该平面，`remote` 代理到对应服务。三个进程必须使用同一份 LightRAG 与 tiktoken，
+否则下载的切片与索引中的切片边界不一致。`/api/jobs` 会并行合并三方结果；任一服务
+下线时返回其余部分，并在响应头 `X-Unavailable-Services` 中标明缺失的服务。
+
 **rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
 回调服务）：
 

@@ -47,7 +47,12 @@ rag_workbench/         the application package
   runtime/             the one place that decides which adapter backs each port
   audit/               storage_ops, the per-operation record both backends write
   api/                 app.py (assembly) + routes/ (split by domain; split, ingest,
-                       settings are the two-page flow)
+                       settings are the two-page flow; internal/ is the services'
+                       callback seam)
+  proxy/               the control plane's clients for the two services, the
+                       /api/jobs fan-out, and the local/remote switch
+  apps/                the two services' entry points (split_app, ingest_app)
+  core/ledger.py       the schema every process's ledger shares
 webui/                 React 19 + TypeScript UI, built to dist/ and served at /
   src/api/             client.ts (the only fetch boundary), endpoints.ts, types.ts
   src/components/      Shell + shared ui; split/ and ingest/ hold page-specific parts
@@ -72,6 +77,8 @@ The virtualenv is `.venv` in the project root. It has **no pip**; install with
 .venv/bin/python -m pytest tests/test_x.py   # one file
 .venv/bin/python -m uvicorn rag_workbench.api.app:app --reload   # dev server
 .venv/bin/python app.py                       # same app, launcher path
+.venv/bin/python -m rag_workbench.apps.split_app    # rag-split, :8101
+.venv/bin/python -m rag_workbench.apps.ingest_app   # rag-ingest, :8102
 ```
 
 Optional extras: `uv sync --extra dev`.
@@ -167,6 +174,17 @@ names neither strategy. A new destination is a class plus one `register()` call,
 and `tests/test_ingest_targets.py` proves it by registering a probe and watching
 it run. Built-ins register at app startup and, idempotently, at dispatch, because
 a direct caller has never run the lifespan hook.
+
+**Three processes, one code tree.** The split and ingest planes can each run in
+their own process (`apps/split_app.py` on :8101, `apps/ingest_app.py` on :8102),
+with the control plane proxying to them. Each owns its ledger
+(`data/split.sqlite3`, `data/ingest.sqlite3`); the control plane owns
+`documents` and the browser contract. A service reports a document's outcome back
+through `POST /internal/documents/{id}/state`, which only UPDATEs: a document the
+user deleted while its split ran must not reappear. `SPLIT_SERVICE_MODE` /
+`INGEST_SERVICE_MODE` choose `local` (in-process, the default) or `remote`; they
+are migration switches and go away once the three-process deployment is the only
+one.
 
 **The planes only point downward.** `shared/` holds what both planes agree on —
 the `RunSettings` snapshot, `Chunk` and its renderers, the staging store.

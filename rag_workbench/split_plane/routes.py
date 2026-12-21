@@ -190,6 +190,16 @@ async def parse_zip(doc_id: str):
     return _zip(payload, f"{doc_id}-parse.zip")
 
 
+@router.get("/v1/documents/{doc_id}/chunkset.zip")
+async def chunkset_zip(doc_id: str):
+    """The handoff package `rag-ingest` verifies before it writes anything."""
+    try:
+        payload = staging.build_handoff_zip(doc_id)
+    except staging.StagingError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return _zip(payload, f"{doc_id}-chunkset.zip")
+
+
 @router.delete("/v1/documents/{doc_id}")
 async def remove_document(doc_id: str):
     """Delete the staging directory; whether to refuse is the control plane's call."""

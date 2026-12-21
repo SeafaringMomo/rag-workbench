@@ -169,6 +169,24 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 Set `STORAGE_BACKEND=direct` to skip the gateway and use the SDKs, or move a
 single port back, e.g. `PORT_BACKENDS=graphs:direct`.
 
+**Three-process deployment (optional).** Splitting and ingest can each run in
+their own process, so splitting stays available with every store down, and the
+LightRAG engine has exactly one owner.
+
+```bash
+# one code tree, one .venv, one .env for all three
+.venv/bin/python -m rag_workbench.apps.split_app    # :8101
+.venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
+SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
+```
+
+`SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` are migration switches: `local`
+(the default) runs the plane inside the control process, `remote` proxies to the
+service. All three must use the same LightRAG and tiktoken, or the downloaded
+slices and the indexed slices disagree at their boundaries. `/api/jobs` merges
+the three sources; when a service is down the rest is still returned, with the
+missing one named in `X-Unavailable-Services`.
+
 **With rag-store in oauth mode**, authorize once (device code, approved in a
 browser — no callback server needed):
 

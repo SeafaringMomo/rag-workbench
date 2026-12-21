@@ -45,7 +45,7 @@
 - Produces: `ServiceClient(base_url, token, timeout)`，方法 `request(method, path, **kw) -> dict`、`healthy() -> bool`；`ServiceError`（带 `status` 与可读 `message`）；`split_client()` / `ingest_client()`。
 - Consumes: 无。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_proxy_client.py
@@ -93,21 +93,21 @@ def test_a_connection_refusal_names_the_service() -> None:
         make(handler).request("GET", "/v1/healthz")
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_proxy_client.py -q`
 Expected: `ModuleNotFoundError: No module named 'rag_workbench.proxy'`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `ServiceClient` 的名字来自构造参数 `name`（默认由 base_url 推导），用于错误消息。连接错误、超时、5xx 全部转为 `ServiceError`，`status` 对连接错误为 `None`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_proxy_client.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: add the inter-service client with readable failures"
@@ -126,7 +126,7 @@ git commit -m "feat: add the inter-service client with readable failures"
 - Produces: `ledger.connection(path)`、`ledger.init_db(path)`、`ledger.configure(path)`；`usage_store` 保留现有函数名，路径来自配置。
 - Consumes: 无。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_two_ledgers_do_not_share_tables(tmp_path) -> None:
@@ -144,21 +144,21 @@ def test_two_ledgers_do_not_share_tables(tmp_path) -> None:
         assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_usage_domain.py -q -k two_ledgers`
 Expected: FAIL —— `ModuleNotFoundError`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 把 `usage_store.connection()` 的表创建与迁移逻辑抽到 `ledger.py`，`connection(path)` 接收显式路径；`usage_store.connection()` 变为 `ledger.connection(settings.database_path)`。所有既有测试必须仍通过——这是纯重构。
 
-- [ ] **Step 4: 运行全量测试确认通过**
+- [x] **Step 4: 运行全量测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests -q`
 Expected: 全绿，用例数不变。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "refactor: parameterise the ledger so each service owns one"
@@ -178,7 +178,7 @@ git commit -m "refactor: parameterise the ledger so each service owns one"
 - Produces: `POST /internal/documents/{doc_id}/state`，负载见 §5.3；`204` 表示行不存在（不插入）。
 - Consumes: `core/usage_store.py` 的 `documents` 表。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_a_late_callback_does_not_resurrect_a_deleted_row(client) -> None:
@@ -200,21 +200,21 @@ def test_a_callback_updates_an_existing_row(client, staged_doc) -> None:
     assert rows[0]["chunks"] == 3
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_internal_callbacks.py -q`
 Expected: FAIL —— 404
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 只列 UPDATE 的字段白名单（`status`、`chunks`、`chunker`、`parse_engine`、`qa_pairs`、`staged_at`、`ingest_profile`、`milvus_database`、`neo4j_database`、`collection_name`、`error`、`state_updated_at`）。未知字段忽略并记 warning。校验 `X-Service-Token`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_internal_callbacks.py tests/test_api_surface.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: accept document state callbacks from the two services"
@@ -233,7 +233,7 @@ git commit -m "feat: accept document state callbacks from the two services"
 - Produces: `aggregate(kind, limit) -> dict`，返回 `{"jobs": [...], "unavailable": [...]}`；`route_by_prefix(job_id) -> str`（`"split"` / `"ingest"` / `"control"`）。
 - Consumes: Task 1 的客户端。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_one_service_down_still_returns_the_others(monkeypatch) -> None:
@@ -259,21 +259,21 @@ def test_a_job_id_routes_by_its_prefix() -> None:
     assert route_by_prefix("abc") == "control"
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_jobs_fanout.py -q`
 Expected: FAIL —— 模块不存在
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 三个取数函数并行（`asyncio.gather`，各自 `to_thread`），按 `created_at` 倒序合并后截断。前缀无法识别 → 404。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_jobs_fanout.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: fan /api/jobs out to the two services"
@@ -293,7 +293,7 @@ git commit -m "feat: fan /api/jobs out to the two services"
 - Produces: 端口 8101 上的 `/v1/*`（§5.1）；启动时把遗留 `running` 任务标为失败并重发回调。
 - Consumes: Task 2 的 `ledger`、Task 3 的回调契约。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_the_split_service_survives_storage_being_down(monkeypatch, client) -> None:
@@ -316,21 +316,21 @@ def test_a_restart_fails_orphaned_running_jobs(split_ledger) -> None:
     assert split_service_jobs()[0]["status"] == "failed"
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_split_app.py -q`
 Expected: FAIL —— 模块不存在
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `split_app.py` 装配一个精简 FastAPI（不挂 WebUI、不挂中台路由），复用 `split_plane` 的服务函数。路由层与中台的 `routes/split.py` 保持相同的请求/响应字段。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_split_app.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 手工验证**
+- [x] **Step 5: 手工验证**
 
 ```bash
 .venv/bin/python -m rag_workbench.apps.split_app &
@@ -339,7 +339,7 @@ curl -s localhost:8101/v1/healthz
 
 Expected: `{"status":"ok"}`；此时 Milvus/Neo4j 全部下线也不影响。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git commit -m "feat: run the split plane as its own process"
@@ -360,7 +360,7 @@ git commit -m "feat: run the split plane as its own process"
 - Produces: 端口 8102 上的 `/v1/*`（§5.2）；交接包 `GET /v1/documents/{id}/chunkset.zip`；`prefetch.fetch(doc_id) -> Path`（校验 sha256）。
 - Consumes: Task 5 的交接包端点。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_a_tampered_handoff_package_is_refused(package) -> None:
@@ -380,21 +380,21 @@ def test_a_package_without_artifacts_json_still_ingests(package) -> None:
     prefetch.verify(package.path)  # warns, does not raise
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_handoff_package.py -q`
 Expected: FAIL —— 模块不存在
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `artifacts.json` 在 `staging.save_chunkset` 写入时生成，不在下载时计算（§5.4）。校验在解包之后、构造策略之前。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_handoff_package.py tests/test_ingest_app.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: run ingest as its own process with a verified handoff package"
@@ -413,7 +413,7 @@ git commit -m "feat: run ingest as its own process with a verified handoff packa
 - Produces: 中台路由的公开契约不变，内部改为 `split_client()` / `ingest_client()` 调用；创建行、回滚、`ingesting` 置位按 §5.3 的规则。
 - Consumes: Task 1、4、5、6。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> None:
@@ -432,21 +432,21 @@ def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> 
     assert "rag-split" in response.json()["detail"]
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_split_ingest_routes.py -q -k down_split_service`
 Expected: FAIL —— 路由仍在本进程执行
 
-- [ ] **Step 3: 实现换源**
+- [x] **Step 3: 实现换源**
 
 保留既有请求/响应字段与状态码；`/v1/jobs` 返回 4xx 时删除创建的行，5xx 或超时保留并置 `split_failed`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_split_ingest_routes.py tests/test_api_surface.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "refactor: make the control plane a proxy over the two services"
@@ -468,7 +468,7 @@ git commit -m "refactor: make the control plane a proxy over the two services"
 - Produces: 旧线四个动作全部经 `/v1`；`documents` 表新增两列并为既有 `chunked` 行回填；中台启动时对齐终态。
 - Consumes: Task 6、7。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_the_control_plane_builds_no_lightrag_engine(monkeypatch) -> None:
@@ -490,28 +490,28 @@ def test_a_staged_at_backfill_keeps_existing_rows_in_the_pick_list(client, legac
     assert [row["id"] for row in rows] == [legacy_row]
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_engine_isolation.py -q -k builds_no_lightrag`
 Expected: FAIL —— 仍在本进程构造引擎
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `staged_at` 回填用 `PRAGMA user_version` 一次性执行；`reconcile.py` 在中台启动时读两个服务的终态并更新本表，超时行标 `unconfirmed`。
 
-- [ ] **Step 4: 运行全量测试确认通过**
+- [x] **Step 4: 运行全量测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 验收**
+- [x] **Step 5: 验收**
 
 ```bash
 grep -rn "get_pool\|query_engine" rag_workbench/api | wc -l
 ```
 Expected: `0`
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git commit -m "refactor: route the legacy line through the ingest service"
@@ -527,11 +527,11 @@ git commit -m "refactor: route the legacy line through the ingest service"
 - Modify: `docs/PIPELINE-DOCX.md`（拓扑图）
 - Modify: `.env.example`（`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS`、`SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`）
 
-- [ ] **Step 1: 更新文档**
+- [x] **Step 1: 更新文档**
 
 写明「三个进程由同一代码树、同一 `.venv`、同一 `.env` 启动」，以及「切分与入库必须同版本，否则边界不一致」。
 
-- [ ] **Step 2: 手工三进程验证**
+- [x] **Step 2: 手工三进程验证**
 
 ```bash
 .venv/bin/python -m rag_workbench.apps.split_app &
@@ -541,7 +541,7 @@ curl -s localhost:1579/api/jobs | head
 ```
 Expected: 三个进程都起来，`/api/jobs` 合并三方结果。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git commit -m "docs: describe the three-process deployment"
