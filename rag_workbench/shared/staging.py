@@ -36,7 +36,9 @@ from rag_workbench.shared.chunks import Chunk, render_jsonl, render_markdown
 logger = logging.getLogger(__name__)
 
 SCHEMA_ID = "rag.chunkset"
-SCHEMA_VERSION = "1.1"
+# 1.2 adds `artifacts.json`, the per-artifact hashes the ingest side verifies.
+SCHEMA_VERSION = "1.2"
+ARTIFACTS_SCHEMA = "rag.chunkset.artifacts"
 
 ARTIFACTS = ("chunks.jsonl", "chunks.md", "text.txt", "manifest.json")
 
@@ -126,9 +128,30 @@ def save_chunkset(*, doc_id: str, chunks: list[Chunk], manifest: dict,
     (directory / "text.txt").write_text(text, encoding="utf-8")
     (directory / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Hashes are written here, at staging time, not computed on download: the
+    # manifest cannot hash itself, so the digests live in a file of their own,
+    # and the ingest side checks the bytes it received against what was written.
+    _write_artifacts(doc_id, directory)
     logger.info("Staged chunk set doc_id=%s chunks=%d dir=%s",
                 doc_id, len(chunks), directory)
     return document_key(doc_id)
+
+
+def _write_artifacts(doc_id: str, directory: Path) -> None:
+    import hashlib
+
+    entries = {}
+    for name in ARTIFACTS:
+        path = directory / name
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        entries[name] = {"sha256": hashlib.sha256(payload).hexdigest(),
+                         "bytes": len(payload)}
+    (directory / "artifacts.json").write_text(
+        json.dumps({"schema": ARTIFACTS_SCHEMA, "schema_version": "1.0",
+                    "doc_id": doc_id, "artifacts": entries},
+                   ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 # ------------------------------------------------------------------ reading
@@ -193,6 +216,33 @@ def build_zip(doc_id: str, filename: str = "") -> bytes:
             if path.is_file():
                 archive.write(path, arcname=name)
         # Include the original when it is staged, so the archive is self-contained.
+        original = source_path(doc_id)
+        if original is not None:
+            archive.write(original, arcname=f"source{original.suffix}")
+        parse = directory / "parse" / "parse.zip"
+        if parse.is_file():
+            archive.write(parse, arcname="parse.zip")
+    return buffer.getvalue()
+
+
+def build_handoff_zip(doc_id: str) -> bytes:
+    """The package `rag-split` hands to `rag-ingest`.
+
+    As `build_zip`, plus `artifacts.json`: the ingest side can only verify what
+    it receives against a digest written before transfer, and the digest must not
+    live in a file it also covers.
+    """
+    import io
+
+    directory = document_dir(doc_id)
+    if not directory.is_dir():
+        raise StagingError(f"no staged chunk set for {doc_id}")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in ARTIFACTS + ("artifacts.json",):
+            path = directory / name
+            if path.is_file():
+                archive.write(path, arcname=name)
         original = source_path(doc_id)
         if original is not None:
             archive.write(original, arcname=f"source{original.suffix}")
