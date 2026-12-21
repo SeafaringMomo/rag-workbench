@@ -7,25 +7,10 @@
 | 分支 | `feat/split-ingest-service-split` |
 | 状态 | 待评审（评审通过前不实施） |
 | 适用范围 | `rag-workbench` 仓库；`rag-store` 网关仅作为外部依赖 |
-| 不在范围 | LightRAG 引擎内部实现、rag-store 自身接口实现 |
 
 ---
 
 ## 1. 背景与范围
-
-`rag-workbench` 当前为单进程单体应用，`services/split.py` 虽在模块文档中声明不访问
-数据库，但该边界仅由代码约定维持：同进程内的任意模块均可 import `ingest`、取得
-引擎池并写入 `documents` 表。该结构导致三项工程问题：
-
-1. LightRAG 实体抽取的 CPU/内存峰值与 UI、切分流程共享进程，大批量入库会阻塞
-   切分页响应；
-2. 切分与入库无法独立重启或独立扩缩容，任一侧变更均需整体停机；
-3. `usage` 表无域字段，切分（`task=chunking`/`qa`）与入库（`task=lightrag`）的
-   Token 消耗混于同一流水，无法分域统计。
-
-同时，平台与检索实现（`native` / `lightrag`）以及与存储 SDK（Milvus / MinIO /
-Neo4j）存在硬编码耦合：全仓 30 处分派点分布于 7 个文件，`storage_mode()` 分支
-散落 14 处，`direct` 路径完全绕过校验与审计。
 
 本方案覆盖三部分：
 
@@ -415,34 +400,43 @@ WHERE domain = 'other';
 
 ## 9. 前端结构
 
-侧栏分组标题由「知识库」「分析」调整为「切分」「入库」：
+侧栏只列「去哪里做事」；设置收进一个入口，页内按阶段分段。初版设计把五个设置组
+平铺进侧栏，与页面同级，导致导航过长且分不清「工作」与「配置」。
 
 ```
 总览                                   ← 保留
-切分
+处理
   文档切分                             /split
-  迅速切分                             /settings/chunking
-  AI 辅助切分                          /settings/ai-chunking
-  问答对生成                           /settings/qa
-  MinerU 解析                          /settings/mineru
-入库
   文档入库                             /ingest
-  入库默认值                           /settings/ingest
-分析
-  知识图谱                             /graph
+使用
   知识问答                             /chat
+  知识图谱                             /graph
+工具
   文档转换                             /conversions
-Token 用量                             /usage（增加按域分组）
+  Token 用量                           /usage（按域分组）
 存储设置 / 设置                        ← 页脚
 ```
 
+设置页 `/settings/:group`：
+
+```
+设置
+  切分
+    迅速切分 / AI 辅助切分 / 问答对生成 / MinerU 解析
+  入库
+    入库默认值
+```
+
 - 设置页保持单一页面；`GroupSpec` 增加 `section: 'split' | 'ingest'`，页内子导航
-  按两组渲染；
+  按两组渲染，卡片副标题带阶段标记；
 - 两个数据面各增加本域 Token 卡片与任务列表「本次 tokens」列；任务进入终态时
   `invalidateQueries(['usage'])`；
 - 中台 `/api/health` 增加「切分服务」「入库服务」两项；服务不可用时页面显示明确
   提示；
 - `/api/jobs` 返回 `unavailable` 时，三个使用该接口的页面显示非阻塞提示。
+
+**已完成**（2026-12-20）：侧栏重组、设置页分段、本域 Token 卡片、按域用量表、
+任务列表「本次 tokens」列。仍是单进程，`/api/jobs` 尚未扇出。
 
 ---
 
@@ -625,8 +619,8 @@ LightRAG/lightrag/kg/
 | `BaseGraphStorage` | 18（`has_node`/`has_edge`/`node_degree`/`edge_degree`/`get_node`/`get_edge`/`get_node_edges`/`upsert_node`/`upsert_edge`/`delete_node`/`remove_nodes`/`remove_edges`/`get_all_labels`/`get_knowledge_graph`/`get_all_nodes`/`get_all_edges`/`get_popular_labels`/`search_labels`） | `get_nodes_batch`、`node_degrees_batch`、`get_edges_batch`（默认实现为逐项调用，一次检索约 80–120 次往返） |
 
 **启用方式**：`LIGHTRAG_VECTOR_STORAGE=RestVectorDBStorage`、
-`LIGHTRAG_GRAPH_STORAGE=RestGraphStorage`。现有 `EnginePool` 与 `lightrag_engine.py`
-无需修改——它们已支持传入存储类名。
+`LIGHTRAG_GRAPH_STORAGE=RestGraphStorage`。`EngineCache`（P6 由 `EnginePool` 改名）
+与 `lightrag_engine.py` 无需修改——它们已支持传入存储类名。
 
 **维护约定**：`LightRAG/` 为 vendored MIT 树，重新同步上游时须保留上述三个文件，
 并在 `VENDOR.md` 登记为本地新增。
@@ -974,69 +968,51 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 - 同一操作在 `store` 与 `direct` 运行时下产生字段结构相同的记录；
 - `status` 覆盖 `ok` / `denied` / `error`。
 
-### P6 — 策略化
+### P6–P8 — 策略化、分层与设置快照
 
-**修改点**
+这三项合并为一组，详细任务拆分见
+[`docs/plans/2026-12-21-p6-p8-strategies-and-layers.md`](plans/2026-12-21-p6-p8-strategies-and-layers.md)。
+本节只记录范围与两条与初版设计不同的决定。
 
-| 文件 | 变更 |
+**范围**
+
+| 项 | 内容 |
 |---|---|
-| `rag_workbench/strategies/base.py` | `IndexRequest`、`IndexPlan`、`IndexResult`、`IndexStrategy` |
-| `rag_workbench/strategies/char_chunk.py` | 由 `services/documents.py` 的原生入库逻辑迁入 |
-| `rag_workbench/strategies/lightrag_graph.py` | 由 `services/ingest.py` 的 `_write_targets` 与 `services/lightrag_ingest.py` 迁入 |
-| `rag_workbench/strategies/__init__.py` | `STRATEGIES` 注册表 |
-| `rag_workbench/services/engines.py` | 删除；命名规则并入 `ports` |
-| `rag_workbench/services/ingest.py` | 改为策略调度器，删除 `EnginePool` |
-| `rag_workbench/services/documents.py` | 保留转换与 materialize；入库分支改为调用策略 |
-| `rag_workbench/api/routes/documents.py`、`conversions.py` | 适配策略调用 |
-| `rag_workbench/services/chunking.py` | 移除 `ENGINE_NATIVE` / `ENGINE_LIGHTRAG` 常量依赖 |
-| `rag_workbench/core/usage_store.py` | `documents.engine` → `strategy` 迁移与映射 |
+| P6 策略化 | `strategies/` 协议与注册表；`char_chunk`、`lightrag_graph` 两个策略；`services/ingest.py` 退化为调度器 |
+| P7 分层 | `shared/`、`split_plane/`、`ingest_plane/` 三层；依赖方向由 `tests/test_layout.py` 静态断言 |
+| P8 快照 | `RunSettings` 在任务入口冻结；切分与入库服务模块不再 import `runtime_settings` |
+
+**决定一：`EnginePool` 保留，移动并改名为 `EngineCache`。**
+
+初版设计写「删除 `EnginePool`」。不改。它承担的是 LightRAG 的
+`SharedNamespaceBackingConflictError` 约束——同一 workspace 的 namespace 只允许
+一个内存副本承载一个文件，第二个引擎指向不同工作目录时 LightRAG 直接拒绝启动
+（2026-12-20 的实际入库失败即此原因）。删除它等于先拆掉约束再另找位置重建，风险
+不对等。改为：移动到 `strategies/lightrag_graph.py`，改名 `EngineCache`、入口
+`engine_cache()`，`_construction_lock` 与工作目录键保持不变；工作目录键为
+`(milvus_database, neo4j_database, workspace)`，不含 profile，使 `vectors` 与
+`full` 共享目录。
+
+**决定二：`documents.engine` 列不改名。**
+
+初版设计写 `documents.engine → strategy` 迁移。不改。该列记录「这份文档由哪个引擎
+索引」，与「用哪个策略」是两个概念——一个引擎可以有多套策略。列值仍为
+`native` / `lightrag`，由 `IndexStrategy.engine` 做映射；不新增列、不迁移数据。
 
 **验收**
 
-- `grep -r "ENGINE_NATIVE\|ENGINE_LIGHTRAG" rag_workbench` 返回 0；
-- 测试注册 `NullStrategy` 后 `ingest_plane` 无需修改即可调度；
-- 既有 `documents` 行迁移后策略映射正确。
-
-### P7 — 分层重构
-
-**修改点**
-
-| 文件 / 目录 | 变更 |
-|---|---|
-| `rag_workbench/shared/` | `config`、`paths`、`logging`、`object_keys`、`model_registry`、`usage`、`limits`、`parsing/` |
-| `rag_workbench/shared/parsing/dispatch.py` | `parse_document` 由 `services/documents.py` 迁入 |
-| `rag_workbench/shared/limits.py` | 切分上下限常量由 `chunking.py` / `ai_chunking.py` 迁入 |
-| `rag_workbench/split_plane/` | `chunking`、`ai_chunking`、`qa`、`staging`、`chunkset`、`split` |
-| `rag_workbench/ingest_plane/` | 策略调度、检索 |
-| `rag_workbench/apps/split_app.py`、`ingest_app.py` | 新增 |
-| `tests/test_layout.py` | 增加依赖方向断言 |
-
-**验收**
-
-- `split_plane` 不 import `ports` 以外的存储概念，不 import 任何 SDK；
-- `api` 不 import `split_plane` / `ingest_plane`；
-- `parse_document` 在切分侧与旧线共用同一实现。
-
-### P8 — 设置快照
-
-**修改点**
-
-| 文件 | 变更 |
-|---|---|
-| `rag_workbench/services/split.py` | `_limits`、`estimate` 接受 `settings.chunking` |
-| `rag_workbench/services/ai_chunking.py` | `_options` 接受 `settings.ai_chunking` |
-| `rag_workbench/services/qa.py` | `generate_for_document` 接受 `settings.qa` |
-| `rag_workbench/parsing/mineru_client.py` | `_params` 接受 `settings.mineru` |
-| `rag_workbench/strategies/lightrag_graph.py` | 按快照 `models` 构造绑定；实例缓存键加入模型对 |
-| `rag_workbench/api/routes/split.py`、`ingest.py` | 构造快照并随请求下发 |
-
-**验收**
-
-- 设置页写入后，下一次任务请求的 `settings` 反映新值；
-- 切分/入库服务模块不 import `runtime_settings`；
-- 更换模型后产生新的策略实例。
+- `grep -r "ENGINE_NATIVE\|ENGINE_LIGHTRAG" rag_workbench` 返回 0（当前 35 处，分布于 7 个文件）；
+- 注册 `NullStrategy` 后调度器无需修改即可调度；
+- `split_plane` 不 import `ingest_plane`；`api` 不 import 两个平面；
+- `runtime_settings` 在两个平面内出现 0 次；
+- 同一 `(milvus_db, neo4j_db, workspace)` 的两次入库命中同一引擎实例；
+- 任务运行中修改设置不影响该任务的快照，下一次任务使用新值。
 
 ### P9 — 中台代理与回调
+
+> 详细任务拆分见
+> [`docs/plans/2026-12-21-p9-p13-three-processes.md`](plans/2026-12-21-p9-p13-three-processes.md)
+> （P9–P13 合并为一份计划，共 9 个任务）。
 
 **修改点**
 
@@ -1123,16 +1099,20 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 
 ### P14 — 前端
 
+> 详细任务拆分见
+> [`docs/plans/2026-12-21-p14-p17-adapter-and-finish.md`](plans/2026-12-21-p14-p17-adapter-and-finish.md)
+> （P14–P17 合并为一份计划；其中侧栏、设置页、本域 Token 卡片已于 2026-12-20 完成）。
+
 **修改点**
 
-| 文件 | 变更 |
-|---|---|
-| `webui/src/components/Shell.tsx` | 分组改为「切分」「入库」「分析」 |
-| `webui/src/pages/SettingsPage.tsx` | `GroupSpec` 增加 `section`；子导航按组渲染 |
-| `webui/src/pages/SplitPage.tsx`、`IngestPage.tsx` | 本域 Token 卡片、任务列表「本次 tokens」列 |
-| `webui/src/pages/UsagePage.tsx` | 按域分组 |
-| `webui/src/pages/OverviewPage.tsx` | 总量下增加切分/入库两行 |
-| `webui/src/api/endpoints.ts` | 新增用量与健康字段 |
+| 文件 | 变更 | 状态 |
+|---|---|---|
+| `webui/src/components/Shell.tsx` | 侧栏分为「处理 / 使用 / 工具」，设置收进单一入口 | 已完成 |
+| `webui/src/pages/SettingsPage.tsx` | `GroupSpec` 增加 `section`；子导航按两组渲染 | 已完成 |
+| `webui/src/pages/SplitPage.tsx`、`IngestPage.tsx` | 本域 Token 卡片、任务列表「本次 tokens」列 | 已完成 |
+| `webui/src/pages/UsagePage.tsx` | 按域分组 | 已完成 |
+| `webui/src/pages/OverviewPage.tsx` | 总量下增加切分/入库两行 | 待办 |
+| `webui/src/api/endpoints.ts` | 新增用量与健康字段 | 部分完成（用量已加，健康待计划三） |
 
 **验收**
 
