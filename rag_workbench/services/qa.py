@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
+from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.services import staging
 from rag_workbench.services.chunking import Chunk
 
@@ -78,22 +78,24 @@ class QARun:
 def generate_for_document(doc_id: str, *, pairs_per_chunk: int | None = None,
                           model: str | None = None, chunks: list[Chunk] | None = None,
                           filename: str = "", workers: int | None = None,
+                          snapshot: RunSettings | None = None,
                           progress=None) -> QARun:
     """Generate pairs for one staged document and write `qa/qa.jsonl`."""
+    snapshot = resolve(snapshot)
     slices = chunks if chunks is not None else staging.load_chunks(doc_id)
     manifest = staging.load_manifest(doc_id) if not filename else {}
     name = filename or manifest.get("filename") or ""
     # `0` is a meaningful request ("generate none"), so it must not be folded
     # into the default by `or`.
-    target = (runtime_settings.qa_pairs_per_chunk()
+    target = (snapshot.qa.pairs_per_chunk
               if pairs_per_chunk is None else int(pairs_per_chunk))
-    target = max(0, min(int(target), runtime_settings.qa_max_pairs_per_chunk()))
+    target = max(0, min(int(target), snapshot.qa.max_pairs_per_chunk))
     if target == 0:
         return QARun(pairs=[])
 
     run = QARun(pairs=[])
     if not slices:
-        _write(doc_id, run, model or _model_name(model), target)
+        _write(doc_id, run, model or _model_name(model, snapshot), target)
         return run
 
     # A short slice is asked for fewer pairs up front, rather than being asked
@@ -110,7 +112,7 @@ def generate_for_document(doc_id: str, *, pairs_per_chunk: int | None = None,
         content = response.choices[0].message.content or ""
         return chunk.index, parse_pairs(content, limit=pair_limit[chunk.index])
 
-    worker_count = max(1, int(workers or runtime_settings.qa_workers()))
+    worker_count = max(1, int(workers or snapshot.qa.workers))
     results: dict[int, list[dict]] = {}
     if worker_count == 1 or len(slices) == 1:
         for chunk in slices:
@@ -167,11 +169,11 @@ def generate_for_document(doc_id: str, *, pairs_per_chunk: int | None = None,
                 "section": chunk.section,
                 "question": pair["question"],
                 "answer": pair["answer"],
-                "model": model or _model_name(model),
+                "model": model or _model_name(model, snapshot),
                 "created_at": datetime.now(timezone.utc).isoformat(),
             })
     run.failed_chunks.sort()
-    _write(doc_id, run, model or _model_name(model), target)
+    _write(doc_id, run, model or _model_name(model, snapshot), target)
     logger.info("QA generated doc_id=%s pairs=%d calls=%d failed=%d",
                 doc_id, len(run.pairs), run.calls, len(run.failed_chunks))
     return run
@@ -315,5 +317,5 @@ def _csv(pairs: list[dict]) -> str:
     return buffer.getvalue()
 
 
-def _model_name(model: str | None) -> str:
-    return model or runtime_settings.qa_model() or settings.chat_model
+def _model_name(model: str | None, snapshot: RunSettings) -> str:
+    return model or snapshot.qa.model or settings.chat_model

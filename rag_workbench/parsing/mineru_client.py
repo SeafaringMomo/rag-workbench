@@ -18,7 +18,7 @@ import time
 import httpx
 
 from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
+from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.parsing.document_parser import build_mineru_document
 
 logger = logging.getLogger(__name__)
@@ -67,28 +67,30 @@ def _form_bool(value: bool) -> str:
     return "true" if value else "false"
 
 
-def _params(overrides: dict | None = None) -> dict[str, str]:
+def _params(overrides: dict | None = None,
+            snapshot: RunSettings | None = None) -> dict[str, str]:
     """Form fields shared by /file_parse and /tasks.
 
     `overrides` carries per-request choices (the split page's inline MinerU
-    controls) and wins over the settings page / `.env` defaults.
+    controls) and wins over the snapshot, which in turn came from the settings
+    page / `.env` defaults.
     """
     chosen = overrides or {}
+    mineru = resolve(snapshot).mineru
     return {
-        "backend": chosen.get("backend") or runtime_settings.mineru_backend(),
+        "backend": chosen.get("backend") or mineru.backend,
         "effort": settings.mineru_effort,
-        "parse_method": chosen.get("parse_method")
-                        or runtime_settings.mineru_parse_method(),
-        "lang_list": chosen.get("lang") or runtime_settings.mineru_lang(),
+        "parse_method": chosen.get("parse_method") or mineru.parse_method,
+        "lang_list": chosen.get("lang") or mineru.lang,
         "formula_enable": _form_bool(chosen.get("formula_enable")
                                      if chosen.get("formula_enable") is not None
-                                     else runtime_settings.mineru_formula_enable()),
+                                     else mineru.formula_enable),
         "table_enable": _form_bool(chosen.get("table_enable")
                                    if chosen.get("table_enable") is not None
-                                   else runtime_settings.mineru_table_enable()),
+                                   else mineru.table_enable),
         "image_analysis": _form_bool(chosen.get("image_analysis")
                                      if chosen.get("image_analysis") is not None
-                                     else runtime_settings.mineru_image_analysis()),
+                                     else mineru.image_analysis),
         "return_md": "true",
         "return_content_list": "true",
         "return_images": "true",
@@ -139,13 +141,14 @@ def _result_entry(body: dict, filename: str):
     return entry
 
 
-def _document_from_body(body: dict, filename: str, raw: bytes | None, started: float) -> dict:
+def _document_from_body(body: dict, filename: str, raw: bytes | None, started: float,
+                        snapshot: RunSettings) -> dict:
     markdown, content_list, images = _parse_entry(_result_entry(body, filename), filename)
     if not markdown and not content_list:
         raise MinerUError("MinerU returned neither markdown nor content_list")
     document = build_mineru_document(
         filename, raw, content_list, markdown,
-        backend=body.get("backend") or runtime_settings.mineru_backend(),
+        backend=body.get("backend") or snapshot.mineru.backend,
         version=str(body.get("version") or ""),
         images=images,
     )
@@ -166,7 +169,8 @@ def _check_response_status(response: httpx.Response) -> None:
 
 def parse_with_mineru(path: str, filename: str, raw: bytes | None = None,
                       *, timeout: int | None = None,
-                      progress=None, overrides: dict | None = None) -> dict:
+                      progress=None, overrides: dict | None = None,
+                      run: RunSettings | None = None) -> dict:
     """Send one file to MinerU and return a unified document.
 
     With `MINERU_ASYNC` on this submits `POST /tasks` and polls the status
@@ -179,21 +183,23 @@ def parse_with_mineru(path: str, filename: str, raw: bytes | None = None,
     """
     if not mineru_available():
         raise MinerUError("MINERU_URL is not configured")
+    snapshot = resolve(run)
     if settings.mineru_async:
-        return _parse_async(path, filename, raw, timeout=timeout,
+        return _parse_async(path, filename, raw, timeout=timeout, snapshot=snapshot,
                             progress=progress, overrides=overrides)
-    return _parse_sync(path, filename, raw, timeout=timeout, overrides=overrides)
+    return _parse_sync(path, filename, raw, timeout=timeout,
+                       snapshot=snapshot, overrides=overrides)
 
 
 def _parse_sync(path: str, filename: str, raw: bytes | None, *, timeout: int | None,
-                overrides: dict | None = None) -> dict:
+                snapshot: RunSettings, overrides: dict | None = None) -> dict:
     url = settings.mineru_url.rstrip("/") + "/file_parse"
-    timeout = timeout or runtime_settings.mineru_timeout()
+    timeout = timeout or snapshot.mineru.timeout
     started = time.monotonic()
     try:
         with httpx.Client(timeout=httpx.Timeout(timeout, connect=15)) as client:
             response = client.post(url, files=_files(path, filename),
-                                   data=_params(overrides))
+                                   data=_params(overrides, snapshot))
     except httpx.TimeoutException as exc:
         raise MinerUTimeout(f"MinerU request timed out after {timeout}s: {exc}") from exc
     except httpx.HTTPError as exc:
@@ -205,19 +211,20 @@ def _parse_sync(path: str, filename: str, raw: bytes | None, *, timeout: int | N
         raise MinerUError("MinerU returned a non-JSON response") from exc
     if isinstance(body, dict) and body.get("error"):
         raise MinerUError(f"MinerU error: {body['error']}")
-    return _document_from_body(body, filename, raw, started)
+    return _document_from_body(body, filename, raw, started, snapshot)
 
 
 def _parse_async(path: str, filename: str, raw: bytes | None, *, timeout: int | None,
-                 progress=None, overrides: dict | None = None) -> dict:
+                 snapshot: RunSettings, progress=None,
+                 overrides: dict | None = None) -> dict:
     base = settings.mineru_url.rstrip("/")
-    timeout = timeout or runtime_settings.mineru_timeout()
+    timeout = timeout or snapshot.mineru.timeout
     started = time.monotonic()
     deadline = started + timeout
     try:
         with httpx.Client(timeout=httpx.Timeout(connect=15, read=120, write=300, pool=30)) as client:
             response = client.post(base + "/tasks", files=_files(path, filename),
-                                   data=_params(overrides))
+                                   data=_params(overrides, snapshot))
             _check_response_status(response)
             submitted = response.json()
             task_id = submitted.get("task_id")
@@ -261,7 +268,7 @@ def _parse_async(path: str, filename: str, raw: bytes | None, *, timeout: int | 
         raise MinerUError(f"MinerU request failed: {exc}") from exc
     if isinstance(body, dict) and body.get("error"):
         raise MinerUError(f"MinerU error: {body['error']}")
-    return _document_from_body(body, filename, raw, started)
+    return _document_from_body(body, filename, raw, started, snapshot)
 
 
 def health() -> dict:

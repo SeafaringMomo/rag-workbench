@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from rag_workbench.api import runtime
 from rag_workbench.api.routes.conversions import zip_headers
 from rag_workbench.config import settings
+from rag_workbench.shared.settings import RunSettings
 from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
                                         list_jobs, update_job)
 from rag_workbench.services import split as split_service
@@ -140,12 +141,14 @@ async def create_split_job(
         update_job(job_id, status="failed", error=str(exc)[:2000])
         raise HTTPException(502, str(exc)) from exc
 
-    # The background task owns the temp file until it finishes.
+    # The background task owns the temp file until it finishes. The snapshot is
+    # taken here, at submit time, so a settings save while the job is queued
+    # cannot change the numbers it runs with.
     background_tasks.add_task(
         run_split_job, job_id, doc_id, temp_path, filename, payload,
         file.content_type or "application/octet-stream", chunker, size, overlap,
         ai_options, use_mineru, qa_pairs, qa_model or None,
-        mineru_options)
+        mineru_options, RunSettings.snapshot())
     return {"job_id": job_id, "document_id": doc_id, "filename": filename,
             "status": "queued", "chunker": chunker}
 
@@ -154,7 +157,8 @@ def run_split_job(job_id: str, doc_id: str, path: str, filename: str,
                   payload: bytes, content_type: str, chunker: str, size: int,
                   overlap: int, ai_options: dict | None, use_mineru: bool,
                   qa_pairs: int, qa_model: str | None,
-                  mineru_options: dict | None = None) -> None:
+                  mineru_options: dict | None = None,
+                  snapshot: RunSettings | None = None) -> None:
     """Pool body of a split; the temp file is removed whatever happens."""
     from rag_workbench.core import usage_scope
 
@@ -169,7 +173,7 @@ def run_split_job(job_id: str, doc_id: str, path: str, filename: str,
                     raw=payload, content_type=content_type, chunker=chunker,
                     chunk_size=size, chunk_overlap=overlap, ai_options=ai_options,
                     use_mineru=use_mineru, mineru_options=mineru_options,
-                    qa_pairs=qa_pairs, qa_model=qa_model)
+                    qa_pairs=qa_pairs, qa_model=qa_model, snapshot=snapshot)
                 update_job(job_id, status="completed", message="切分完成")
             except Exception as exc:
                 runtime.logger.exception("Split job failed job_id=%s", job_id)
@@ -256,16 +260,19 @@ async def regenerate_qa(doc_id: str, req: QARequest,
                               "pairs_per_chunk": req.pairs_per_chunk})
     add_job_item(job_id, doc_id)
     update_job(job_id, status="running", message="正在生成问答对")
-    background_tasks.add_task(run_qa_job, job_id, doc_id, req)
+    background_tasks.add_task(run_qa_job, job_id, doc_id, req,
+                              RunSettings.snapshot())
     return {"job_id": job_id, "document_id": doc_id, "status": "queued"}
 
 
-def run_qa_job(job_id: str, doc_id: str, req: QARequest) -> None:
+def run_qa_job(job_id: str, doc_id: str, req: QARequest,
+               snapshot: RunSettings | None = None) -> None:
     def job():
         try:
             result = split_service.refresh_qa(
                 job_id=job_id, doc_id=doc_id,
-                pairs_per_chunk=req.pairs_per_chunk, model=req.model)
+                pairs_per_chunk=req.pairs_per_chunk, model=req.model,
+                snapshot=snapshot)
             update_job(job_id, status="completed",
                        message=f"已生成 {result['pairs']} 对",
                        result={"pairs": result["pairs"]})

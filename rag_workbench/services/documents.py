@@ -10,6 +10,7 @@ import zipfile
 from datetime import datetime, timezone
 from rag_workbench.config import settings
 from rag_workbench.core import runtime_settings
+from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.services.embedding import content_hash, delete_document_vectors, ensure_collection, insert_chunks, split_text
 from rag_workbench.core.object_keys import document_key
 from rag_workbench.core.object_store import put_file, remove_file
@@ -23,7 +24,8 @@ TEXT_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".json", ".log"}
 
 def parse_document(path: str, filename: str, raw: bytes | None = None,
                    progress=None, force_mineru: bool = False,
-                   mineru_options: dict | None = None) -> dict:
+                   mineru_options: dict | None = None,
+                   snapshot: RunSettings | None = None) -> dict:
     """Convert any supported file into the unified document JSON.
 
     Routing order: plain text → MinerU (when configured for the extension) →
@@ -40,6 +42,7 @@ def parse_document(path: str, filename: str, raw: bytes | None = None,
     parse method) and wins over the settings page for this one document.
     """
     from rag_workbench.parsing import document_parser, mineru_client
+    snapshot = resolve(snapshot)
     ext = os.path.splitext(filename)[1].lower()
 
     if ext in TEXT_EXTENSIONS and not (force_mineru
@@ -54,11 +57,12 @@ def parse_document(path: str, filename: str, raw: bytes | None = None,
         try:
             return mineru_client.parse_with_mineru(path, filename, raw,
                                                     progress=progress,
-                                                    overrides=mineru_options)
+                                                    overrides=mineru_options,
+                                                    run=snapshot)
         except mineru_client.MinerUError as exc:
             fallback = ((mineru_options or {}).get("fallback")
                         if (mineru_options or {}).get("fallback") is not None
-                        else runtime_settings.mineru_fallback())
+                        else snapshot.mineru.fallback)
             if not fallback:
                 raise
             logger.warning("MinerU unavailable, falling back to MarkItDown filename=%s error=%s",

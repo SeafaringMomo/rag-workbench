@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
+from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.parsing.document_parser import chunk_provenance, document_text
 from rag_workbench.services.chunking import Chunk
 
@@ -97,7 +97,8 @@ class SemanticChunkError(RuntimeError):
 
 def chunk_semantic(document: dict, *, text: str | None = None,
                    options: dict | None = None, progress=None,
-                   fallback_engine: str = "lightrag") -> list[Chunk]:
+                   fallback_engine: str = "lightrag",
+                   run: RunSettings | None = None) -> list[Chunk]:
     """Semantic split of `document`, falling back to the fixed chunker.
 
     `options` keys: ``model``, ``window_chars``, ``max_chars``, ``min_chars``,
@@ -105,15 +106,18 @@ def chunk_semantic(document: dict, *, text: str | None = None,
     settings.
     """
     result = split_semantic(document, text=text, options=options,
-                            progress=progress, fallback_engine=fallback_engine)
+                            progress=progress, fallback_engine=fallback_engine,
+                            run=run)
     return result.chunks
 
 
 def split_semantic(document: dict, *, text: str | None = None,
                    options: dict | None = None, progress=None,
-                   fallback_engine: str = "lightrag") -> SemanticResult:
+                   fallback_engine: str = "lightrag",
+                   run: RunSettings | None = None) -> SemanticResult:
     """As :func:`chunk_semantic`, but returns the counters too."""
-    opts = _options(options)
+    run = resolve(run)
+    opts = _options(options, run)
     body = text if text is not None else document_text(document)
     if not body.strip():
         return SemanticResult(chunks=[], model=opts["model"])
@@ -131,7 +135,7 @@ def split_semantic(document: dict, *, text: str | None = None,
         logger.warning("Semantic chunking failed: %s", exc)
         if not opts["fallback_fixed"]:
             raise
-        return SemanticResult(chunks=_fixed(document, fallback_engine),
+        return SemanticResult(chunks=_fixed(document, fallback_engine, run),
                               model=opts["model"], windows=len(windows),
                               llm_calls=result.llm_calls, fallback="fixed")
 
@@ -144,7 +148,7 @@ def split_semantic(document: dict, *, text: str | None = None,
         if opts["fallback_fixed"]:
             logger.warning("Semantic chunking produced no slices; falling back")
             result.fallback = "fixed"
-            return SemanticResult(chunks=_fixed(document, fallback_engine),
+            return SemanticResult(chunks=_fixed(document, fallback_engine, run),
                                   model=opts["model"], windows=len(windows),
                                   llm_calls=result.llm_calls,
                                   dropped_anchors=result.dropped_anchors,
@@ -166,9 +170,10 @@ def split_semantic(document: dict, *, text: str | None = None,
     return result
 
 
-def estimate_calls(text: str, window_chars: int | None = None) -> int:
+def estimate_calls(text: str, window_chars: int | None = None,
+                   run: RunSettings | None = None) -> int:
     """How many model calls a document of this size would cost."""
-    size = int(window_chars or runtime_settings.ai_window_chars())
+    size = int(window_chars or resolve(run).ai_chunking.window_chars)
     return len(make_windows(text, size))
 
 
@@ -453,26 +458,26 @@ def _provenance(document: dict, body: str, contents: list[str]) -> list[dict | N
         return [None] * len(contents)
 
 
-def _fixed(document: dict, engine: str) -> list[Chunk]:
+def _fixed(document: dict, engine: str, run: RunSettings) -> list[Chunk]:
     from rag_workbench.services import chunking
     return chunking.chunk_document(engine, document,
-                                   runtime_settings.chunk_token_size(),
-                                   runtime_settings.chunk_overlap_token_size())
+                                   run.chunking.token_size,
+                                   run.chunking.overlap)
 
 
-def _options(options: dict | None) -> dict:
+def _options(options: dict | None, run: RunSettings) -> dict:
     provided = options or {}
     return {
-        "model": provided.get("model") or runtime_settings.ai_model()
+        "model": provided.get("model") or run.ai_chunking.model
                  or settings.chat_model,
         "window_chars": int(provided.get("window_chars")
-                            or runtime_settings.ai_window_chars()),
-        "max_chars": int(provided.get("max_chars") or runtime_settings.ai_max_chars()),
-        "min_chars": int(provided.get("min_chars") or runtime_settings.ai_min_chars()),
-        "workers": int(provided.get("workers") or runtime_settings.ai_workers()),
+                            or run.ai_chunking.window_chars),
+        "max_chars": int(provided.get("max_chars") or run.ai_chunking.max_chars),
+        "min_chars": int(provided.get("min_chars") or run.ai_chunking.min_chars),
+        "workers": int(provided.get("workers") or run.ai_chunking.workers),
         # `fallback_fixed` may legitimately be False, so it cannot be folded by
         # `or` — only an explicit value in `provided` wins.
         "fallback_fixed": provided["fallback_fixed"]
                           if "fallback_fixed" in provided
-                          else runtime_settings.ai_fallback_fixed(),
+                          else run.ai_chunking.fallback_fixed,
     }

@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 
 from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
+from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.core.usage_store import (add_job_item, connection, record_job_step,
                                         update_job, update_job_item)
 from rag_workbench.services import ai_chunking, chunking, qa, staging
@@ -64,6 +64,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
                    use_mineru: bool = False,
                    mineru_options: dict | None = None,
                    qa_pairs: int = 0, qa_model: str | None = None,
+                   snapshot: RunSettings | None = None,
                    progress=None) -> dict:
     """Parse and slice one uploaded file; returns the document row's shape.
 
@@ -73,8 +74,11 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     """
     from rag_workbench.services import documents as documents_service
 
+    # One snapshot for the whole job: a settings save mid-run must not change
+    # the token size between the first document and the last.
+    snapshot = resolve(snapshot)
     chunker = _normalise_chunker(chunker)
-    size, overlap = _limits(chunker, chunk_size, chunk_overlap)
+    size, overlap = _limits(chunker, chunk_size, chunk_overlap, snapshot)
     validate_limits(chunker=chunker, chunk_size=size, chunk_overlap=overlap)
 
     def step(key: str, status: str, message: str = "") -> None:
@@ -95,7 +99,8 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     try:
         document = documents_service.parse_document(
             path, filename, raw, progress=_parse_progress(progress),
-            force_mineru=use_mineru, mineru_options=mineru_options)
+            force_mineru=use_mineru, mineru_options=mineru_options,
+            snapshot=snapshot)
     except Exception as exc:
         step("parse", "failed", str(exc)[:300])
         update_job_item(job_id, doc_id, status="failed", error=str(exc)[:2000])
@@ -119,7 +124,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     try:
         if chunker == SPLITTER_AI:
             semantic = ai_chunking.split_semantic(
-                document, text=text, options=ai_options,
+                document, text=text, options=ai_options, run=snapshot,
                 progress=lambda key, message: step(key, "processing", message))
             slices = semantic.chunks
         else:
@@ -158,7 +163,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
         try:
             run = qa.generate_for_document(
                 doc_id, pairs_per_chunk=qa_pairs, model=qa_model, chunks=slices,
-                filename=filename,
+                filename=filename, run=snapshot,
                 progress=lambda key, message: step(key, "processing", message))
             qa_pairs_written = len(run.pairs)
             status = "partial" if run.failed_chunks else "completed"
@@ -220,15 +225,17 @@ def remove_document(doc_id: str) -> None:
 
 
 def refresh_qa(*, job_id: str, doc_id: str, pairs_per_chunk: int | None = None,
-               model: str | None = None, progress=None) -> dict:
+               model: str | None = None, snapshot: RunSettings | None = None,
+               progress=None) -> dict:
     """Regenerate QA pairs for an already staged document."""
+    snapshot = resolve(snapshot)
     step = lambda key, status, message="": record_job_step(  # noqa: E731
         job_id, key, status, message, doc_id)
     update_job_item(job_id, doc_id, status="running", message="正在生成问答对")
     step("qa", "processing", "正在生成问答对")
     try:
         run = qa.generate_for_document(
-            doc_id, pairs_per_chunk=pairs_per_chunk, model=model,
+            doc_id, pairs_per_chunk=pairs_per_chunk, model=model, run=snapshot,
             progress=lambda key, message: step(key, "processing", message))
     except Exception as exc:
         step("qa", "failed", str(exc)[:300])
@@ -248,16 +255,17 @@ def refresh_qa(*, job_id: str, doc_id: str, pairs_per_chunk: int | None = None,
 
 def estimate(text: str, *, chunker: str, chunk_size: int | None = None,
              chunk_overlap: int | None = None, ai_options: dict | None = None,
-             qa_pairs: int = 0) -> dict:
+             qa_pairs: int = 0, snapshot: RunSettings | None = None) -> dict:
     """Cost preview for a document of this size, without calling a model."""
+    snapshot = resolve(snapshot)
     if chunker == SPLITTER_AI:
         sizing = (ai_options or {})
-        window = int(sizing.get("window_chars") or runtime_settings.ai_window_chars())
+        window = int(sizing.get("window_chars") or snapshot.ai_chunking.window_chars)
         calls = ai_chunking.estimate_calls(text, window)
-        max_chars = int(sizing.get("max_chars") or runtime_settings.ai_max_chars())
+        max_chars = int(sizing.get("max_chars") or snapshot.ai_chunking.max_chars)
         chunks = max(1, (len(text) + max_chars - 1) // max_chars)
     else:
-        size, _ = _limits(SPLITTER_FIXED, chunk_size, chunk_overlap)
+        size, _ = _limits(SPLITTER_FIXED, chunk_size, chunk_overlap, snapshot)
         calls = 0
         chunks = max(1, len(text) // max(1, int(size * 1.5)))
     return {"chunk_estimate": chunks, "llm_calls": calls + (chunks * qa_pairs
@@ -274,14 +282,16 @@ def _normalise_chunker(value: str | None) -> str:
     return chunker
 
 
-def _limits(chunker: str, chunk_size: int | None, chunk_overlap: int | None) -> tuple[int, int]:
+def _limits(chunker: str, chunk_size: int | None, chunk_overlap: int | None,
+            snapshot: RunSettings | None = None) -> tuple[int, int]:
+    snapshot = resolve(snapshot)
     if chunker == SPLITTER_AI:
-        size = int(chunk_size or runtime_settings.ai_max_chars())
+        size = int(chunk_size or snapshot.ai_chunking.max_chars)
         overlap = int(chunk_overlap or 0)
         return size, overlap
-    size = int(chunk_size or runtime_settings.chunk_token_size())
+    size = int(chunk_size or snapshot.chunking.token_size)
     overlap = int(chunk_overlap if chunk_overlap is not None
-                  else runtime_settings.chunk_overlap_token_size())
+                  else snapshot.chunking.overlap)
     return size, overlap
 
 
