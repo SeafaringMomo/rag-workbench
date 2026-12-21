@@ -41,6 +41,10 @@ class IndexRequest:
     # needs them to configure its storages; the dispatcher knows them first.
     profile: str = "full"
     skip_kg: bool = False
+    # Where to write, when the caller knows better than the engine defaults.
+    # Empty means "use the engine's configured collection / bucket".
+    collection_name: str = ""
+    bucket: str = ""
     provenance: list[dict] = field(default_factory=list)
 
 

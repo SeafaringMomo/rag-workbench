@@ -42,10 +42,12 @@ class CharChunkStrategy:
         if not contents:
             raise ValueError("The staged chunk set is empty")
 
+        # The manifest says how the document was sliced. Where to write it is the
+        # request's business: `collection_name` and `bucket` are optional fields
+        # the caller supplies when it knows better than the engine defaults.
         embedding_model = (request.manifest.get("embedding_model")
                            or settings.embedding_model)
-        collection = (request.manifest.get("collection_name")
-                      or engines.collection_name(self.engine))
+        collection = request.collection_name or engines.collection_name(self.engine)
 
         step("embedding", f"正在使用 {embedding_model} 生成向量")
         vectors = registry.embed(contents, embedding_model)
@@ -67,7 +69,7 @@ class CharChunkStrategy:
                            + f"；维度 {dim}")
 
         step("persist", "正在写入文本片段和向量")
-        bucket = request.manifest.get("bucket") or engines.minio_bucket(self.engine)
+        bucket = request.bucket or engines.minio_bucket(self.engine)
         # The manifest records how the document was sliced, not where the
         # original was stored. The key is a pure function of the document, so
         # compute it: reading it from the manifest silently produced
@@ -84,5 +86,5 @@ class CharChunkStrategy:
         logger.info("Native index written doc_id=%s collection=%s chunks=%d",
                     request.doc_id, collection, count)
         return IndexResult(doc_id=request.doc_id, indexed=True, chunks=count,
-                           profile=request.manifest.get("ingest_profile", "full"),
+                           profile=request.profile,
                            collection=collection)

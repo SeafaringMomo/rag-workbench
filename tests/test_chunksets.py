@@ -386,3 +386,35 @@ def test_ingest_rejects_a_lightrag_token_limit_below_the_package_floor(
     with pytest.raises(ValueError, match="at least 64"):
         documents.ingest("/tmp/a.md", "a.md", b"body", "text/markdown",
                          chunk_size=32, chunk_overlap=0, engine="lightrag")
+
+
+def test_materialize_writes_to_the_documents_collection(monkeypatch, fake_store, fake_settings) -> None:
+    """The row's collection wins; the strategy must not fall back to the default.
+
+    A document re-materialized into a named collection that silently went to
+    `settings.collection` would be unfindable by the queries that expect it
+    there.
+    """
+    from rag_workbench.services import embedding
+
+    row = _chunked_row()
+    row["collection_name"] = "custom_collection"
+    db = FakeConnection(row)
+    monkeypatch.setattr(documents, "connection", db)
+    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+                            bucket="bucket1", text="x", manifest={})
+    seen: dict = {}
+    monkeypatch.setattr(embedding, "insert_chunks",
+                        lambda *a, **k: seen.update(k) or 1)
+    monkeypatch.setattr(embedding, "ensure_collection",
+                        lambda *a, **k: seen.update(ensure=a) or False)
+    import rag_workbench.core.model_registry as registry_module
+    monkeypatch.setattr(registry_module.registry, "embed",
+                        lambda texts, model=None: [[0.1, 0.2] for _ in texts])
+    import rag_workbench.core.settings_store as store_module
+    monkeypatch.setattr(store_module, "milvus_client",
+                        lambda: SimpleNamespace(load_collection=lambda *a, **k: None))
+
+    documents.materialize_document(doc_id="d1")
+
+    assert seen["collection_name"] == "custom_collection"

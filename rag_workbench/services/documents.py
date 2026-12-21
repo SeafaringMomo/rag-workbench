@@ -359,10 +359,9 @@ def materialize_document(*, doc_id: str, skip_kg: bool = False,
                 IndexRequest(
                     doc_id=doc_id, filename=row["name"],
                     chunks=[chunk.content for chunk in chunks], text=text,
-                    manifest={"embedding_model": embedding_model,
-                              "collection_name": collection,
-                              "bucket": bucket, "object_key": row["object_key"]},
+                    manifest={"embedding_model": embedding_model},
                     targets=None, run=RunSettings.snapshot(), profile="full",
+                    collection_name=collection, bucket=bucket,
                     provenance=[{"page": chunk.page, "section": chunk.section}
                                 for chunk in chunks]),
                 progress=lambda key, message: step(key, "processing", message))
