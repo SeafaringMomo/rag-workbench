@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_workbench.services import ingest
+from rag_workbench.strategies import engine_cache
 
 
 # -------------------------------------------------------------------- plans
@@ -106,7 +107,7 @@ def test_the_database_names_are_only_set_while_constructing() -> None:
     before = {key: os.environ.get(key) for key in
               ("MILVUS_DB_NAME", "NEO4J_DATABASE", "MILVUS_WORKSPACE")}
 
-    with ingest._environment("full", "db-x", "neo-x", "ws-x"):
+    with engine_cache._environment("full", "db-x", "neo-x", "ws-x"):
         assert os.environ["MILVUS_DB_NAME"] == "db-x"
         assert os.environ["NEO4J_DATABASE"] == "neo-x"
         assert os.environ["MILVUS_WORKSPACE"] == "ws-x"
@@ -118,7 +119,7 @@ def test_the_database_names_are_only_set_while_constructing() -> None:
 def test_an_empty_database_clears_the_variable_inside_the_block() -> None:
     os.environ["MILVUS_DB_NAME"] = "existing"
     try:
-        with ingest._environment("full", "", "", ""):
+        with engine_cache._environment("full", "", "", ""):
             assert "MILVUS_DB_NAME" not in os.environ
         assert os.environ["MILVUS_DB_NAME"] == "existing"
     finally:
@@ -129,7 +130,7 @@ def test_the_environment_is_restored_when_the_body_raises() -> None:
     os.environ["NEO4J_DATABASE"] = "original"
     try:
         with pytest.raises(RuntimeError):
-            with ingest._environment("full", "db", "other", ""):
+            with engine_cache._environment("full", "db", "other", ""):
                 raise RuntimeError("boom")
         assert os.environ["NEO4J_DATABASE"] == "original"
     finally:
@@ -171,6 +172,8 @@ def test_the_pool_reuses_an_engine_for_the_same_key(monkeypatch) -> None:
 
 
 def test_a_different_database_is_a_different_engine(monkeypatch) -> None:
+    """The namespace is the key: two databases are two engines, and a second
+    profile on the same one reuses the first (LightRAG allows one live copy)."""
     built: list[tuple] = []
     pool = ingest.EnginePool(limit=6)
     monkeypatch.setattr(pool, "_build", lambda key: built.append(key) or FakeEngine())
@@ -179,7 +182,7 @@ def test_a_different_database_is_a_different_engine(monkeypatch) -> None:
     pool.acquire(profile="full", milvus_database="db2")
     pool.acquire(profile="vectors", milvus_database="db1")
 
-    assert len(built) == 3
+    assert len(built) == 2
 
 
 def test_the_pool_evicts_the_least_recently_used(monkeypatch) -> None:
@@ -240,23 +243,23 @@ def test_profiles_on_one_workspace_share_a_working_directory() -> None:
     chunk KV rows, so two directories would make the second engine refuse to
     start with `SharedNamespaceBackingConflictError`.
     """
-    a = ingest._dir_name(("full", "db1", "neo4j", "ws"))
-    b = ingest._dir_name(("vectors", "db1", "neo4j", "ws"))
+    a = ingest._dir_name(("db1", "neo4j", "ws"))
+    b = ingest._dir_name(("db1", "neo4j", "ws"))
 
     assert a == b
     assert "db1" in a and "ws" in a
 
 
 def test_a_different_workspace_gets_a_different_directory() -> None:
-    a = ingest._dir_name(("full", "db1", "neo4j", "ws1"))
-    b = ingest._dir_name(("full", "db1", "neo4j", "ws2"))
+    a = ingest._dir_name(("db1", "neo4j", "ws1"))
+    b = ingest._dir_name(("db1", "neo4j", "ws2"))
 
     assert a != b
 
 
 def test_a_different_milvus_database_gets_a_different_directory() -> None:
-    a = ingest._dir_name(("full", "db1", "neo4j", "ws"))
-    b = ingest._dir_name(("full", "db2", "neo4j", "ws"))
+    a = ingest._dir_name(("db1", "neo4j", "ws"))
+    b = ingest._dir_name(("db2", "neo4j", "ws"))
 
     assert a != b
 
@@ -450,8 +453,42 @@ def test_an_illegal_milvus_database_is_sanitised_before_use() -> None:
 
 
 def test_the_pool_key_uses_the_sanitised_database() -> None:
+    """`app-test-db` is rejected by Milvus; the key must carry the sanitised name."""
     targets = ingest.Targets(milvus_database="app-test-db")
-    engine = ingest.EnginePool  # API shape only; key() is a static method
+    cache = ingest.EngineCache(limit=1)
 
-    assert engine.key(None, profile="full", milvus_database=targets.milvus_database)[1] \
-        == "app_test_db"
+    assert cache.key(milvus_database=targets.milvus_database)[0] == "app_test_db"
+
+
+# ------------------------------------------------- engine cache on one workspace
+def test_two_profiles_on_one_workspace_share_one_engine(monkeypatch) -> None:
+    """A second engine on the same namespace would be refused by LightRAG.
+
+    `vectors` and `full` write different storages but own the same document and
+    chunk KV rows; LightRAG allows one live backing file per
+    `workspace:namespace`, so both must find the same cached instance.
+    """
+    built: list[tuple] = []
+
+    def fake_build(key):
+        built.append(key)
+        return SimpleNamespace(key=key)
+
+    cache = engine_cache.EngineCache(limit=4)
+    monkeypatch.setattr(cache, "_build", fake_build)
+
+    full = cache.acquire(profile="full", milvus_database="db",
+                         neo4j_database="neo4j", workspace="ws")
+    vectors = cache.acquire(profile="vectors", milvus_database="db",
+                            neo4j_database="neo4j", workspace="ws")
+
+    assert full is vectors
+    assert len(built) == 1
+
+
+def test_the_cache_key_is_the_namespace() -> None:
+    """The profile is not part of the key: it is not part of the namespace."""
+    cache = engine_cache.EngineCache(limit=4)
+
+    assert cache.key(milvus_database="db", neo4j_database="neo4j",
+                     workspace="ws") == ("db", "neo4j", "ws")

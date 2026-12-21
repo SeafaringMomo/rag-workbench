@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_workbench.services import ingest, lightrag_engine
+from rag_workbench.strategies import engine_cache
 
 
 @pytest.fixture()
@@ -29,7 +30,7 @@ def recording_pool(monkeypatch):
         return SimpleNamespace(key=key)
 
     monkeypatch.setattr(pool, "_build", fake_build)
-    monkeypatch.setattr(ingest, "_pool", pool)
+    monkeypatch.setattr(engine_cache, "_cache", pool)
     return built
 
 
@@ -51,9 +52,8 @@ def test_the_query_key_uses_the_resolved_ingest_targets(recording_pool) -> None:
 
     ingest.query_engine()
 
-    profile, milvus_database, neo4j_database, workspace = recording_pool[-1]
+    milvus_database, neo4j_database, workspace = recording_pool[-1]
     targets = ingest.Targets()
-    assert profile == ingest.PROFILE_FULL
     assert milvus_database == targets.resolved_milvus_database
     assert milvus_database, "an empty database would select `default`"
     assert workspace == targets.resolved_workspace
