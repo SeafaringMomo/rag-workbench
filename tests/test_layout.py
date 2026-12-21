@@ -27,3 +27,86 @@ def test_default_runtime_paths_live_under_project_root() -> None:
     assert settings.log_path == str(paths.LOGS_DIR / "app.log")
     assert settings.upload_dir == str(paths.DATA_DIR / "uploads")
     assert settings.database_path == str(paths.DATA_DIR / "usage.sqlite3")
+
+
+# ---------------------------------------------------------------- plane boundary
+import pathlib
+import re
+
+_ROOT = pathlib.Path(__file__).resolve().parents[1] / "rag_workbench"
+
+
+def _imports(package: str) -> list[tuple[pathlib.Path, str]]:
+    """Every `rag_workbench...` module string named in a package's files."""
+    found = []
+    for path in (_ROOT / package).rglob("*.py"):
+        text = path.read_text()
+        for match in re.finditer(r"rag_workbench(?:\.\w+)+", text):
+            found.append((path, match.group(0)))
+    return found
+
+
+def test_the_split_plane_does_not_import_the_ingest_plane() -> None:
+    """A split must work while ingest is down or absent.
+
+    The split plane is the half that has no storage dependency; a reach into the
+    ingest plane would drag a graph store into it.
+    """
+    hits = [f"{p}: {m}" for p, m in _imports("split_plane")
+            if m.startswith("rag_workbench.ingest_plane")
+            or m.startswith("rag_workbench.services.ingest")
+            or m.startswith("rag_workbench.strategies")]
+
+    assert hits == []
+
+
+def test_the_ingest_plane_does_not_re_split_a_document() -> None:
+    """Slices arrive from staging; ingest never produces them.
+
+    `staging` and `chunksets` are allowed on purpose: they are the handoff
+    format between the planes, an agreed artifact rather than the machinery that
+    made it. Reading the artifact does not make the ingest side depend on the
+    splitter -- it is what lets a document be split on one host and ingested on
+    another. The splitters and QA, which *produce* that artifact, are the line.
+    """
+    hits = [f"{p}: {m}" for p, m in _imports("ingest_plane")
+            if m.startswith("rag_workbench.split_plane")
+            or m.startswith("rag_workbench.services.split")
+            or m.startswith("rag_workbench.services.qa")
+            or m.startswith("rag_workbench.services.ai_chunking")]
+
+    assert hits == []
+
+
+def test_the_planes_are_importable() -> None:
+    import rag_workbench.ingest_plane as ingest_plane
+    import rag_workbench.split_plane as split_plane
+
+    assert split_plane.split.SPLITTERS
+    assert ingest_plane.ingest.PROFILES
+
+
+def test_the_strategies_layer_imports_no_storage_adapter() -> None:
+    """A strategy addresses ports; the adapter is chosen in `runtime/`."""
+    hits = [f"{p}: {m}" for p, m in _imports("strategies")
+            if ".adapters." in m]
+
+    assert hits == []
+
+
+def test_the_strategies_layer_imports_neither_plane() -> None:
+    hits = [f"{p}: {m}" for p, m in _imports("strategies")
+            if m.startswith("rag_workbench.split_plane")
+            or m.startswith("rag_workbench.ingest_plane")]
+
+    assert hits == []
+
+
+def test_the_shared_layer_imports_neither_plane_nor_an_adapter() -> None:
+    hits = [f"{p}: {m}" for p, m in _imports("shared")
+            if m.startswith("rag_workbench.split_plane")
+            or m.startswith("rag_workbench.ingest_plane")
+            or ".adapters." in m
+            or m.startswith("rag_workbench.strategies")]
+
+    assert hits == []
