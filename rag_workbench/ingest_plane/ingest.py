@@ -245,9 +245,14 @@ def _write_targets(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
                 "chunks": len(chunks), "profile": plan.profile}
 
     _archive_step(doc_id, chunks, manifest, targets, step)
-    if strategy is not None:
-        return _run_strategy(job_id, doc_id, chunks, text, manifest, targets,
-                             plan, step, strategy, snapshot)
+    if strategy is None:
+        # `ingest_document` resolves the strategy before it gets here, so this is
+        # a programming error, not a user one. Returning None would report a
+        # half-done ingest (archived, not indexed) as success.
+        raise RuntimeError(
+            f"profile {plan.profile!r} needs a strategy but none was given")
+    return _run_strategy(job_id, doc_id, chunks, text, manifest, targets,
+                         plan, step, strategy, snapshot)
 
 
 def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,

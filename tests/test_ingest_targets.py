@@ -566,3 +566,20 @@ def test_the_default_strategy_is_chosen_from_the_profile() -> None:
     assert ingest.strategy_for(ingest.PROFILE_FULL) == "lightrag-graph"
     assert ingest.strategy_for(ingest.PROFILE_VECTORS) == "lightrag-graph"
     assert ingest.strategy_for(ingest.PROFILE_GRAPH) == "lightrag-graph"
+
+
+def test_a_non_archive_profile_without_a_strategy_is_refused(monkeypatch, tmp_path) -> None:
+    """Returning None would report a half-done ingest as success.
+
+    `ingest_document` always resolves a strategy, so this guards the helper
+    itself: archived but unindexed must never look like a completed write.
+    """
+    _stub_document(monkeypatch, tmp_path)
+    monkeypatch.setattr(ingest, "update_job_item", lambda *a, **k: None)
+    monkeypatch.setattr(ingest, "record_job_step", lambda *a, **k: None)
+    plan = ingest.plan(minio=True, milvus=True, neo4j=False)
+
+    with pytest.raises(RuntimeError, match="needs a strategy"):
+        ingest._write_targets("j1", "d1", [SimpleNamespace(index=0, content="x")],
+                              "x", {"filename": "a.md"}, plan.targets, plan,
+                              lambda *a, **k: None)
