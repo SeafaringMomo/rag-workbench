@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.config import settings
+from rag_workbench.proxy.dispatch import ingest_is_remote
 from rag_workbench.shared.settings import RunSettings
 from rag_workbench.core.usage_store import (add_job_item, connection, create_job,
                                         get_job, update_job)
@@ -151,6 +152,10 @@ async def create_ingest_job(req: IngestRequest,
                 raise HTTPException(409, f"Document {doc_id} has no staged chunk set")
             documents.append(dict(row))
 
+    doc_ids = [d["id"] for d in documents]
+    if ingest_is_remote():
+        return _submit_remote_ingest(doc_ids, targets, plan)
+
     job_id = uuid.uuid4().hex
     create_job(job_id, "ingest", {"profile": plan.profile,
                                   "targets": targets.describe()})
@@ -160,11 +165,39 @@ async def create_ingest_job(req: IngestRequest,
 
     # Frozen here, at submit time: a job that waits in the queue must run with
     # the numbers the user saw when they submitted it.
-    background_tasks.add_task(run_ingest_job, job_id, [d["id"] for d in documents],
+    background_tasks.add_task(run_ingest_job, job_id, doc_ids,
                               targets, plan, RunSettings.snapshot())
     return {"job_id": job_id, "status": "queued", "profile": plan.profile,
             "retrievable": plan.retrievable, "warnings": plan.warnings,
             "documents": len(documents)}
+
+
+def _submit_remote_ingest(doc_ids: list[str], targets: ingest.Targets,
+                          plan: ingest.IngestPlan) -> dict:
+    """Mark `ingesting` here, run the write there.
+
+    The row is this process's, so the `ingesting` state that stops a second job
+    picking the same document is set before the bytes leave. A 409 from the
+    service means it is already being written: the mark rolls back to `chunked`
+    rather than leaving the document stuck.
+    """
+    from rag_workbench.proxy.client import ServiceError, ingest_client
+    with connection() as db:
+        for doc_id in doc_ids:
+            db.execute("UPDATE documents SET status='ingesting' WHERE id=?", (doc_id,))
+    try:
+        submitted = ingest_client().request(
+            "POST", "/v1/jobs", json={"doc_ids": doc_ids,
+                                      "targets": targets.describe()})
+    except ServiceError as exc:
+        with connection() as db:
+            for doc_id in doc_ids:
+                db.execute(
+                    "UPDATE documents SET status='chunked' WHERE id=?", (doc_id,))
+        raise HTTPException(502, str(exc)) from exc
+    return {"job_id": submitted.get("job_id"), "status": "queued",
+            "profile": plan.profile, "retrievable": plan.retrievable,
+            "warnings": plan.warnings, "documents": len(doc_ids)}
 
 
 def run_ingest_job(job_id: str, doc_ids: list[str], targets: ingest.Targets,

@@ -425,3 +425,74 @@ def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
     detail = client.get("/api/jobs/job-u3").json()
 
     assert detail["usage"] == {"calls": 1, "total_tokens": 10}
+
+
+# ------------------------------------------------------- remote dispatch (P9)
+def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> None:
+    """A refused upload must say which service, not hang the request."""
+    from rag_workbench.api.routes import split as split_routes
+    from rag_workbench.proxy.client import ServiceError
+
+    monkeypatch.setattr(split_routes, "split_is_remote", lambda: True)
+
+    class Down:
+        def request(self, *_a, **_k):
+            raise ServiceError("rag-split unreachable", service="rag-split")
+
+    monkeypatch.setattr(split_routes, "split_client", lambda: Down())
+
+    response = client.post("/api/split/jobs", files={"file": ("a.md", b"x")})
+
+    assert response.status_code == 502
+    assert "rag-split" in response.json()["detail"]
+
+
+def test_a_remote_split_creates_the_row_before_the_bytes_leave(client, monkeypatch) -> None:
+    """The control plane owns `documents`; the service must not have to create it."""
+    from rag_workbench.api.routes import split as split_routes
+    from rag_workbench.core.usage_store import connection
+
+    monkeypatch.setattr(split_routes, "split_is_remote", lambda: True)
+    seen: dict = {}
+
+    class Up:
+        def request(self, method, path, **kw):
+            # The row exists while the service is being called.
+            with connection() as db:
+                seen["row"] = db.execute(
+                    "SELECT status FROM documents").fetchone()
+            return {"job_id": "sp_1"}
+
+    monkeypatch.setattr(split_routes, "split_client", lambda: Up())
+
+    response = client.post("/api/split/jobs", files={"file": ("a.md", b"# t")})
+
+    assert response.status_code == 200
+    assert seen["row"]["status"] == "splitting"
+    assert response.json()["job_id"] == "sp_1"
+
+
+def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monkeypatch) -> None:
+    from rag_workbench.api.routes import ingest as ingest_routes
+    from rag_workbench.core.usage_store import connection
+    from rag_workbench.proxy.client import ServiceError
+
+    monkeypatch.setattr(ingest_routes, "ingest_is_remote", lambda: True)
+    monkeypatch.setattr(ingest_routes.staging, "has_chunkset", lambda doc_id: True)
+    with connection() as db:
+        db.execute("INSERT INTO documents(id,name,status,sha256,created_at)"
+                   " VALUES('d1','a.md','chunked','x','t')")
+
+    class Down:
+        def request(self, *_a, **_k):
+            raise ServiceError("rag-ingest unreachable", service="rag-ingest")
+
+    monkeypatch.setattr("rag_workbench.proxy.client.ingest_client", lambda: Down())
+
+    response = client.post("/api/ingest/jobs",
+                           json={"doc_ids": ["d1"],
+                                 "targets": {"milvus": {"enabled": True}}})
+
+    assert response.status_code == 502
+    with connection() as db:
+        assert db.execute("SELECT status FROM documents WHERE id='d1'").fetchone()[0] == "chunked"

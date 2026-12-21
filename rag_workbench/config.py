@@ -190,6 +190,12 @@ class Settings:
     # A job still `running` after this long is reported as unconfirmed rather
     # than as if it were still making progress.
     stale_task_seconds: int = int(os.getenv("STALE_TASK_SECONDS", "3600"))
+    # Transition switches (removed in P15). `local` runs the plane inside this
+    # process, which is how the suite and a single-process deployment work;
+    # `remote` proxies to the service. Keeping both for one release lets the
+    # three-process deployment be adopted without a flag day.
+    split_service_mode: str = os.getenv("SPLIT_SERVICE_MODE", "local")
+    ingest_service_mode: str = os.getenv("INGEST_SERVICE_MODE", "local")
     # Each service owns a ledger; these name its file. The control plane keeps
     # `database_path` (usage + documents + its own jobs).
     split_ledger_path: str = _path("SPLIT_LEDGER", str(DATA_DIR / "split.sqlite3"))
