@@ -175,6 +175,24 @@ class Settings:
     # workspaces) may stay open; each owns a loop thread and its connections.
     lightrag_engine_pool_size: int = int(os.getenv("LIGHTRAG_ENGINE_POOL_SIZE", "6"))
 
+    # ------------------------------------------------- service-to-service (P9)
+    # The control plane calls the two services over loopback. `SERVICE_TOKEN`
+    # is a guard rail, not authentication: an empty value is allowed for a
+    # single-host deployment, and the services then refuse only non-loopback
+    # callers.
+    split_service_url: str = os.getenv("SPLIT_SERVICE_URL", "http://127.0.0.1:8101")
+    ingest_service_url: str = os.getenv("INGEST_SERVICE_URL", "http://127.0.0.1:8102")
+    service_token: str = os.getenv("SERVICE_TOKEN", "")
+    # The legacy synchronous ingest blocks for as long as the write takes.
+    service_call_timeout: int = int(os.getenv("SERVICE_CALL_TIMEOUT", "1800"))
+    # A job still `running` after this long is reported as unconfirmed rather
+    # than as if it were still making progress.
+    stale_task_seconds: int = int(os.getenv("STALE_TASK_SECONDS", "3600"))
+    # Each service owns a ledger; these name its file. The control plane keeps
+    # `database_path` (usage + documents + its own jobs).
+    split_ledger_path: str = _path("SPLIT_LEDGER", str(DATA_DIR / "split.sqlite3"))
+    ingest_ledger_path: str = _path("INGEST_LEDGER", str(DATA_DIR / "ingest.sqlite3"))
+
     @property
     def models(self) -> list[ModelConfig]:
         raw = os.getenv("MODELS", "")
