@@ -17,7 +17,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes import (chat, conversions, documents, graph, ingest,
+from rag_workbench.api.routes import (chat, conversions, documents, graph,
+                                      ingest, internal,
                                       settings as settings_routes, split, system,
                                       usage)
 from rag_workbench.paths import WEBUI_DIST
@@ -70,6 +71,7 @@ async def home():
 
 
 app.include_router(system.router)
+app.include_router(internal.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(graph.router)

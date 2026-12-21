@@ -169,6 +169,12 @@ def _migrate(db: sqlite3.Connection) -> None:
         "ingest_profile": "TEXT NOT NULL DEFAULT ''",
         "milvus_database": "TEXT NOT NULL DEFAULT ''",
         "neo4j_database": "TEXT NOT NULL DEFAULT ''",
+        # The split/ingest services report a document's outcome back here over
+        # `/internal/documents/{id}/state`; these two record when the split was
+        # staged and when the last callback arrived. Reconciliation uses the
+        # latter to tell "still working" from "never heard back".
+        "staged_at": "TEXT NOT NULL DEFAULT ''",
+        "state_updated_at": "TEXT NOT NULL DEFAULT ''",
     }
     for column, definition in additions.items():
         if column not in columns:

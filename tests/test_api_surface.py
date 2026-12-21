@@ -110,6 +110,17 @@ def test_split_ingest_and_settings_surface() -> None:
     } <= endpoint_pairs()
 
 
+def test_the_service_callback_surface() -> None:
+    """The two planes report a document's outcome back to this process.
+
+    It is under `/internal/` rather than `/api/` because no browser calls it:
+    it is the control plane's private seam with `rag-split` and `rag-ingest`.
+    """
+    assert {
+        ("POST", "/internal/documents/{doc_id}/state"),
+    } <= endpoint_pairs()
+
+
 def test_no_route_is_registered_twice() -> None:
     """Including the same router from two places would double-register it.
 
