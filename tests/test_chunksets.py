@@ -207,8 +207,10 @@ def test_materialize_indexes_the_stored_slices(monkeypatch, fake_store, fake_set
         seen.update(doc_id=doc_id, texts=texts, kwargs=kwargs)
         return len(texts)
 
-    monkeypatch.setattr(documents, "insert_chunks", fake_insert)
-    monkeypatch.setattr(documents, "ensure_collection", lambda *a, **k: False)
+    from rag_workbench.services import embedding
+    from rag_workbench.strategies import char_chunk
+    monkeypatch.setattr(embedding, "insert_chunks", fake_insert)
+    monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
     import rag_workbench.core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
@@ -233,8 +235,9 @@ def test_materialize_does_not_reparse_the_original(monkeypatch, fake_store, fake
                             bucket="bucket1", text="x", manifest={})
     monkeypatch.setattr(documents, "parse_document",
                         lambda *a, **k: pytest.fail("materialize must not parse"))
-    monkeypatch.setattr(documents, "insert_chunks", lambda *a, **k: 1)
-    monkeypatch.setattr(documents, "ensure_collection", lambda *a, **k: False)
+    from rag_workbench.services import embedding
+    monkeypatch.setattr(embedding, "insert_chunks", lambda *a, **k: 1)
+    monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
     import rag_workbench.core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])

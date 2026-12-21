@@ -345,41 +345,33 @@ def materialize_document(*, doc_id: str, skip_kg: bool = False,
             applied_collection = result.get("collection") or collection
             step("lightrag", "completed", f"LightRAG 已写入 {count} 个片段")
         else:
-            step("embedding", "processing", f"正在使用 {embedding_model} 生成向量")
-            from rag_workbench.core.model_registry import registry
-            vectors = registry.embed([chunk.content for chunk in chunks],
-                                     embedding_model)
-            dims = {len(vector) for vector in vectors}
-            if len(dims) != 1:
-                raise ValueError("Embedding model returned inconsistent vector dimensions")
-            dim = dims.pop()
-            if settings.embedding_dimension and settings.embedding_dimension != dim:
-                raise ValueError(f"Configured dimension {settings.embedding_dimension} "
-                                 f"differs from embedding output {dim}")
-            step("embedding", "completed", f"已生成 {len(vectors)} 个向量，维度 {dim}")
+            # The native write is a strategy like any other; this path keeps its
+            # own step reporting because `materialize_document` records task
+            # steps, not job steps.
+            from rag_workbench.strategies import register_builtin
+            from rag_workbench.strategies.base import IndexRequest
+            from rag_workbench.strategies.char_chunk import CharChunkStrategy
 
-            from rag_workbench.core.settings_store import milvus_client
-            client = milvus_client()
-            step("collection", "processing", f"正在检查 collection：{collection}")
-            index_created = ensure_collection(client, dim, collection)
-            client.load_collection(collection)
-            step("collection", "completed",
-                 f"collection 已就绪并加载；{'缺失的向量索引已创建' if index_created else '向量索引已确认'}"
-                 f"；维度 {dim}")
-
-            step("persist", "processing", "正在写入文本片段和向量")
-            count = insert_chunks(
-                doc_id, row["name"], [chunk.content for chunk in chunks],
-                replace=False, embedding_model=embedding_model,
-                collection_name=collection, vectors=vectors,
-                provenance=[{"page": chunk.page, "section": chunk.section}
-                            for chunk in chunks],
-                title=os.path.splitext(row["name"])[0],
-                url=f"minio://{bucket}/{row['object_key']}")
-            applied_size, applied_overlap, applied_collection = (chunk_size,
-                                                                 chunk_overlap,
-                                                                 collection)
-            step("persist", "completed", f"已写入 {count} 条记录")
+            register_builtin()
+            result = CharChunkStrategy().index(
+                IndexRequest(
+                    doc_id=doc_id, filename=row["name"],
+                    chunks=[chunk.content for chunk in chunks], text=text,
+                    manifest={"embedding_model": embedding_model,
+                              "collection_name": collection,
+                              "bucket": bucket, "object_key": row["object_key"]},
+                    targets=None, run=RunSettings.snapshot(), profile="full",
+                    provenance=[{"page": chunk.page, "section": chunk.section}
+                                for chunk in chunks]),
+                progress=lambda key, message: step(key, "processing", message))
+            # The strategy reports progress only; the completion of each stage is
+            # this caller's record, so a stage cannot claim `completed` before
+            # the write it describes has returned.
+            for key in ("embedding", "collection", "persist"):
+                step(key, "completed", "已完成")
+            count = result.chunks
+            applied_size, applied_overlap, applied_collection = (
+                chunk_size, chunk_overlap, result.collection)
             step("lightrag", "skipped", "当前文档由 rag-workbench 原生引擎切分")
     except Exception as exc:
         with connection() as db:

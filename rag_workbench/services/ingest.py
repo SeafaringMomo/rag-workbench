@@ -30,14 +30,15 @@ import logging
 import os
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
 from rag_workbench.core.object_keys import chunkset_key, document_key
 from rag_workbench.core.object_store import put_bytes
 from rag_workbench.core.usage_store import connection, record_job_step, update_job_item
 from rag_workbench.services import staging
+from rag_workbench.shared.settings import RunSettings, resolve
+from rag_workbench.strategies.base import IndexRequest
 from rag_workbench.strategies.engine_cache import (
     PROFILE_ARCHIVE, PROFILE_FULL, PROFILE_GRAPH, PROFILE_VECTORS, PROFILES)
 
@@ -144,14 +145,49 @@ def plan(*, minio: bool, milvus: bool, neo4j: bool) -> IngestPlan:
                       warnings=warnings)
 
 
+def strategy_for(profile: str) -> str:
+    """Which strategy owns a profile.
+
+    `archive` writes no index, so it has no strategy to run: the dispatcher
+    archives and stops. Every other profile is LightRAG's, whatever storages it
+    writes -- they differ in which storages the *engine* fills, not in how the
+    document is indexed.
+    """
+    return "none" if profile == PROFILE_ARCHIVE else "lightrag-graph"
+
+
+def _index_request(doc_id: str, filename: str, chunks, text: str, manifest: dict,
+                   targets: Targets, snapshot: RunSettings) -> IndexRequest:
+    return IndexRequest(
+        doc_id=doc_id, filename=filename,
+        chunks=[chunk.content for chunk in chunks], text=text,
+        manifest=manifest, targets=targets, run=snapshot,
+        provenance=[{"page": getattr(chunk, "page", None),
+                     "section": getattr(chunk, "section", None)}
+                    for chunk in chunks])
+
+
 def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
-                    plan: IngestPlan, progress=None) -> dict:
+                    plan: IngestPlan, strategy: str | None = None,
+                    snapshot: RunSettings | None = None,
+                    progress=None) -> dict:
     """Write one staged document to the selected stores.
 
     Raises after recording the failure on the job item, so a batch can carry on
     with the next document.
     """
-    from rag_workbench.services import lightrag_engine, lightrag_ingest
+    from rag_workbench import strategies
+
+    # One snapshot for the whole document; `None` means "take one now", which is
+    # what an older caller passes.
+    snapshot = resolve(snapshot)
+    # Idempotent: the app registers at startup, but a direct caller (a test, a
+    # script, a worker process) would otherwise see an empty registry.
+    strategies.register_builtin()
+    chosen = strategy or strategy_for(plan.profile)
+    # Looked up *before* the first write: a typo must not archive half a document
+    # and then discover the strategy does not exist.
+    registered = (None if chosen == "none" else strategies.get(chosen))
 
     def step(key: str, status: str, message: str = "") -> None:
         record_job_step(job_id, key, status, message, doc_id)
@@ -172,7 +208,8 @@ def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
     step("staging", "completed", f"已读取 {len(chunks)} 片切分结果")
 
     try:
-        return _write_targets(job_id, doc_id, chunks, text, manifest, targets, plan, step)
+        return _write_targets(job_id, doc_id, chunks, text, manifest, targets,
+                              plan, step, registered, snapshot)
     except Exception as exc:
         # Every failing step records its own message, but the *item* is what the
         # job summary counts as failed; leaving it `running` made a failed
@@ -182,72 +219,83 @@ def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
         raise
 
 
+def _archive_step(doc_id: str, chunks, manifest: dict, targets: Targets,
+                  step) -> None:
+    """The MinIO half, shared by every profile that writes it."""
+    if targets.minio:
+        _archive(doc_id, chunks, manifest, targets, step)
+    else:
+        step("minio", "skipped", "未选择 MinIO，切分结果仅保留在本地暂存区")
+
+
 def _write_targets(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
-                   targets: Targets, plan: IngestPlan, step) -> dict:
-    """The profile-dependent write itself; `ingest_document` owns the failure."""
-    from rag_workbench.services import lightrag_ingest
+                   targets: Targets, plan: IngestPlan, step,
+                   strategy=None, snapshot: RunSettings | None = None) -> dict:
+    """Run the chosen strategy; `ingest_document` owns the failure."""
+    snapshot = resolve(snapshot)
 
     if plan.profile == PROFILE_ARCHIVE:
-        _archive(doc_id, chunks, manifest, targets, step)
+        # `Targets.minio` is true for this profile by construction (`plan()`
+        # rejects an empty selection), so the archive is the whole job.
+        _archive_step(doc_id, chunks, manifest, targets, step)
         _mark_ready(doc_id, plan, targets, chunks, indexed=False)
         update_job_item(job_id, doc_id, status="completed", done=len(chunks),
                         message="已归档（未建立索引）")
         return {"doc_id": doc_id, "status": "ready", "indexed": False,
                 "chunks": len(chunks), "profile": plan.profile}
 
-    if targets.minio:
-        _archive(doc_id, chunks, manifest, targets, step)
-    else:
-        step("minio", "skipped", "未选择 MinIO，切分结果仅保留在本地暂存区")
+    _archive_step(doc_id, chunks, manifest, targets, step)
+    if strategy is not None:
+        return _run_strategy(job_id, doc_id, chunks, text, manifest, targets,
+                             plan, step, strategy, snapshot)
 
-    step("milvus", "processing" if plan.targets.milvus else "skipped",
-         "正在写入 LightRAG 向量" if plan.targets.milvus else "未写入 Milvus")
-    if plan.targets.neo4j:
-        step("neo4j", "processing", "正在抽取实体与关系")
-    else:
-        step("neo4j", "skipped", "未写入 Neo4j")
 
-    engine = get_pool().acquire(
-        profile=plan.profile,
-        milvus_database=targets.resolved_milvus_database,
-        neo4j_database=targets.resolved_neo4j_database,
-        workspace=targets.resolved_workspace)
+def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
+                  targets: Targets, plan: IngestPlan, step, strategy,
+                  snapshot: RunSettings) -> dict:
+    """Hand one document to a strategy and record what it reports.
+
+    The strategy writes the index and knows nothing about jobs or the documents
+    table; the steps that describe the write live here, next to the accounting.
+    """
+    request = _index_request(doc_id, manifest.get("filename") or doc_id, chunks,
+                             text, manifest, targets, snapshot)
+    request = replace(request, profile=plan.profile, skip_kg=plan.skip_kg)
     try:
-        lightrag_ingest.require_lightrag()
-        result = lightrag_ingest.index_document_lightrag(
-            doc_id, manifest.get("filename") or doc_id,
-            {"markdown": text, "pages": []},
-            chunk_token_size=int(manifest.get("chunk_size")
-                                 or runtime_settings.chunk_token_size()),
-            chunk_overlap_token_size=int(manifest.get("chunk_overlap") or 0),
-            skip_kg=plan.skip_kg,
-            engine=engine,
-            prechunked=[chunk.content for chunk in chunks]
-                       if manifest.get("chunker") == "llm_semantic" else None,
-            progress=lambda key, message: step(key, "processing", message))
+        result = strategy.index(
+            request, progress=lambda key, message: step(key, "processing", message))
     except Exception as exc:
-        # Mark the step that was in flight; the item and the job summary are
-        # `ingest_document`'s job, so the accounting stays in one place.
-        step("lightrag", "failed", str(exc)[:300])
+        step(strategy_step_key(strategy), "failed", str(exc)[:300])
         raise
 
-    # The progress callback only ever says `processing`; without this the
-    # LightRAG step spins forever in a job the summary already calls completed.
-    step("lightrag", "completed",
-         "LightRAG 向量已写入" if plan.skip_kg else "LightRAG 图谱与向量已写入")
+    # The progress callback only ever says `processing`; without this the step
+    # spins forever in a job the summary already calls completed. The labels
+    # belong to the LightRAG strategy -- the native one writes a collection, not
+    # a graph, and its own strategy already reported `persist`.
+    if getattr(strategy, "engine", "") == "lightrag":
+        step("lightrag", "completed",
+             "已写入 LightRAG 向量" if plan.skip_kg else "已写入 LightRAG 图谱与向量")
+        if plan.targets.milvus:
+            step("milvus", "completed", f"已写入 {result.chunks} 个向量片段")
+        if plan.targets.neo4j:
+            step("neo4j", "completed", "实体与关系已写入图谱")
 
-    if plan.targets.milvus:
-        step("milvus", "completed", f"已写入 {result.get('chunks', 0)} 个向量片段")
-    if plan.targets.neo4j:
-        step("neo4j", "completed", "实体与关系已写入图谱")
-
-    _mark_ready(doc_id, plan, targets, chunks, indexed=True,
-                collection=result.get("collection", ""))
+    _mark_ready(doc_id, plan, targets, chunks, indexed=result.indexed,
+                collection=result.collection)
     update_job_item(job_id, doc_id, status="completed", done=len(chunks),
-                    message=f"已写入 {result.get('chunks', 0)} 个片段")
-    return {"doc_id": doc_id, "status": "ready", "indexed": True,
-            "chunks": int(result.get("chunks") or 0), "profile": plan.profile,
-            "collection": result.get("collection", "")}
+                    message=f"已写入 {result.chunks} 个片段")
+    return {"doc_id": doc_id, "status": "ready", "indexed": result.indexed,
+            "chunks": result.chunks, "profile": plan.profile,
+            "collection": result.collection}
+
+
+def strategy_step_key(strategy) -> str:
+    """The step row a strategy's progress belongs to.
+
+    LightRAG has its own step; the native collection reuses `persist`, which is
+    where its write already reported.
+    """
+    return "lightrag" if getattr(strategy, "engine", "") == "lightrag" else "persist"
 
 
 def delete_document(doc_id: str, *, profile: str = "", milvus_database: str = "",

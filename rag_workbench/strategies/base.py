@@ -14,7 +14,7 @@ have several strategies.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 
 from rag_workbench.shared.settings import RunSettings
 
@@ -33,8 +33,15 @@ class IndexRequest:
     chunks: list[str]
     text: str
     manifest: dict
-    targets: dict
+    # `services.ingest.Targets` -- typed loosely because this module sits below
+    # both planes and must not import either one.
+    targets: Any
     run: RunSettings
+    # The resolved ingest profile and whether the graph is written. A strategy
+    # needs them to configure its storages; the dispatcher knows them first.
+    profile: str = "full"
+    skip_kg: bool = False
+    provenance: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

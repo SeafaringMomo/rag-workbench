@@ -52,10 +52,25 @@ def names() -> list[str]:
 
 
 def unregister(name: str) -> None:
-    """Drop a registration (tests only; the app registers at import)."""
+    """Drop a registration (tests only; the app registers at startup)."""
     with _lock:
         _strategies.pop(name, None)
 
 
+def register_builtin() -> None:
+    """Register the strategies this build ships.
+
+    Called from the app's startup, not at import: a package that registered on
+    import would make the registry's contents depend on which module happened to
+    be imported first, and a test could observe a half-populated registry.
+    Idempotent.
+    """
+    from rag_workbench.strategies.char_chunk import CharChunkStrategy
+    from rag_workbench.strategies.lightrag_graph import LightRAGGraphStrategy
+
+    for strategy in (CharChunkStrategy(), LightRAGGraphStrategy()):
+        register(strategy)
+
+
 __all__ = ["IndexRequest", "IndexResult", "IndexStrategy", "get", "names",
-           "register", "unregister"]
+           "register", "register_builtin", "unregister"]

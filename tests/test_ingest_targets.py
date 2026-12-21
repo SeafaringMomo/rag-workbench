@@ -373,7 +373,9 @@ def test_a_failed_lightrag_write_marks_the_lightrag_step_failed(
         def acquire(self, **_kwargs):
             return object()
 
-    monkeypatch.setattr(ingest, "get_pool", lambda: FakePool())
+    from rag_workbench.strategies import lightrag_graph
+    monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
+
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
     from rag_workbench.services import lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
@@ -401,11 +403,13 @@ def test_a_successful_lightrag_write_completes_every_step(
         def acquire(self, **_kwargs):
             return object()
 
+    from rag_workbench.strategies import lightrag_graph
+    monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
+
     def fake_index(_doc_id, _name, _doc, **kwargs):
         kwargs["progress"]("lightrag", "正在通过 LightRAG 抽取实体与关系")
         return {"chunks": 1}
 
-    monkeypatch.setattr(ingest, "get_pool", lambda: FakePool())
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
     monkeypatch.setattr(ingest, "_mark_ready", lambda *a, **k: None)
     from rag_workbench.services import lightrag_ingest
@@ -492,3 +496,69 @@ def test_the_cache_key_is_the_namespace() -> None:
 
     assert cache.key(milvus_database="db", neo4j_database="neo4j",
                      workspace="ws") == ("db", "neo4j", "ws")
+
+
+# ------------------------------------------------------ strategy dispatch
+def test_the_dispatcher_runs_a_registered_strategy_without_changes(
+        monkeypatch, tmp_path) -> None:
+    """Registering a strategy is the whole extension mechanism.
+
+    The dispatcher must not know the name `probe`: it looks the strategy up,
+    hands it one request, and records what came back.
+    """
+    from rag_workbench import strategies
+    from rag_workbench.strategies.base import IndexResult
+
+    _stub_document(monkeypatch, tmp_path)
+    items: list[dict] = []
+    monkeypatch.setattr(ingest, "update_job_item",
+                        lambda job_id, doc_id, **kw: items.append(kw))
+    monkeypatch.setattr(ingest, "record_job_step", lambda *a, **k: None)
+
+    seen: dict = {}
+
+    class Probe:
+        name = "probe"
+        engine = "native"
+
+        def index(self, request, progress=None):
+            seen["request"] = request
+            return IndexResult(doc_id=request.doc_id, indexed=True, chunks=1,
+                               profile="archive")
+
+    strategies.register(Probe())
+    try:
+        # A non-archive profile: `archive` writes no index and therefore runs no
+        # strategy, so it could not prove dispatch.
+        plan = ingest.plan(minio=True, milvus=True, neo4j=False)
+        result = ingest.ingest_document(job_id="j1", doc_id="d1",
+                                        targets=plan.targets, plan=plan,
+                                        strategy="probe")
+    finally:
+        strategies.unregister("probe")
+
+    assert seen["request"].doc_id == "d1"
+    assert seen["request"].chunks == ["正文"]
+    assert result["indexed"] is True
+    assert result["chunks"] == 1
+    assert items[-1]["status"] == "completed"
+
+
+def test_an_unknown_strategy_name_is_refused(monkeypatch, tmp_path) -> None:
+    """A typo must fail the item, not silently index by profile."""
+    _stub_document(monkeypatch, tmp_path)
+    monkeypatch.setattr(ingest, "update_job_item", lambda *a, **k: None)
+    monkeypatch.setattr(ingest, "record_job_step", lambda *a, **k: None)
+    plan = ingest.plan(minio=True, milvus=True, neo4j=False)
+
+    with pytest.raises(KeyError, match="no such strategy"):
+        ingest.ingest_document(job_id="j1", doc_id="d1", targets=plan.targets,
+                               plan=plan, strategy="typo")
+
+
+def test_the_default_strategy_is_chosen_from_the_profile() -> None:
+    """Without a name, the profile picks the strategy that owns it."""
+    assert ingest.strategy_for(ingest.PROFILE_ARCHIVE) == "none"
+    assert ingest.strategy_for(ingest.PROFILE_FULL) == "lightrag-graph"
+    assert ingest.strategy_for(ingest.PROFILE_VECTORS) == "lightrag-graph"
+    assert ingest.strategy_for(ingest.PROFILE_GRAPH) == "lightrag-graph"

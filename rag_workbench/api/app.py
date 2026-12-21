@@ -29,6 +29,9 @@ APP_VERSION = runtime.APP_VERSION
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from rag_workbench import strategies
+
+    strategies.register_builtin()
     runtime.startup()
     yield
     runtime.shutdown()
