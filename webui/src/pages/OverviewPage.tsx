@@ -8,7 +8,7 @@ import {
   checkHealth, fetchConfig, fetchHealth, fetchJobsWithAvailability,
   fetchUsage, saveModelSelection,
 } from '../api/endpoints'
-import type { HealthReport } from '../api/types'
+import type { HealthReport, ServiceHealth } from '../api/types'
 import { useAppStore } from '../store'
 import { Badge, Card, Empty, formatTime } from '../components/ui'
 import { ServiceNotice } from '../components/ServiceNotice'
@@ -239,9 +239,7 @@ function HealthTable({ report }: { report: HealthReport }) {
     <div className="stack" style={{ gap: 10 }}>
       <div className="row row--wrap">
         {report.services.map(service => (
-          <StatusPill key={service.name} name={service.name}
-                      ok={service.status === 'connected'}
-                      detail={service.error} />
+          <StatusPill key={service.name} service={service} />
         ))}
       </div>
       {report.models.length > 0 && (
@@ -279,10 +277,23 @@ function HealthTable({ report }: { report: HealthReport }) {
   )
 }
 
-function StatusPill({ name, ok, detail }: { name: string; ok: boolean; detail?: string }) {
+/**
+ * One service. `local` means the plane runs in this process: nothing was
+ * probed, so it is neither available nor unavailable — calling it either
+ * would be a claim about a service that does not exist.
+ */
+function StatusPill({ service }: { service: ServiceHealth }) {
+  if (service.status === 'local') {
+    return (
+      <span className="step" title="本进程内运行">
+        <Badge>本进程</Badge> {service.name}
+      </span>
+    )
+  }
+  const ok = service.status === 'connected'
   return (
-    <span className="step" title={detail}>
-      <Badge tone={ok ? 'ok' : 'danger'}>{ok ? '可用' : '不可用'}</Badge> {name}
+    <span className="step" title={service.error}>
+      <Badge tone={ok ? 'ok' : 'danger'}>{ok ? '可用' : '不可用'}</Badge> {service.name}
     </span>
   )
 }

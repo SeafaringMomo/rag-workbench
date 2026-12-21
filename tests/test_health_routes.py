@@ -78,6 +78,8 @@ def test_service_health_names_both_planes(monkeypatch) -> None:
                 raise ServiceError("rag-split unreachable", service="rag-split")
             return {"status": "ok"}
 
+    monkeypatch.setattr(system, "split_is_remote", lambda: True)
+    monkeypatch.setattr(system, "ingest_is_remote", lambda: True)
     split = FakeClient(down=True)
     ingest = FakeClient(down=False)
     monkeypatch.setattr(system, "split_client", lambda: split)
@@ -115,9 +117,66 @@ def test_the_service_probe_does_not_inherit_the_ingest_timeout(monkeypatch) -> N
         def request(self, method, path, **kwargs):
             return {}
 
+    monkeypatch.setattr(system, "split_is_remote", lambda: True)
+    monkeypatch.setattr(system, "ingest_is_remote", lambda: True)
     monkeypatch.setattr(system, "split_client", lambda: FakeClient())
     monkeypatch.setattr(system, "ingest_client", lambda: FakeClient())
 
     asyncio.run(system.service_health())
 
-    assert seen and all(value <= 5 for value in seen)
+    assert seen
+    for value in seen:
+        # A whole Timeout (see the connect-bound test below) with a short read.
+        assert value.read is not None and value.read <= 5
+
+
+def test_a_local_plane_is_not_probed(monkeypatch) -> None:
+    """Local mode runs the plane here: no service exists, so nothing is asked."""
+    from rag_workbench.api.routes import system
+
+    monkeypatch.setattr(system, "split_is_remote", lambda: False)
+    monkeypatch.setattr(system, "ingest_is_remote", lambda: False)
+    monkeypatch.setattr(system, "split_client", lambda: _fail("split must not be probed"))
+    monkeypatch.setattr(system, "ingest_client", lambda: _fail("ingest must not be probed"))
+
+    rows = asyncio.run(system._service_rows())
+
+    assert rows == [{"name": "切分服务", "status": "local"},
+                    {"name": "入库服务", "status": "local"}]
+
+
+def test_the_remote_probe_bounds_connect_as_well_as_read(monkeypatch) -> None:
+    """`ServiceClient` defaults connect to 15s; a whole `Timeout` must replace it.
+
+    Setting only the float leaves connect at 15, and a black-holed address
+    holds the health route (and `_probe_lock`) for that long.
+    """
+    import httpx
+
+    from rag_workbench.api.routes import system
+
+    assigned: list[object] = []
+
+    class FakeClient:
+        def __init__(self):
+            self.timeout = None
+
+        def request(self, method, path, **kwargs):
+            assigned.append(self.timeout)
+            return {}
+
+    monkeypatch.setattr(system, "split_is_remote", lambda: True)
+    monkeypatch.setattr(system, "ingest_is_remote", lambda: True)
+    monkeypatch.setattr(system, "split_client", FakeClient)
+    monkeypatch.setattr(system, "ingest_client", FakeClient)
+
+    asyncio.run(system._service_rows())
+
+    assert len(assigned) == 2
+    for value in assigned:
+        assert isinstance(value, httpx.Timeout), f"expected a whole Timeout, got {value!r}"
+        assert value.connect is not None and value.connect <= system.SERVICE_PROBE_TIMEOUT
+
+
+def _fail(message: str):
+    raise AssertionError(message)

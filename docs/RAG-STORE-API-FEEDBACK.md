@@ -370,8 +370,11 @@ OpenAPI 的 `/v1/audit` 只有 `limit`/`status`/`tool`/`server`/`since`，没有
 `docs/SPLIT-INGEST-SERVICES.md` §10.6 的审计链要求「rag-store 审计表可按
 `doc_id` 过滤到某次入库的全部请求」。实测两方面都不成立：
 
-1. 适配器虽已按计划携带 `X-Rag-Doc-Id` / `X-Rag-Job-Id` / `X-Rag-Trace`，
-   但网关不回显、也不按它索引；
+1. 自包含客户端（`LightRAG/lightrag/kg/rest_store_client.py`）支持把
+   `X-Rag-Doc-Id` / `X-Rag-Job-Id` / `X-Rag-Trace` 附在请求上，但适配器本身
+   尚未实施（上文「workbench 侧的处理」）；即便实施，网关也不回显、不按它索引。
+   核验方式：`GET /v1/openapi.json` 的审计条目字段与 `/v1/audit` 的参数列表
+   都不含文档标识；按 `doc_id` 过滤在网关侧没有承载点。
 2. 读取审计需要 `rag:admin`，而 workbench 的凭据只有 `rag:read rag:write`。
 
 workbench 不会为此申请 `rag:admin`（那是跨调用方读取审计的能力，超出单用户

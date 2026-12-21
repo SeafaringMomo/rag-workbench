@@ -18,7 +18,7 @@ plus build artifacts.
 
 ## Local additions
 
-Two things in this tree are ours, not upstream's, and a re-sync must keep them:
+One file in this tree is ours, not upstream's, and a re-sync must keep it:
 
 - `lightrag/kg/rest_store_client.py` — a self-contained `httpx` client for
   rag-store's `/v1` (TLS trust anchor, one refresh-and-retry on a rejected

@@ -41,7 +41,8 @@ export function ServiceNotice({ unavailable, action }: {
   )
 }
 
-const TERMINAL = new Set(['completed', 'partial', 'failed'])
+// Must match the backend's JOB_TERMINAL (core/usage_store.py).
+const TERMINAL = new Set(['completed', 'partial', 'failed', 'cancelled'])
 
 /**
  * Refresh the usage views when a run finishes.

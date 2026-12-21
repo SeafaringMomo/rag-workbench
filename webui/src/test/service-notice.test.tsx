@@ -136,6 +136,30 @@ describe('IngestPage', () => {
 })
 
 describe('OverviewPage', () => {
+  it('renders a plane that runs in-process without calling it unavailable', async () => {
+    stubFetch(url => {
+      if (url.startsWith('/api/health')) {
+        return json({ models: [], services: [
+          { name: '切分服务', status: 'local' },
+          { name: '入库服务', status: 'error', error: 'unreachable' },
+        ] })
+      }
+      if (url.startsWith('/api/jobs')) return json([])
+      if (url.startsWith('/api/usage')) {
+        return json({ calls: 0, successes: 0, input_tokens: 0, output_tokens: 0,
+                      total_tokens: 0, models: [], domains: {}, recent: [] })
+      }
+      return json(CONFIG)
+    })
+
+    renderPage(<OverviewPage />)
+
+    // Local is neither "可用" nor "不可用": nothing was probed.
+    const row = await screen.findByTitle('本进程内运行')
+    expect(row).toHaveTextContent('本进程')
+    expect(screen.getByText('不可用')).toBeInTheDocument()  // the one real failure
+  })
+
   it('shows which services are missing from the recent-job list', async () => {
     stubFetch(url => {
       if (url.startsWith('/api/jobs')) {

@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import httpx
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -17,6 +19,7 @@ from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
 from rag_workbench.core.usage_store import get_setting, set_settings
 from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_workbench.proxy.dispatch import ingest_is_remote, split_is_remote
 
 # A liveness probe must not inherit `SERVICE_CALL_TIMEOUT` (30 minutes for an
 # ingest). It is a loopback `healthz` call; three seconds is already generous.
@@ -163,14 +166,26 @@ async def _service_rows() -> list[dict]:
     one of them is true.
     """
     return list(await asyncio.gather(
-        _service_row("切分服务", split_client),
-        _service_row("入库服务", ingest_client)))
+        _service_row("切分服务", split_client, split_is_remote),
+        _service_row("入库服务", ingest_client, ingest_is_remote)))
 
 
-async def _service_row(name: str, make_client) -> dict:
+async def _service_row(name: str, make_client, is_remote) -> dict:
+    """`local` where the plane runs here: no service exists, so none is missing.
+
+    The status is not `connected` on purpose. Nothing was probed, and calling
+    it connected would claim a service that does not exist; `local` tells the
+    page to show the plane without a verdict.
+    """
+    if not is_remote():
+        return {"name": name, "status": "local"}
+
     def probe() -> None:
         client = make_client()
-        client.timeout = SERVICE_PROBE_TIMEOUT
+        # A whole Timeout, not the float: `ServiceClient` keeps `connect=15`
+        # when only the float is replaced, and a black-holed address would
+        # then hold this route (and `_probe_lock`) for fifteen seconds.
+        client.timeout = httpx.Timeout(SERVICE_PROBE_TIMEOUT)
         client.request("GET", "/v1/healthz")
 
     try:

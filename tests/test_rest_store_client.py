@@ -8,10 +8,15 @@ import pytest
 
 
 def test_the_adapter_tree_imports_no_platform_code() -> None:
-    """A vendored tree that imported rag_workbench could not ship as a wheel."""
-    root = pathlib.Path("LightRAG/lightrag/kg")
-    hits = [str(p) for p in root.glob("rest_store_*.py")
-            if "rag_workbench" in p.read_text()]
+    """A vendored tree that imported rag_workbench could not ship as a wheel.
+
+    Anchored at this file, not the process cwd: run from anywhere else a
+    relative glob matches nothing and the guard would pass without looking.
+    """
+    root = pathlib.Path(__file__).resolve().parents[1] / "LightRAG" / "lightrag" / "kg"
+    sources = sorted(root.glob("rest_store_*.py"))
+    assert sources, f"no adapter files found under {root}"
+    hits = [str(p) for p in sources if "rag_workbench" in p.read_text()]
     assert hits == []
 
 
@@ -120,3 +125,58 @@ def test_a_ca_path_becomes_a_verify_context(tmp_path) -> None:
         # The file does not exist, so building the context must fail loudly
         # rather than silently trusting every certificate.
         client._http()
+
+
+def test_per_request_headers_reach_the_wire() -> None:
+    """The audit header is per call for an adapter that knows the document then.
+
+    Accepting `headers=` and dropping it would lose audit attribution silently,
+    which is worse than not offering the parameter.
+    """
+    from lightrag.kg.rest_store_client import HEADER_DOC_ID, RestStoreClient
+
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.headers.get(HEADER_DOC_ID, ""))
+        return httpx.Response(200, json={})
+
+    client = RestStoreClient(base_url="https://store.test:8765",
+                             token_provider=lambda: "t",
+                             transport=httpx.MockTransport(handler))
+    client.put("/v1/vector/collections/c/documents/d1/chunks", json={},
+               headers={HEADER_DOC_ID: "doc-9"})
+
+    assert seen == ["doc-9"]
+
+
+def test_the_retry_uses_the_token_refresh_returns() -> None:
+    """The documented contract is "retry with its answer", not "call it and hope".
+
+    A caller that returns a new token without mutating its provider is within
+    the contract; discarding the return value sends the stale bearer twice.
+    """
+    from lightrag.kg.rest_store_client import RestStoreClient, RestStoreError
+
+    tokens: list[str] = []
+
+    def handler(request):
+        tokens.append(request.headers["authorization"])
+        if len(tokens) == 1:
+            return httpx.Response(401, json={"error": "invalid_token"})
+        return httpx.Response(200, json={"ok": True})
+
+    client = RestStoreClient(base_url="https://store.test:8765",
+                             token_provider=lambda: "stale",
+                             refresh=lambda: "fresh-returned",
+                             transport=httpx.MockTransport(handler))
+
+    assert client.get("/v1/health") == {"ok": True}
+    assert tokens == ["Bearer stale", "Bearer fresh-returned"]
+
+
+def test_an_empty_ca_path_does_not_disable_verification() -> None:
+    """`RAG_STORE_CA_CERT=` ships empty; that must mean "default trust", not "none"."""
+    from lightrag.kg.rest_store_client import ssl_verify
+
+    assert ssl_verify("") is not False

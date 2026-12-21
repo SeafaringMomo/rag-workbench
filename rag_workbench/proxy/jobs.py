@@ -18,6 +18,7 @@ import logging
 
 from rag_workbench.core.usage_store import get_job, list_jobs
 from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_workbench.proxy.dispatch import ingest_is_remote, split_is_remote
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +44,28 @@ def _fetch_control(kind: str | None, limit: int) -> list[dict]:
     return list_jobs(kind=kind, limit=limit)
 
 
+def _sources() -> tuple[tuple[str, object], ...]:
+    """The ledgers to merge, decided by where each plane runs.
+
+    A plane in `local` mode writes its jobs to this process's ledger, so there
+    is no service to ask and none to miss. Asking anyway would mark the page's
+    history incomplete on a deployment where nothing is missing — the default
+    one. `reconcile.py` makes the same distinction before it asks a service
+    about a stuck document.
+    """
+    sources: list[tuple[str, object]] = []
+    if split_is_remote():
+        sources.append(("split", _fetch_split))
+    if ingest_is_remote():
+        sources.append(("ingest", _fetch_ingest))
+    sources.append(("control", _fetch_control))
+    return tuple(sources)
+
+
 def aggregate(kind: str | None, limit: int) -> dict:
     """The three lists, newest first, plus which services did not answer."""
     limit = max(1, min(int(limit), 200))
-    sources = (("split", _fetch_split), ("ingest", _fetch_ingest),
-               ("control", _fetch_control))
+    sources = _sources()
     jobs: list[dict] = []
     unavailable: list[str] = []
     for name, fetch in sources:

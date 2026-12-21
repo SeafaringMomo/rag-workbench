@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, del, download, filenameFrom, get, post, postForm } from '../api/client'
+import {
+  ApiError, del, download, filenameFrom, get, getWithHeaders, post, postForm,
+} from '../api/client'
 
 /** The client is the one place error handling happens, so it is pinned here. */
 
@@ -25,6 +27,19 @@ describe('request', () => {
     mockFetch({})
 
     await expect(get('/api/x')).resolves.toEqual({ ok: true })
+  })
+
+  it('returns the body and the headers together', async () => {
+    // `/api/jobs` names a service that did not answer in a header while its
+    // body stays a list, so this boundary has to hand both back.
+    mockFetch({
+      headers: new Headers({ 'X-Unavailable-Services': 'split' }),
+    })
+
+    const { body, headers } = await getWithHeaders<{ ok: boolean }>('/api/x')
+
+    expect(body).toEqual({ ok: true })
+    expect(headers.get('X-Unavailable-Services')).toBe('split')
   })
 
   it('sends a JSON content type for an object body', async () => {

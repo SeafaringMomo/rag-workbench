@@ -51,12 +51,19 @@ class RestStoreError(RuntimeError):
 
 
 def ssl_verify(verify: str | bool | ssl.SSLContext):
-    """A CA path becomes a context; httpx deprecated passing the path itself."""
+    """A CA path becomes a context; httpx deprecated passing the path itself.
+
+    An empty string is the deployed default (`RAG_STORE_CA_CERT=`), and it must
+    mean "trust the usual roots", never "verify nothing". Disabling
+    verification is a choice a caller makes by passing `False` explicitly.
+    """
     if isinstance(verify, ssl.SSLContext):
         return verify
-    if not verify:
+    if verify is False or verify is None:
         return False
     if verify is True:
+        return True
+    if not str(verify).strip():
         return True
     return ssl.create_default_context(cafile=str(verify))
 
@@ -92,9 +99,19 @@ class RestStoreClient:
         return httpx.Client(base_url=self._base_url, verify=self._verify,
                             timeout=self._timeout, transport=self._transport)
 
-    def _headers(self) -> dict[str, str]:
-        headers = {"Authorization": f"Bearer {self._token_provider()}"}
+    def _headers(self, token: str | None = None,
+                 extra: dict | None = None) -> dict[str, str]:
+        """Bearer plus audit headers, overridable per request.
+
+        `token` lets the one retry carry the token `refresh` returned without
+        the provider having to have been mutated. `extra` is where a caller
+        names the document or job for THIS request; audit headers given at
+        construction still apply to every call.
+        """
+        headers = {"Authorization": f"Bearer {token or self._token_provider()}"}
         headers.update({k: v for k, v in self._audit_headers.items() if v})
+        if extra:
+            headers.update({k: v for k, v in extra.items() if v is not None})
         return headers
 
     # ---------------------------------------------------------------- public
@@ -113,23 +130,26 @@ class RestStoreClient:
     def request(self, method: str, path: str, *, json: dict | None = None,
                 params: dict | None = None,
                 headers: dict | None = None) -> dict:
+        token: str | None = None
         for attempt in (1, 2):
             with self._http() as client:
                 response = client.request(method, path, json=json, params=params,
-                                          headers=self._headers())
+                                          headers=self._headers(token, headers))
             if response.status_code == 401 and attempt == 1 and self._refresh:
-                # The caller's refresh returns the token to use next; a raise
+                # The caller's refresh returns the token to use next, and the
+                # retry carries exactly that value: a refresh that works by
+                # itself (no provider mutation) is within the contract. A raise
                 # from it means re-authorization is needed, which is not an
                 # outage and must reach the caller as itself.
-                self._refresh()
+                token = self._refresh() or None
                 continue
-            return self._decode(response, path, headers)
-        raise RestStoreError(401, "authentication failed after refresh", path=path)
+            return self._decode(response, path)
+        raise RestStoreError(401, "authentication failed after refresh",  # pragma: no cover
+                             path=path)
 
     # ------------------------------------------------------------- internal
     @staticmethod
-    def _decode(response: httpx.Response, path: str,
-                headers: dict | None = None) -> dict:
+    def _decode(response: httpx.Response, path: str) -> dict:
         if response.status_code >= 400:
             error, message, detail = "", response.text, None
             try:

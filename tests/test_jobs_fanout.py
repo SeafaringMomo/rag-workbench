@@ -23,6 +23,18 @@ def client(tmp_path, monkeypatch):
         yield test_client
 
 
+@pytest.fixture(autouse=True)
+def both_planes_remote(monkeypatch):
+    """The fan-out tests here are about calling services, so both are remote.
+
+    A plane in `local` mode is not asked at all (its jobs are in this
+    process's ledger); `test_a_plane_that_runs_in_this_process_is_not_asked`
+    and `test_a_remote_plane_is_asked` override this deliberately.
+    """
+    monkeypatch.setattr(fanout, "split_is_remote", lambda: True)
+    monkeypatch.setattr(fanout, "ingest_is_remote", lambda: True)
+
+
 def test_one_service_down_still_returns_the_others(monkeypatch) -> None:
     monkeypatch.setattr(fanout, "_fetch_split",
                         lambda kind, limit: (_ for _ in ()).throw(
@@ -147,3 +159,38 @@ def test_the_route_reports_an_outage_in_a_header(client, monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json() == []
     assert response.headers["X-Unavailable-Services"] == "split"
+
+
+def test_a_plane_that_runs_in_this_process_is_not_asked(monkeypatch) -> None:
+    """Local mode runs the plane here: no service exists to call or to miss.
+
+    With the shipped `.env` neither mode switch is set, so both planes run
+    inside the control process. Probing 8101/8102 anyway would mark every
+    page's history incomplete and paint both health rows red while nothing is
+    actually missing.
+    """
+    monkeypatch.setattr(fanout, "split_is_remote", lambda: False)
+    monkeypatch.setattr(fanout, "ingest_is_remote", lambda: False)
+    called: list[str] = []
+    monkeypatch.setattr(fanout, "_fetch_split", lambda kind, limit: called.append("split") or [])
+    monkeypatch.setattr(fanout, "_fetch_ingest", lambda kind, limit: called.append("ingest") or [])
+    monkeypatch.setattr(fanout, "_fetch_control", lambda kind, limit: [{"id": "sp_1"}])
+
+    result = fanout.aggregate(None, 10)
+
+    assert called == []
+    assert result["unavailable"] == []
+    assert [job["id"] for job in result["jobs"]] == ["sp_1"]
+
+
+def test_a_remote_plane_is_asked(monkeypatch) -> None:
+    monkeypatch.setattr(fanout, "split_is_remote", lambda: True)
+    monkeypatch.setattr(fanout, "ingest_is_remote", lambda: False)
+    called: list[str] = []
+    monkeypatch.setattr(fanout, "_fetch_split", lambda kind, limit: called.append("split") or [])
+    monkeypatch.setattr(fanout, "_fetch_ingest", lambda kind, limit: called.append("ingest") or [])
+    monkeypatch.setattr(fanout, "_fetch_control", lambda kind, limit: [])
+
+    fanout.aggregate(None, 10)
+
+    assert called == ["split"]
