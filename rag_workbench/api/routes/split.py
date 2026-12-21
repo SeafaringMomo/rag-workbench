@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field
 from rag_workbench.api import runtime
 from rag_workbench.api.routes.conversions import zip_headers
 from rag_workbench.config import settings
+from rag_workbench.proxy import jobs as jobs_proxy
+from rag_workbench.proxy.client import ServiceError
 from rag_workbench.shared.settings import RunSettings
 from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
                                         list_jobs, update_job)
@@ -50,14 +52,28 @@ async def split_jobs(limit: int = 30):
 
 
 @router.get("/api/jobs")
-async def all_jobs(kind: str | None = None, limit: int = 30):
-    """Jobs of every kind; the settings and overview pages read this."""
-    return list_jobs(kind=kind, limit=max(1, min(limit, 200)))
+async def all_jobs(response: Response, kind: str | None = None, limit: int = 30):
+    """Jobs of every kind, merged from this process and the two services.
+
+    The body stays a plain list -- the overview page renders it directly, and
+    the shape is pinned by `test_web_ui.py`. Which services did not answer
+    travels in `X-Unavailable-Services`: a header keeps one service's outage from
+    turning the page into an error, without a breaking change to the list.
+    """
+    merged = await jobs_proxy.aggregate_async(kind, limit)
+    if merged["unavailable"]:
+        response.headers["X-Unavailable-Services"] = ",".join(merged["unavailable"])
+    return merged["jobs"]
 
 
 @router.get("/api/jobs/{job_id}")
 async def job_detail(job_id: str):
-    job = get_job(job_id)
+    try:
+        job = jobs_proxy.fetch_job(job_id)
+    except ServiceError as exc:
+        # The ledger that owns this id is down; the id is well-formed, so an
+        # empty 404 would claim the job does not exist.
+        raise HTTPException(502, str(exc)) from exc
     if not job:
         raise HTTPException(404, "Job not found")
     return job
