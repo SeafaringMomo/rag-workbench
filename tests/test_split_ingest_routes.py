@@ -397,3 +397,30 @@ def test_a_jobs_usage_is_reported_by_job_id(client) -> None:
 
     assert body["total_tokens"] == 10
     assert body["job_id"] == "job-42"
+
+
+def test_jobs_carry_usage_so_the_list_shows_this_runs_cost(client) -> None:
+    """One grouped query, not one per row: the list already renders a table."""
+    from rag_workbench.core import usage_scope, usage_store
+
+    usage_store.create_job("job-u1", "split", {"chunker": "fixed"})
+    usage_store.create_job("job-u2", "split", {"chunker": "fixed"})
+    with usage_scope.scoped("split", "job-u1"):
+        usage_store.record_usage("m1", "chunking", input_tokens=10, output_tokens=5)
+
+    jobs = {job["id"]: job for job in client.get("/api/jobs?kind=split").json()}
+
+    assert jobs["job-u1"]["usage"] == {"calls": 1, "total_tokens": 15}
+    assert jobs["job-u2"]["usage"] == {"calls": 0, "total_tokens": 0}
+
+
+def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
+    from rag_workbench.core import usage_scope, usage_store
+
+    usage_store.create_job("job-u3", "split", {})
+    with usage_scope.scoped("split", "job-u3"):
+        usage_store.record_usage("m1", "qa", input_tokens=4, output_tokens=6)
+
+    detail = client.get("/api/jobs/job-u3").json()
+
+    assert detail["usage"] == {"calls": 1, "total_tokens": 10}

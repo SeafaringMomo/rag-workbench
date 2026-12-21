@@ -36,6 +36,11 @@ export default function IngestJobList({ jobs, loading, onDelete }: {
                   <Badge tone="accent">{profile || 'ingest'}</Badge>
                   <StatusBadge job={job} />
                   <span>{formatTime(job.created_at)}</span>
+                  {Boolean(job.usage?.total_tokens) && (
+                    <span className="small muted">
+                      {job.usage!.total_tokens.toLocaleString('zh-CN')} tokens
+                    </span>
+                  )}
                 </span>
                 <span className="small muted">{job.message || job.error || ''}</span>
               </div>

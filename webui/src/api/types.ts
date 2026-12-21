@@ -81,6 +81,8 @@ export interface JobStep {
 export interface Job {
   id: string
   kind: JobKind
+  /** Model calls attributed to this job; zeros when it made none. */
+  usage?: { calls: number; total_tokens: number }
   status: JobStatus
   params: Record<string, unknown>
   result: Record<string, unknown>

@@ -492,11 +492,16 @@ def get_job(job_id: str) -> dict | None:
             "SELECT * FROM job_items WHERE job_id=? ORDER BY rowid", (job_id,))]
         steps = [dict(step) for step in db.execute(
             "SELECT * FROM job_steps WHERE job_id=? ORDER BY id", (job_id,))]
+        usage = db.execute(
+            "SELECT COUNT(*) calls, COALESCE(SUM(total_tokens),0) total_tokens"
+            " FROM usage WHERE job_id=?", (job_id,)).fetchone()
     job = dict(row)
     job["params"] = json.loads(job["params"] or "{}")
     job["result"] = json.loads(job["result"] or "{}")
     job["items"] = items
     job["steps"] = steps
+    # Same shape as `list_jobs` gives, so a detail view and a list row agree.
+    job["usage"] = {"calls": usage["calls"], "total_tokens": usage["total_tokens"]}
     return job
 
 
@@ -518,6 +523,17 @@ def list_jobs(kind: str | None = None, limit: int = 30) -> list[dict]:
             job["items"] = [dict(item) for item in db.execute(
                 "SELECT * FROM job_items WHERE job_id=? ORDER BY rowid", (job["id"],))]
             jobs.append(job)
+        # One grouped query rather than one per job: the list page shows a
+        # "this run" column, and asking the ledger per row would be N round
+        # trips for a table that is already rendering.
+        usage = {row["job_id"]: {"calls": row["calls"],
+                                 "total_tokens": row["total_tokens"]}
+                 for row in db.execute(
+                     "SELECT job_id, COUNT(*) calls,"
+                     " COALESCE(SUM(total_tokens),0) total_tokens"
+                     " FROM usage WHERE job_id<>'' GROUP BY job_id")}
+    for job in jobs:
+        job["usage"] = usage.get(job["id"], {"calls": 0, "total_tokens": 0})
     return jobs
 
 

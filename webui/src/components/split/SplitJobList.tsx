@@ -39,6 +39,7 @@ export default function SplitJobList({ jobs, loading, activeDocId, onSelect, onD
             <th>切分方式</th>
             <th>状态</th>
             <th>切片</th>
+            <th className="num">本次 tokens</th>
             <th>时间</th>
             <th />
           </tr>
@@ -74,6 +75,11 @@ export default function SplitJobList({ jobs, loading, activeDocId, onSelect, onD
                   {params.qa_pairs ? (
                     <span className="muted small"> · {params.qa_pairs} 对/片</span>
                   ) : null}
+                </td>
+                <td className="num small">
+                  {job.usage?.total_tokens
+                    ? job.usage.total_tokens.toLocaleString('zh-CN')
+                    : <span className="muted">—</span>}
                 </td>
                 <td className="small muted">{formatTime(job.created_at)}</td>
                 <td>
