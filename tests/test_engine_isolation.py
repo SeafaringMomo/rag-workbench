@@ -336,3 +336,23 @@ def test_the_object_facade_defaults_to_the_configured_bucket(monkeypatch) -> Non
     facade.put_bytes(b"x", "k", "text/plain")
 
     assert seen["bucket"] == settings.minio_bucket
+
+
+def test_the_control_plane_builds_no_lightrag_engine(monkeypatch) -> None:
+    """After the migration only `rag-ingest` owns an engine.
+
+    Building one here would mean this process holds a working directory and a
+    set of storage connections that the service also believes it owns -- the
+    split that `SharedNamespaceBackingConflictError` turns into a failed ingest.
+    """
+    from rag_workbench.services import lightrag_engine
+    from rag_workbench.proxy import dispatch
+
+    def boom(*_a, **_k):
+        raise AssertionError("the control plane must not construct an engine")
+
+    monkeypatch.setattr(lightrag_engine.LightRAGEngine, "__init__", boom)
+    monkeypatch.setattr(dispatch, "ingest_is_remote", lambda: True)
+
+    from rag_workbench.api import runtime
+    runtime.shutdown()  # must not reach the engine with the plane remote

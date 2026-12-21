@@ -16,6 +16,7 @@ from rag_workbench import runtime
 from rag_workbench.config import settings
 from rag_workbench.core.usage_store import init_db, list_conversions, update_conversion
 from rag_workbench.logging_config import configure_logging
+from rag_workbench.proxy.dispatch import ingest_is_remote
 from rag_workbench.services import lightrag_engine
 from rag_workbench.services.conversions import run_conversion
 
@@ -77,15 +78,23 @@ def startup() -> None:
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.staging_dir, exist_ok=True)
     recover_stale_conversions()
+    # A callback can be lost; settle documents this process believes are in
+    # flight before serving the page that shows them.
+    from rag_workbench.core import reconcile
+    reconcile.reconcile()
 
 
 def shutdown() -> None:
     conversion_pool.shutdown(wait=False, cancel_futures=True)
-    # LightRAG holds storage connections on its own loop thread; close them so a
-    # reload does not leave file locks or gRPC channels behind.
-    from rag_workbench.ingest_plane import ingest
-    ingest.shutdown_pool()
-    lightrag_engine.shutdown_engine()
+    # Only a process that owns engines may close them. In the three-process
+    # deployment this one owns none, and `rag-ingest` holds the connections;
+    # shutting down here would close another process's engines by name, which
+    # does nothing, and hiding that behind "harmless" makes the next reader
+    # think this process still has them.
+    if not ingest_is_remote():
+        from rag_workbench.ingest_plane import ingest
+        ingest.shutdown_pool()
+        lightrag_engine.shutdown_engine()
     # Store calls go through one short-lived httpx client per request
     # (`adapters/store/client.py`), so there is no pooled session to close.
     runtime.reset()

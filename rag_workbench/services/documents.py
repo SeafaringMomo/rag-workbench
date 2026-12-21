@@ -541,6 +541,13 @@ def _ingest_lightrag(*, doc_id: str, filename: str, document: dict, text: str,
     from rag_workbench.services import lightrag_ingest
     if not text.strip():
         raise ValueError("No text was extracted from the uploaded document")
+    from rag_workbench.proxy.dispatch import ingest_is_remote
+    if ingest_is_remote():
+        return _ingest_lightrag_remote(
+            doc_id=doc_id, filename=filename, text=text, object_key=object_key,
+            bucket=bucket, collection=collection, embedding_model=embedding_model,
+            chunk_size=chunk_size, chunk_overlap=chunk_overlap, step=step,
+            task_id=task_id, document=document)
     lightrag_ingest.require_lightrag()
     step("split", "completed", "文本已提取；切分与向量化交给 LightRAG 处理")
     for key, message in (("embedding", "由 LightRAG 内部调用同一 Embedding 模型"),
@@ -787,13 +794,86 @@ def reindex_document(doc_id: str, chunk_size: int, chunk_overlap: int) -> dict:
             os.unlink(temp_path)
 
 
+def _ingest_lightrag_remote(*, doc_id: str, filename: str, text: str,
+                            object_key: str, bucket: str, collection: str,
+                            embedding_model: str, chunk_size: int,
+                            chunk_overlap: int, step, task_id: str | None,
+                            document: dict) -> dict:
+    """Write through `rag-ingest`, which owns the engines.
+
+    The text is staged first: the service indexes a staged document, exactly as
+    it does for the split page, so there is one definition of what a document to
+    index looks like rather than a second one shaped for this path.
+    """
+    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_workbench.shared import staging
+
+    step("split", "completed", "文本已提取；切分与向量化交给 LightRAG 处理")
+    for key, message in (("embedding", "由 LightRAG 内部调用同一 Embedding 模型"),
+                         ("collection", f"由 LightRAG 管理 collection：{collection}"),
+                         ("persist", "由 LightRAG 写入向量与图谱")):
+        step(key, "skipped", message)
+    step("lightrag", "processing", "正在写入 LightRAG 图谱索引")
+
+    try:
+        staging.save_chunkset(doc_id, chunks=[], text=text,
+                              manifest={"filename": filename,
+                                        "chunker": "lightrag",
+                                        "chunk_size": chunk_size,
+                                        "chunk_overlap": chunk_overlap})
+        result = ingest_client().request(
+            "POST", "/v1/index/text",
+            json={"doc_id": doc_id, "filename": filename,
+                  "targets": {"minio": True, "milvus": True, "neo4j": True,
+                              "bucket": bucket}})
+    except (ServiceError, staging.StagingError) as exc:
+        with connection() as db:
+            db.execute("UPDATE documents SET object_key=?,status='error',error=?,"
+                       "engine='lightrag',bucket=? WHERE id=?",
+                       (object_key, str(exc)[:2000], bucket, doc_id))
+        step("lightrag", "failed", f"LightRAG 索引失败：{str(exc)[:200]}")
+        if task_id:
+            update_ingest_task(task_id, "lightrag", "failed", str(exc)[:300],
+                               task_status="failed", error=str(exc)[:2000],
+                               document_id=doc_id)
+        raise
+
+    count = int(result.get("chunks") or 0)
+    step("lightrag", "completed", f"LightRAG 已写入 {count} 个片段与图谱")
+    with connection() as db:
+        db.execute("UPDATE documents SET object_key=?,status='ready',chunks=?,"
+                   "chunk_size=?,chunk_overlap=?,embedding_model=?,collection_name=?,"
+                   "engine=?,bucket=? WHERE id=?",
+                   (object_key, count, chunk_size, chunk_overlap, embedding_model,
+                    result.get("collection") or collection, "lightrag", bucket, doc_id))
+    if task_id:
+        update_ingest_task(task_id, "lightrag", "completed",
+                           f"LightRAG 已写入 {count} 个片段与图谱",
+                           task_status="completed", document_id=doc_id)
+    return {"id": doc_id, "name": filename, "status": "ready", "chunks": count,
+            "chunk_size": chunk_size, "chunk_overlap": chunk_overlap,
+            "duplicate": False,
+            "converter": (document.get("source") or {}).get("converter", ""),
+            "engine": "lightrag", "bucket": bucket,
+            "collection_name": result.get("collection") or collection}
+
+
 def _reindex_lightrag(row, document: dict, bucket: str,
                       chunk_token_size: int, chunk_overlap_token_size: int) -> dict:
     """Delete the old graph contributions, then index the document again."""
+    from rag_workbench.proxy.dispatch import ingest_is_remote
     from rag_workbench.services import lightrag_ingest
     doc_id = row["id"]
     try:
-        lightrag_ingest.delete_document(doc_id)
+        if ingest_is_remote():
+            from rag_workbench.proxy.client import ServiceError, ingest_client
+            try:
+                ingest_client().request("DELETE", f"/v1/documents/{doc_id}")
+            except ServiceError as exc:
+                if exc.status != 404:
+                    raise
+        else:
+            lightrag_ingest.delete_document(doc_id)
     except Exception as exc:
         # Not found is fine (a previous attempt failed before writing); any
         # other failure is reported so the old and new chunks are not mixed.
@@ -822,9 +902,18 @@ def delete_document(doc_id: str) -> None:
         from rag_workbench.split_plane import chunksets
         chunksets.remove_chunkset(doc_id, bucket)
     if engine == engines.ENGINE_LIGHTRAG:
-        from rag_workbench.services import lightrag_ingest
+        from rag_workbench.proxy.dispatch import ingest_is_remote
         try:
-            lightrag_ingest.delete_document(doc_id)
+            if ingest_is_remote():
+                from rag_workbench.proxy.client import ServiceError, ingest_client
+                try:
+                    ingest_client().request("DELETE", f"/v1/documents/{doc_id}")
+                except ServiceError as exc:
+                    if exc.status != 404:
+                        raise
+            else:
+                from rag_workbench.services import lightrag_ingest
+                lightrag_ingest.delete_document(doc_id)
         except Exception as exc:
             # The original and the row still go; say so rather than leaving a
             # half-deleted document the user believes is gone.
