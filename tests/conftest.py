@@ -74,3 +74,17 @@ def isolated_runtime_settings(monkeypatch):
     """Make the settings store look empty for every test."""
     monkeypatch.setattr(runtime_settings, "_stored", lambda key: "")
     yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_ledger():
+    """A test that configures a ledger must not point the next one at it.
+
+    `ledger.configure()` is process-global on purpose -- a service sets it once
+    at startup -- so a test that sets it leaves every later test writing to a
+    temp file that has since been deleted.
+    """
+    from rag_workbench.core import ledger
+    previous = ledger._configured
+    yield
+    ledger._configured = previous

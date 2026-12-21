@@ -9,15 +9,26 @@ from rag_workbench.config import settings
 from rag_workbench.core import ledger
 
 
+def _path() -> str:
+    """This process's ledger file.
+
+    A service calls `ledger.configure()` at startup so the same store code
+    writes its own file; the control plane configures nothing and gets
+    `USAGE_DATABASE`. The configured path has to win, or every split job would
+    land in the control plane's ledger while the service believed otherwise.
+    """
+    return ledger.configured_path() or settings.database_path
+
+
 @contextmanager
 def connection():
-    """The control plane's ledger; the schema and migrations live in `ledger`."""
-    with ledger.connection(settings.database_path) as db:
+    """This process's ledger; the schema and migrations live in `ledger`."""
+    with ledger.connection(_path()) as db:
         yield db
 
 
 def init_db():
-    ledger.init_db(settings.database_path)
+    ledger.init_db(_path())
 
 
 def record_usage(model: str, task: str, input_tokens: int = 0, output_tokens: int = 0,

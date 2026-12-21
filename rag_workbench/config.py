@@ -182,6 +182,8 @@ class Settings:
     # callers.
     split_service_url: str = os.getenv("SPLIT_SERVICE_URL", "http://127.0.0.1:8101")
     ingest_service_url: str = os.getenv("INGEST_SERVICE_URL", "http://127.0.0.1:8102")
+    # Where the two services reach the control plane (the callback endpoint).
+    control_service_url: str = os.getenv("CONTROL_SERVICE_URL", "http://127.0.0.1:1579")
     service_token: str = os.getenv("SERVICE_TOKEN", "")
     # The legacy synchronous ingest blocks for as long as the write takes.
     service_call_timeout: int = int(os.getenv("SERVICE_CALL_TIMEOUT", "1800"))

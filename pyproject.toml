@@ -55,6 +55,7 @@ packages = ["rag_workbench"]
 
 [project.scripts]
 rag-workbench = "rag_workbench.api.app:main"
+rag-split = "rag_workbench.apps.split_app:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
