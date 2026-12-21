@@ -16,6 +16,7 @@ import os
 from typing import Callable
 
 from rag_workbench.config import settings
+from rag_workbench.core.object_keys import document_key
 from rag_workbench.strategies.base import IndexRequest, IndexResult
 
 logger = logging.getLogger(__name__)
@@ -67,14 +68,18 @@ class CharChunkStrategy:
 
         step("persist", "正在写入文本片段和向量")
         bucket = request.manifest.get("bucket") or engines.minio_bucket(self.engine)
-        object_key = request.manifest.get("object_key") or ""
+        # The manifest records how the document was sliced, not where the
+        # original was stored. The key is a pure function of the document, so
+        # compute it: reading it from the manifest silently produced
+        # `minio://bucket/` whenever the archive had not run first.
+        object_key = document_key(request.doc_id, request.filename)
         count = embedding.insert_chunks(
             request.doc_id, request.filename, contents,
             replace=False, embedding_model=embedding_model,
             collection_name=collection, vectors=vectors,
             provenance=request.provenance or None,
             title=os.path.splitext(request.filename)[0],
-            url=f"minio://{bucket}/{object_key}" if object_key else "")
+            url=f"minio://{bucket}/{object_key}")
         step("persist", f"已写入 {count} 条记录")
         logger.info("Native index written doc_id=%s collection=%s chunks=%d",
                     request.doc_id, collection, count)
