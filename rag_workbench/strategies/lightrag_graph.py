@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
+from rag_workbench.config import settings
 from rag_workbench.strategies.base import IndexRequest, IndexResult
 from rag_workbench.strategies.engine_cache import engine_cache
 
@@ -41,7 +42,12 @@ class LightRAGGraphStrategy:
             profile=request.profile,
             milvus_database=targets.resolved_milvus_database,
             neo4j_database=targets.resolved_neo4j_database,
-            workspace=targets.resolved_workspace)
+            workspace=targets.resolved_workspace,
+            # What `build_binding()` resolves to. LightRAG's extraction model is
+            # the deployment's `CHAT_MODEL`, not the splitter's or the QA model:
+            # those are per-step choices and substituting one here would change
+            # ingest behaviour on a page that never offered to.
+            model_pair=(settings.chat_model, settings.embedding_model))
 
         lightrag_ingest.require_lightrag()
         result = lightrag_ingest.index_document_lightrag(

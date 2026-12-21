@@ -490,12 +490,16 @@ def test_two_profiles_on_one_workspace_share_one_engine(monkeypatch) -> None:
     assert len(built) == 1
 
 
-def test_the_cache_key_is_the_namespace() -> None:
-    """The profile is not part of the key: it is not part of the namespace."""
+def test_the_cache_key_is_the_namespace_and_the_model_pair() -> None:
+    """The profile is not part of the key: it is not part of the namespace.
+
+    The model pair is, because an engine's binding is fixed at construction.
+    """
     cache = engine_cache.EngineCache(limit=4)
 
     assert cache.key(milvus_database="db", neo4j_database="neo4j",
-                     workspace="ws") == ("db", "neo4j", "ws")
+                     workspace="ws", model_pair=("chat", "embed")) \
+        == ("db", "neo4j", "ws", ("chat", "embed"))
 
 
 # ------------------------------------------------------ strategy dispatch

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.config import settings
+from rag_workbench.shared.settings import RunSettings
 from rag_workbench.core.usage_store import (add_job_item, connection, create_job,
                                         get_job, update_job)
 from rag_workbench.services import engines
@@ -157,15 +158,18 @@ async def create_ingest_job(req: IngestRequest,
         add_job_item(job_id, document["id"], document["name"])
     update_job(job_id, status="running", message="已加入入库队列")
 
+    # Frozen here, at submit time: a job that waits in the queue must run with
+    # the numbers the user saw when they submitted it.
     background_tasks.add_task(run_ingest_job, job_id, [d["id"] for d in documents],
-                              targets, plan)
+                              targets, plan, RunSettings.snapshot())
     return {"job_id": job_id, "status": "queued", "profile": plan.profile,
             "retrievable": plan.retrievable, "warnings": plan.warnings,
             "documents": len(documents)}
 
 
 def run_ingest_job(job_id: str, doc_ids: list[str], targets: ingest.Targets,
-                   plan: ingest.IngestPlan) -> None:
+                   plan: ingest.IngestPlan,
+                   snapshot: RunSettings | None = None) -> None:
     """Background body: one document at a time, failures isolated."""
     from rag_workbench.core import usage_scope
 
@@ -174,7 +178,8 @@ def run_ingest_job(job_id: str, doc_ids: list[str], targets: ingest.Targets,
         for doc_id in doc_ids:
             try:
                 ingest.ingest_document(job_id=job_id, doc_id=doc_id,
-                                       targets=targets, plan=plan)
+                                       targets=targets, plan=plan,
+                                       snapshot=snapshot)
             except Exception:
                 failures += 1
                 runtime.logger.exception("Ingest item failed job_id=%s doc_id=%s",

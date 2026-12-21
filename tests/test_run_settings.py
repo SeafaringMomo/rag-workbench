@@ -88,3 +88,80 @@ def test_resolve_keeps_the_snapshot_it_was_given(knobs) -> None:
     knobs["qa_workers"] = 7
 
     assert resolve(run).qa.workers == 3
+
+
+# ------------------------------------------------------ ingest chain snapshot
+def test_changing_the_model_produces_a_new_engine(monkeypatch) -> None:
+    """A document indexed with another model must not reuse the old engine.
+
+    An engine's binding is fixed at construction, so a cached engine would keep
+    embedding with the model that happened to be configured first.
+    """
+    from rag_workbench.strategies import engine_cache
+
+    built: list[tuple] = []
+
+    def fake_build(key, binding=None):
+        built.append((key, binding))
+        return object()
+
+    cache = engine_cache.EngineCache(limit=4)
+    monkeypatch.setattr(cache, "_build", fake_build)
+
+    a = cache.acquire(profile="full", milvus_database="db", neo4j_database="neo4j",
+                      workspace="ws", model_pair=("chat-a", "embed-a"))
+    b = cache.acquire(profile="full", milvus_database="db", neo4j_database="neo4j",
+                      workspace="ws", model_pair=("chat-b", "embed-b"))
+    again = cache.acquire(profile="full", milvus_database="db",
+                          neo4j_database="neo4j", workspace="ws",
+                          model_pair=("chat-a", "embed-a"))
+
+    assert a is not b
+    assert a is again, "the same model pair must find the cached engine"
+    assert len(built) == 2
+
+
+def test_the_model_pair_is_not_part_of_the_working_directory() -> None:
+    """One directory per namespace, or LightRAG refuses the second engine."""
+    from rag_workbench.strategies import engine_cache
+
+    a = engine_cache.EngineCache(limit=4).key(
+        milvus_database="db", neo4j_database="neo4j", workspace="ws",
+        model_pair=("chat-a", "embed-a"))
+    b = engine_cache.EngineCache(limit=4).key(
+        milvus_database="db", neo4j_database="neo4j", workspace="ws",
+        model_pair=("chat-b", "embed-b"))
+
+    assert a != b, "different models are different cache entries"
+    assert engine_cache.dir_name(a) == engine_cache.dir_name(b)
+
+
+def test_the_ingest_route_freezes_a_snapshot(monkeypatch) -> None:
+    """The runner must receive a snapshot, taken once, and hand it to every item.
+
+    A runner that resolved the settings itself would let a settings save change
+    the numbers between the first document and the last.
+    """
+    from rag_workbench.api.routes import ingest as ingest_route
+    from rag_workbench.shared.settings import RunSettings as Frozen
+
+    frozen = Frozen.snapshot()
+    monkeypatch.setattr(
+        ingest_route, "RunSettings",
+        type("Stub", (), {"snapshot": staticmethod(lambda: frozen)}))
+    seen: list = []
+
+    def fake_ingest(**kwargs):
+        seen.append(kwargs["snapshot"])
+
+    monkeypatch.setattr(ingest_route.ingest, "ingest_document", fake_ingest)
+    monkeypatch.setattr(ingest_route, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(ingest_route, "get_job", lambda *a, **k: {"items": []})
+    monkeypatch.setattr(ingest_route, "load_chunks_for",
+                        lambda *a, **k: None, raising=False)
+    plan = ingest_route.ingest.plan(minio=True, milvus=True, neo4j=True)
+
+    ingest_route.run_ingest_job("j1", ["d1", "d2"], plan.targets, plan, frozen)
+
+    assert seen == [frozen, frozen], "every item gets the same snapshot"
+    assert seen[0] is frozen

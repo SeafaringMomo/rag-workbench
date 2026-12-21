@@ -70,15 +70,16 @@ def _environment(profile: str, milvus_database: str, neo4j_database: str,
 
 
 def dir_name(key: tuple) -> str:
-    """The working directory for one engine configuration.
+    """The working directory for one cache entry.
 
-    Keyed by the *storage namespace*, not by the profile. LightRAG keeps one
-    in-memory copy per `workspace:namespace` and refuses a second live copy
-    backed by a different file, so two profiles on the same workspace must share
-    a directory. `vectors` and `full` differ in whether the graph is written,
-    not in which documents/chunks KV they own -- those are the same rows.
+    Only the *storage namespace* decides it -- the first three elements. A
+    different profile or model pair produces a different cache entry but the
+    same directory, because LightRAG keeps one in-memory copy per
+    `workspace:namespace` and refuses a second live copy backed by a different
+    file. Two engines with identical storages may share the directory; two
+    directories may never share the namespace.
     """
-    milvus_database, neo4j_database, workspace = key
+    milvus_database, neo4j_database, workspace = key[:3]
     parts = [milvus_database or "default", neo4j_database or "default",
              workspace or "base"]
     return os.path.join(*[part.replace("/", "_") for part in parts])
@@ -99,22 +100,32 @@ class EngineCache:
         self._lock = threading.Lock()
         self._construction_lock = threading.Lock()
 
-    def key(self, *, milvus_database: str = "",
-            neo4j_database: str = "", workspace: str = "") -> tuple:
-        """The storage namespace: two profiles on it share one engine.
+    def key(self, *, milvus_database: str = "", neo4j_database: str = "",
+            workspace: str = "",
+            model_pair: tuple[str, str] = ("", "")) -> tuple:
+        """The cache key: the storage namespace plus the model pair.
 
-        The profile is deliberately not part of the key. It decides which
-        storages the engine writes (vectors only, or vectors plus graph), not
-        which documents/chunks KV it owns, and LightRAG allows one live backing
-        file per `workspace:namespace`. Keying by profile would build a second
-        engine whose constructor LightRAG then refuses.
+        The profile is deliberately not part of it. It decides which storages
+        the engine writes (vectors only, or vectors plus graph), not which
+        documents/chunks KV it owns, and LightRAG allows one live backing file
+        per `workspace:namespace`. Keying by profile would build a second engine
+        whose constructor LightRAG then refuses.
+
+        The model *is* part of it: an engine's binding is fixed at construction,
+        so a cached engine would keep embedding with whichever model was
+        configured when it was built. Two engines on one namespace is fine --
+        they share the directory and LightRAG's in-memory copy, which is exactly
+        what it supports -- while a stale model is not.
         """
-        return (milvus_database or "", neo4j_database or "", workspace or "")
+        return (milvus_database or "", neo4j_database or "", workspace or "",
+                tuple(model_pair))
 
     def acquire(self, *, profile: str, milvus_database: str = "",
-                neo4j_database: str = "", workspace: str = ""):
+                neo4j_database: str = "", workspace: str = "",
+                model_pair: tuple[str, str] = ("", "")):
         key = self.key(milvus_database=milvus_database,
-                       neo4j_database=neo4j_database, workspace=workspace)
+                       neo4j_database=neo4j_database, workspace=workspace,
+                       model_pair=model_pair)
         with self._lock:
             engine = self._engines.pop(key, None)
             if engine is not None:
@@ -133,17 +144,20 @@ class EngineCache:
             return engine
 
     def _build(self, key: tuple):
-        from rag_workbench.services import lightrag_engine
-        milvus_database, neo4j_database, workspace = key
-        # The engine is built once per namespace and its storages are fixed at
+        from rag_workbench.services import lightrag_bridge, lightrag_engine
+        milvus_database, neo4j_database, workspace, model_pair = key
+        # The engine is built once per cache entry and its storages are fixed at
         # construction; the profile that asked first decides the shape. A later
         # request with a different profile reuses it, which is correct: the KV is
         # shared and the vector/graph stores are chosen by the queue's targets.
         profile = PROFILE_FULL
         vector, graph, _ = PROFILES[profile]
         working_dir = lightrag_engine.lightrag_working_dir() / dir_name(key)
+        chat_model, embedding_model = model_pair
         engine = lightrag_engine.LightRAGEngine(
             working_dir=working_dir,
+            binding=lightrag_bridge.build_binding(chat_model or None,
+                                                  embedding_model or None),
             workspace=workspace,
             vector_storage=vector or settings.lightrag_vector_storage,
             graph_storage=graph or settings.lightrag_graph_storage)
@@ -178,7 +192,7 @@ class EngineCache:
     def describe(self) -> list[dict]:
         with self._lock:
             return [{"milvus_database": key[0], "neo4j_database": key[1],
-                     "workspace": key[2],
+                     "workspace": key[2], "model_pair": list(key[3]),
                      "started": bool(getattr(engine, "_started", False)),
                      "working_dir": str(getattr(engine, "working_dir", ""))}
                     for key, engine in self._engines.items()]

@@ -393,8 +393,12 @@ def query_engine():
     and an empty index, so a successful ingest was still unqueryable.
     """
     targets = Targets()
+    # The same model pair the strategy passes to `acquire`, or a query would
+    # build a second engine and read the same directory through a different
+    # instance -- the exact split this pool exists to prevent.
     return get_pool().acquire(
         profile=default_profile(),
         milvus_database=targets.resolved_milvus_database,
         neo4j_database=targets.resolved_neo4j_database,
-        workspace=targets.resolved_workspace)
+        workspace=targets.resolved_workspace,
+        model_pair=(settings.chat_model, settings.embedding_model))

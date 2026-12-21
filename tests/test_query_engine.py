@@ -53,7 +53,7 @@ def test_the_query_key_uses_the_resolved_ingest_targets(recording_pool) -> None:
 
     ingest.query_engine()
 
-    milvus_database, neo4j_database, workspace = recording_pool[-1]
+    milvus_database, neo4j_database, workspace, _model = recording_pool[-1]
     targets = ingest.Targets()
     assert milvus_database == targets.resolved_milvus_database
     assert milvus_database, "an empty database would select `default`"
@@ -76,3 +76,13 @@ def test_shutdown_engine_closes_the_pool(monkeypatch) -> None:
     lightrag_engine.shutdown_engine()
 
     assert calls == ["closed"]
+
+
+def test_the_query_engine_uses_the_same_model_pair_as_the_write(recording_pool) -> None:
+    """A different pair is a different cache entry, hence a different engine."""
+    from rag_workbench.config import settings
+
+    ingest.query_engine()
+
+    _milvus, _neo4j, _workspace, model_pair = recording_pool[-1]
+    assert model_pair == (settings.chat_model, settings.embedding_model)
