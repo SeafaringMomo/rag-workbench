@@ -188,3 +188,45 @@ def test_a_domain_defaults_to_other_when_empty(ledger) -> None:
         usage_store.record_usage("m", "chunking")
 
     assert _rows()[0]["domain"] == "other"
+
+
+def test_two_ledgers_do_not_share_tables(tmp_path) -> None:
+    """The split service's jobs must not appear in the control plane's list."""
+    from rag_workbench.core import ledger
+
+    a = str(tmp_path / "a.sqlite3")
+    b = str(tmp_path / "b.sqlite3")
+    ledger.init_db(a)
+    ledger.init_db(b)
+    with ledger.connection(a) as db:
+        db.execute("INSERT INTO jobs(id,kind,status,params,result,message,"
+                   "created_at,updated_at) VALUES('j1','split','queued','{}','{}','','t','t')")
+    with ledger.connection(b) as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+
+def test_an_explicit_path_wins_over_configure(tmp_path) -> None:
+    """A service configures one file; a test may still open another."""
+    from rag_workbench.core import ledger
+
+    configured = str(tmp_path / "configured.sqlite3")
+    ledger.configure(configured)
+    try:
+        ledger.init_db()
+        assert tmp_path.joinpath("configured.sqlite3").exists()
+    finally:
+        ledger._configured = None
+
+
+def test_a_ledger_path_is_required() -> None:
+    """Silently opening `""` would create a file where the process runs."""
+    from rag_workbench.core import ledger
+
+    ledger._configured = None
+    try:
+        import pytest
+        with pytest.raises(RuntimeError, match="no ledger path"):
+            with ledger.connection():
+                pass
+    finally:
+        ledger._configured = None
