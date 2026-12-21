@@ -23,8 +23,8 @@ from datetime import datetime, timezone
 
 from rag_workbench.config import settings
 from rag_workbench.shared.settings import RunSettings, resolve
-from rag_workbench.services import staging
-from rag_workbench.services.chunking import Chunk
+from rag_workbench.shared import staging
+from rag_workbench.split_plane.chunking import Chunk
 
 logger = logging.getLogger(__name__)
 

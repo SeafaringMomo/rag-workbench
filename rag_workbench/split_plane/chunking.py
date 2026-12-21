@@ -19,13 +19,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass
 
 from rag_workbench.config import settings
 from rag_workbench.parsing.document_parser import chunk_provenance, document_text
 from rag_workbench.paths import TIKTOKEN_CACHE_DIR
 from rag_workbench.services import lightrag_runtime
 from rag_workbench.services.embedding import split_text
+from rag_workbench.shared.chunks import (Chunk, parse_markdown,  # noqa: F401
+                                         render_jsonl,
+                                         render_markdown)
 
 logger = logging.getLogger(__name__)
 
@@ -37,31 +39,6 @@ MIN_LIGHTRAG_CHUNK_TOKENS = 64
 
 _tokenizer = None
 
-
-@dataclass(frozen=True)
-class Chunk:
-    """One slice: the text plus what a citation and the UI need about it."""
-
-    index: int
-    content: str
-    tokens: int | None = None
-    page: int | None = None
-    section: str | None = None
-    # Character offsets into the document text. The fixed chunker may leave
-    # them unset; semantic chunking always fills them, because its boundaries
-    # are character positions and the slice body is cut from the original.
-    start: int | None = None
-    end: int | None = None
-
-    def as_dict(self) -> dict:
-        item = {"index": self.index, "content": self.content,
-                "tokens": self.tokens, "page": self.page,
-                "section": self.section}
-        if self.start is not None:
-            item["start"] = self.start
-        if self.end is not None:
-            item["end"] = self.end
-        return item
 
 
 def chunk_unit(engine: str) -> str:
@@ -168,7 +145,7 @@ def chunk_document(engine: str, document: dict, chunk_size: int | None = None,
     * ``fixed`` — the engine's own window chunker (LightRAG's token chunker, or
       the workbench character chunker for historical `native` calls);
     * ``ai``    — boundary anchors proposed by an LLM, slices cut from the
-      original text (see `rag_workbench.services.ai_chunking`).
+      original text (see `rag_workbench.split_plane.ai_chunking`).
 
     `ai` always measures in characters, so it only applies to the LightRAG
     engine path in practice; the parameter is still validated against `engine`
@@ -180,7 +157,7 @@ def chunk_document(engine: str, document: dict, chunk_size: int | None = None,
         return []
 
     if (method or "fixed").strip().lower() == "ai":
-        from rag_workbench.services import ai_chunking
+        from rag_workbench.split_plane import ai_chunking
         return ai_chunking.chunk_semantic(
             document, text=text, options=ai_options, progress=progress,
             fallback_engine=unit_engine)
@@ -201,67 +178,3 @@ def chunk_document(engine: str, document: dict, chunk_size: int | None = None,
 
 
 # --------------------------------------------------------------- rendering
-def render_markdown(chunks: list[Chunk], manifest: dict) -> str:
-    """A readable document whose slice boundaries survive a round trip.
-
-    Each slice is preceded by an HTML comment holding its metadata: an editor
-    shows the body without noise, and `parse_markdown` recovers the exact
-    slices. The comment is the only structural marker, so a slice containing
-    Markdown headings or horizontal rules cannot confuse the parser.
-    """
-    lines = [f"# {manifest.get('filename') or 'chunks'}", ""]
-    summary = (f"引擎 {manifest.get('engine', '')} · "
-               f"{manifest.get('chunk_size')} / {manifest.get('chunk_overlap')} "
-               f"{'token' if manifest.get('chunk_unit') == 'token' else '字符'} · "
-               f"{len(chunks)} 片 · {manifest.get('chars', 0)} 字符")
-    lines += [f"> {summary}", ""]
-    for chunk in chunks:
-        lines.append(chunk_marker(chunk))
-        lines.append(chunk.content)
-        lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def chunk_marker(chunk: Chunk) -> str:
-    parts = [f"index={chunk.index}"]
-    if chunk.tokens:
-        parts.append(f"tokens={chunk.tokens}")
-    if chunk.page is not None:
-        parts.append(f"page={chunk.page}")
-    if chunk.section:
-        parts.append("section=" + json.dumps(chunk.section, ensure_ascii=False))
-    return f"<!-- chunk {' '.join(parts)} -->"
-
-
-_MARKER = "<!-- chunk "
-_ATTRIBUTE = '([a-z_]+)=("(?:[^"\\\\]|\\\\.)*"|\\S+)'
-
-
-def parse_markdown(markdown: str) -> list[dict]:
-    """Recover slices from `render_markdown` output.
-
-    Used by the round-trip test and by anyone feeding the readable document
-    back into a tool: the HTML comments are the machine contract.
-    """
-    import re
-    pattern = re.compile(rf"{re.escape(_MARKER)}(.*?)-->")
-    chunks: list[dict] = []
-    matches = list(pattern.finditer(markdown))
-    for position, match in enumerate(matches):
-        attributes = dict(re.findall(_ATTRIBUTE, match.group(1)))
-        body_start = match.end()
-        body_end = matches[position + 1].start() if position + 1 < len(matches) else len(markdown)
-        content = markdown[body_start:body_end].strip("\n")
-        chunk = {"index": int(attributes.get("index", position)),
-                 "content": content,
-                 "tokens": int(attributes["tokens"]) if "tokens" in attributes else None,
-                 "page": int(attributes["page"]) if "page" in attributes else None,
-                 "section": (json.loads(attributes["section"])
-                             if "section" in attributes else None)}
-        chunks.append(chunk)
-    return chunks
-
-
-def render_jsonl(chunks: list[Chunk]) -> str:
-    return "".join(json.dumps(chunk.as_dict(), ensure_ascii=False) + "\n"
-                   for chunk in chunks)

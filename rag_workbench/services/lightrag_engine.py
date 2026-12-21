@@ -244,7 +244,7 @@ class LightRAGEngine:
         fixed token chunker for any other text, so a concurrent insert of a
         different document cannot receive these slices.
         """
-        from rag_workbench.services.chunking import lightrag_text
+        from rag_workbench.split_plane.chunking import lightrag_text
         rag = self.rag
         key = _slice_key(lightrag_text(_as_text(content)))
         rows = [{"content": piece, "tokens": len(piece), "chunk_order_index": index}
@@ -475,11 +475,11 @@ def get_engine() -> LightRAGEngine:
     with "no-context"). Tests replace either this function or
     `ingest.query_engine`.
     """
-    from rag_workbench.services import ingest
+    from rag_workbench.ingest_plane import ingest
     return ingest.query_engine()
 
 
 def shutdown_engine() -> None:
     """Compatibility shim: the engine lives in the ingest pool now."""
-    from rag_workbench.services import ingest
+    from rag_workbench.ingest_plane import ingest
     ingest.shutdown_pool()

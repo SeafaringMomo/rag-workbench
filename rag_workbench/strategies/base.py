@@ -33,7 +33,7 @@ class IndexRequest:
     chunks: list[str]
     text: str
     manifest: dict
-    # `services.ingest.Targets` -- typed loosely because this module sits below
+    # `ingest_plane.ingest.Targets` -- typed loosely because this module sits below
     # both planes and must not import either one.
     targets: Any
     run: RunSettings

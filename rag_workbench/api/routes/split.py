@@ -24,8 +24,8 @@ from rag_workbench.config import settings
 from rag_workbench.shared.settings import RunSettings
 from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
                                         list_jobs, update_job)
-from rag_workbench.services import split as split_service
-from rag_workbench.services import staging
+from rag_workbench.split_plane import split as split_service
+from rag_workbench.shared import staging
 
 router = APIRouter()
 
@@ -285,7 +285,7 @@ def run_qa_job(job_id: str, doc_id: str, req: QARequest,
 
 @router.get("/api/split/documents/{doc_id}/qa")
 async def qa_pairs(doc_id: str, offset: int = 0, limit: int = 100):
-    from rag_workbench.services import qa
+    from rag_workbench.split_plane import qa
     pairs = qa.load_pairs(doc_id)
     offset = max(0, offset)
     limit = max(1, min(limit, 500))
@@ -295,7 +295,7 @@ async def qa_pairs(doc_id: str, offset: int = 0, limit: int = 100):
 
 @router.get("/api/split/documents/{doc_id}/qa.zip")
 async def qa_zip(doc_id: str):
-    from rag_workbench.services import qa
+    from rag_workbench.split_plane import qa
     try:
         payload = qa.build_zip(doc_id)
     except Exception as exc:

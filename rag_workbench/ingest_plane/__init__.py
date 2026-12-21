@@ -11,6 +11,6 @@ asserts both directions statically.
 """
 from __future__ import annotations
 
-from rag_workbench.services import chat, ingest
+from rag_workbench.ingest_plane import chat, ingest
 
 __all__ = ["chat", "ingest"]

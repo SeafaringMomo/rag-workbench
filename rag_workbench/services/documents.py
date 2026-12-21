@@ -197,7 +197,8 @@ def build_chunk_set(*, doc_id: str, filename: str, path: str | None,
     the stored slices are the ones `materialize_document` would index.
     """
     from rag_workbench.parsing import document_parser
-    from rag_workbench.services import chunking, chunksets, engines
+    from rag_workbench.services import engines
+    from rag_workbench.split_plane import chunking, chunksets
 
     engine = engines.normalize_engine(engine or settings.default_engine)
     chunk_size, chunk_overlap = _engine_chunk_defaults(engine, chunk_size, chunk_overlap)
@@ -283,7 +284,8 @@ def materialize_document(*, doc_id: str, skip_kg: bool = False,
     the text back to LightRAG's own chunker (so its index matches the download)
     with `skip_kg=True` when the caller chose vectors-only.
     """
-    from rag_workbench.services import chunking, chunksets, engines
+    from rag_workbench.services import engines
+    from rag_workbench.split_plane import chunking, chunksets
     with connection() as db:
         row = db.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
     if not row:
@@ -622,7 +624,7 @@ def ingest(path: str, filename: str, raw: bytes, content_type: str,
     else:
         # LightRAG's own bound (MIN_CHUNK_TOKEN_SIZE) applies before anything is
         # parsed; a misconfigured token limit should fail on upload, not after.
-        from rag_workbench.services import chunking
+        from rag_workbench.split_plane import chunking
         if chunk_size < chunking.MIN_LIGHTRAG_CHUNK_TOKENS or chunk_overlap < 0 \
                 or chunk_overlap >= chunk_size:
             raise ValueError(
@@ -818,7 +820,7 @@ def delete_document(doc_id: str) -> None:
     engine = engines.document_engine(row)
     bucket = row["bucket"] or engines.minio_bucket(engine)
     if row["chunkset_key"]:
-        from rag_workbench.services import chunksets
+        from rag_workbench.split_plane import chunksets
         chunksets.remove_chunkset(doc_id, bucket)
     if engine == engines.ENGINE_LIGHTRAG:
         from rag_workbench.services import lightrag_ingest

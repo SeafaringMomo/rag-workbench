@@ -83,7 +83,7 @@ def shutdown() -> None:
     conversion_pool.shutdown(wait=False, cancel_futures=True)
     # LightRAG holds storage connections on its own loop thread; close them so a
     # reload does not leave file locks or gRPC channels behind.
-    from rag_workbench.services import ingest
+    from rag_workbench.ingest_plane import ingest
     ingest.shutdown_pool()
     lightrag_engine.shutdown_engine()
     # Store calls go through one short-lived httpx client per request

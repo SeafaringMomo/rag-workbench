@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.services import chunking
+from rag_workbench.split_plane import chunking
 
 DOCUMENT = {
     "source": {"converter": "test"},

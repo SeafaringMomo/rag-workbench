@@ -18,7 +18,7 @@ from rag_workbench.core.model_registry import registry
 from rag_workbench.core import usage_scope
 from rag_workbench.core.usage_store import get_setting
 from rag_workbench.services import lightrag_engine
-from rag_workbench.services.chat import answer
+from rag_workbench.ingest_plane.chat import answer
 
 router = APIRouter()
 

@@ -6,7 +6,7 @@ written under ``data/staging/<doc_id>/``. Nothing here reaches Milvus, Neo4j,
 MinIO or the MCP gateway, so the split page works while the gateway is down and
 an operator can inspect the slices before paying for index time.
 
-Indexing is a separate service (`rag_workbench.services.ingest`) that reads the
+Indexing is a separate service (the ingest plane) that reads the
 staged chunk set; it never re-parses the original.
 """
 from __future__ import annotations
@@ -20,7 +20,8 @@ from rag_workbench.config import settings
 from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.core.usage_store import (add_job_item, connection, record_job_step,
                                         update_job, update_job_item)
-from rag_workbench.services import ai_chunking, chunking, qa, staging
+from rag_workbench.split_plane import ai_chunking, chunking, qa
+from rag_workbench.shared import staging
 
 logger = logging.getLogger(__name__)
 

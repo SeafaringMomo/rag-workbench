@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import chunking, chunksets, documents, lightrag_ingest
+from rag_workbench.services import documents, lightrag_ingest
+from rag_workbench.split_plane import chunking, chunksets
 
 DOCUMENT = {
     "source": {"converter": "test"},

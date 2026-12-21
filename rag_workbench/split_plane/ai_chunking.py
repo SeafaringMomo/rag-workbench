@@ -14,7 +14,7 @@ Two rules make that safe:
   quote with ``str.find`` and converts it to an absolute offset. An anchor that
   does not occur in the original is dropped and counted, never trusted.
 
-The result is a list of :class:`~rag_workbench.services.chunking.Chunk` with
+The result is a list of :class:`~rag_workbench.split_plane.chunking.Chunk` with
 character offsets, so it can be fed to the same storage, download and QA steps
 as a fixed split. When anything fails the caller can fall back to the fixed
 chunker; the manifest records that this happened.
@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from rag_workbench.config import settings
 from rag_workbench.shared.settings import RunSettings, resolve
 from rag_workbench.parsing.document_parser import chunk_provenance, document_text
-from rag_workbench.services.chunking import Chunk
+from rag_workbench.split_plane.chunking import Chunk
 
 logger = logging.getLogger(__name__)
 
@@ -459,7 +459,7 @@ def _provenance(document: dict, body: str, contents: list[str]) -> list[dict | N
 
 
 def _fixed(document: dict, engine: str, run: RunSettings) -> list[Chunk]:
-    from rag_workbench.services import chunking
+    from rag_workbench.split_plane import chunking
     return chunking.chunk_document(engine, document,
                                    run.chunking.token_size,
                                    run.chunking.overlap)

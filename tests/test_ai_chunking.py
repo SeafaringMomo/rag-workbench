@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import ai_chunking, chunking
+from rag_workbench.split_plane import ai_chunking, chunking
 
 BODY = "\n\n".join(
     f"第{index}节 这里是一段主题明确的正文内容，用于测试语义切分的边界定位。"
@@ -220,7 +220,7 @@ def test_chunk_document_routes_ai_to_the_semantic_splitter(monkeypatch) -> None:
         return [chunking.Chunk(index=0, content="x")]
 
     monkeypatch.setattr(ai_chunking, "chunk_semantic", fake_semantic)
-    from rag_workbench.services import chunking as chunking_module
+    from rag_workbench.split_plane import chunking as chunking_module
     # `chunk_semantic` is imported lazily inside chunk_document; patch the module.
     chunks = chunking_module.chunk_document("lightrag", document(), method="ai",
                                             ai_options={"max_chars": 100})

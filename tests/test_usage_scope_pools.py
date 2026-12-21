@@ -85,7 +85,8 @@ def fake_registry(monkeypatch):
 
 @pytest.fixture()
 def qa_env(tmp_path, monkeypatch):
-    from rag_workbench.services import qa, staging
+    from rag_workbench.split_plane import qa
+    from rag_workbench.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -102,7 +103,7 @@ def qa_env(tmp_path, monkeypatch):
 
 
 def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
-    from rag_workbench.services.chunking import Chunk
+    from rag_workbench.split_plane.chunking import Chunk
 
     chunks = [Chunk(index=i, content=f"内容{i}" * 60) for i in range(4)]
 
@@ -115,7 +116,7 @@ def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
 
 def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> None:
     """The window pool inside the semantic splitter, same requirement."""
-    from rag_workbench.services import ai_chunking
+    from rag_workbench.split_plane import ai_chunking
 
     document = {
         "source": {"converter": "test"},

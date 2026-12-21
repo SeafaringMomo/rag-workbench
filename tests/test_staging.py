@@ -12,7 +12,8 @@ import zipfile
 
 import pytest
 
-from rag_workbench.services import chunking, staging
+from rag_workbench.split_plane import chunking
+from rag_workbench.shared import staging
 
 
 @pytest.fixture()

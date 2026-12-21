@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import ingest, lightrag_engine
+from rag_workbench.services import lightrag_engine
+from rag_workbench.ingest_plane import ingest
 from rag_workbench.strategies import engine_cache
 
 

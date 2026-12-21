@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import chunking, qa, split, staging
+from rag_workbench.split_plane import chunking, qa, split
+from rag_workbench.shared import staging
 
 DOCUMENT = {
     "source": {"converter": "test"},
@@ -144,7 +145,7 @@ def test_the_original_is_kept_for_download(env) -> None:
 
 # ----------------------------------------------------------------------- AI
 def test_an_ai_split_records_its_counters(env, monkeypatch) -> None:
-    from rag_workbench.services import ai_chunking
+    from rag_workbench.split_plane import ai_chunking
 
     monkeypatch.setattr(ai_chunking, "split_semantic", lambda *a, **k:
                         ai_chunking.SemanticResult(
@@ -166,7 +167,7 @@ def test_an_ai_split_records_its_counters(env, monkeypatch) -> None:
 
 def test_an_ai_split_uses_the_defaults_of_its_own_unit(env, monkeypatch) -> None:
     """AI limits are characters; they must not be read as tokens."""
-    from rag_workbench.services import ai_chunking
+    from rag_workbench.split_plane import ai_chunking
     seen: dict = {}
     monkeypatch.setattr(ai_chunking, "split_semantic",
                         lambda document, **kwargs:

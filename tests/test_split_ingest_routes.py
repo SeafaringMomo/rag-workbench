@@ -17,7 +17,8 @@ from rag_workbench.api.app import app
 from rag_workbench.api.routes import ingest as ingest_routes
 from rag_workbench.api.routes import settings as settings_routes
 from rag_workbench.api.routes import split as split_routes
-from rag_workbench.services import chunking, staging
+from rag_workbench.split_plane import chunking
+from rag_workbench.shared import staging
 
 
 @pytest.fixture()

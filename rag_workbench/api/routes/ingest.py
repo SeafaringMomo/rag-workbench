@@ -18,8 +18,9 @@ from rag_workbench.api import runtime
 from rag_workbench.config import settings
 from rag_workbench.core.usage_store import (add_job_item, connection, create_job,
                                         get_job, update_job)
-from rag_workbench.services import engines, ingest
-from rag_workbench.services import staging
+from rag_workbench.services import engines
+from rag_workbench.ingest_plane import ingest
+from rag_workbench.shared import staging
 
 router = APIRouter()
 

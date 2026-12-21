@@ -24,7 +24,7 @@ from rag_workbench.core.usage_store import (connection, create_ingest_task,
 from rag_workbench.services.documents import (_engine_chunk_defaults, delete_document,
                                           ingest, materialize_document,
                                           reindex_document)
-from rag_workbench.services import chunksets
+from rag_workbench.split_plane import chunksets
 
 router = APIRouter()
 

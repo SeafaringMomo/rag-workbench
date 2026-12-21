@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import ingest
+from rag_workbench.ingest_plane import ingest
 from rag_workbench.strategies import engine_cache
 
 
@@ -299,7 +299,7 @@ def test_a_different_text_falls_back_to_lightrags_chunker() -> None:
 # ------------------------------------------------------------ job accounting
 def _stub_document(monkeypatch, tmp_path):
     """A staged document whose archive write fails at the MinIO step."""
-    from rag_workbench.services import staging
+    from rag_workbench.shared import staging
 
     class FakeStaging:
         staging_dir = str(tmp_path / "staging")

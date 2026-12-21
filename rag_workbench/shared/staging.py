@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rag_workbench.config import settings
-from rag_workbench.services.chunking import Chunk, render_jsonl, render_markdown
+from rag_workbench.shared.chunks import Chunk, render_jsonl, render_markdown
 
 logger = logging.getLogger(__name__)
 

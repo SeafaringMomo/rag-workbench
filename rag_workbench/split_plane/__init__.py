@@ -9,13 +9,11 @@ This package imports `shared` and its own modules, and never `ingest_plane`.
 `tests/test_layout.py` asserts that statically, because a split plane that
 reached into ingest would couple "can I split" to "is the graph service up".
 
-The modules are still under `services/` for now; Task 7 of
-`docs/plans/2026-12-21-p6-p8-strategies-and-layers.md` moves the files and
-turns `services/*` into shims, so the two steps stay separately revertible.
 """
 from __future__ import annotations
 
-from rag_workbench.services import (ai_chunking, chunking, chunksets, qa,
-                                    split, staging)
+from rag_workbench.split_plane import (ai_chunking, chunking, chunksets, qa,
+                                       split)
+from rag_workbench.shared import staging
 
 __all__ = ["ai_chunking", "chunking", "chunksets", "qa", "split", "staging"]

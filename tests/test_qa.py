@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import chunking, qa, staging
+from rag_workbench.split_plane import chunking, qa
+from rag_workbench.shared import staging
 
 
 @pytest.fixture()

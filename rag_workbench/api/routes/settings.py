@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from rag_workbench.config import settings
 from rag_workbench.core import runtime_settings
 from rag_workbench.core.usage_store import delete_settings, get_setting, set_settings
-from rag_workbench.services import ai_chunking, chunking
+from rag_workbench.split_plane import ai_chunking, chunking
 
 router = APIRouter()
 
