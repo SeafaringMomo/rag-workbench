@@ -619,6 +619,30 @@ textarea.textarea {
   color: var(--text-muted);
 }
 
+/* A non-blocking condition beside the content it qualifies (a service that
+   did not answer). Deliberately not an overlay or a toast: the page keeps
+   working, and the note stays as long as the condition does. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  border: 1px solid transparent;
+}
+
+.notice--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.notice__icon {
+  flex: none;
+  margin-top: 1px;
+}
+
 .spin {
   animation: spin 0.9s linear infinite;
 }

@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Database, Loader2, RefreshCw, Settings2 } from 'lucide-react'
 import {
-  createIngestJob, deleteIndexedDocument, fetchJobs, fetchStagedDocuments,
-  fetchTargets,
+  createIngestJob, deleteIndexedDocument, fetchJobsWithAvailability,
+  fetchStagedDocuments, fetchTargets,
 } from '../api/endpoints'
 import type { IngestTargetSettings } from '../api/types'
 import { useAppStore } from '../store'
 import { Badge, Card, Empty, formatTime } from '../components/ui'
 import DomainUsageCard from '../components/DomainUsageCard'
+import { ServiceNotice, useRefreshUsageOnCompletion } from '../components/ServiceNotice'
 import IngestJobList from '../components/ingest/IngestJobList'
 
 /**
@@ -26,9 +27,12 @@ export default function IngestPage() {
   const targets = useQuery({ queryKey: ['targets'], queryFn: fetchTargets })
   const jobs = useQuery({
     queryKey: ['jobs', 'ingest'],
-    queryFn: () => fetchJobs('ingest', 20),
+    queryFn: () => fetchJobsWithAvailability('ingest', 20),
     refetchInterval: 2500,
   })
+  // A finish is what changes the numbers, so refresh the card on that edge.
+  useRefreshUsageOnCompletion(jobs.data?.jobs)
+  const ingestUnavailable = (jobs.data?.unavailable ?? []).includes('ingest')
 
   const [minio, setMinio] = useState<IngestTargetSettings>({ enabled: false })
   const [milvus, setMilvus] = useState<IngestTargetSettings>({ enabled: true })
@@ -229,10 +233,12 @@ export default function IngestPage() {
         )}
       </Card>
 
+      <ServiceNotice unavailable={ingestUnavailable ? ['ingest'] : []}
+                     action="最近入库记录可能不完整，入库可以稍后重试" />
       <DomainUsageCard domain="ingest"
                        hint="实体抽取与向量化的消耗，不含切分。" />
 
-      <IngestJobList jobs={jobs.data ?? []} loading={jobs.isLoading}
+      <IngestJobList jobs={jobs.data?.jobs ?? []} loading={jobs.isLoading}
                      onDelete={docId => {
                        deleteIndexedDocument(docId)
                          .then(() => {
@@ -247,7 +253,8 @@ export default function IngestPage() {
           <Settings2 size={14} /> 入库默认设置
         </Link>
         <span className="field__hint">
-          上次入库时间：{jobs.data?.[0] ? formatTime(jobs.data[0].created_at) : '—'}
+          上次入库时间：{jobs.data?.jobs[0]
+            ? formatTime(jobs.data.jobs[0].created_at) : '—'}
         </span>
       </div>
     </>

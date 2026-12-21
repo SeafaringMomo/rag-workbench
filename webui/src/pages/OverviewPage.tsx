@@ -5,33 +5,26 @@ import {
   Database, FileText, MessagesSquare, RefreshCw, Save,
 } from 'lucide-react'
 import {
-  checkHealth, fetchConfig, fetchHealth, saveModelSelection,
+  checkHealth, fetchConfig, fetchHealth, fetchJobsWithAvailability,
+  fetchUsage, saveModelSelection,
 } from '../api/endpoints'
-import { get } from '../api/client'
-import type { HealthReport, Job } from '../api/types'
+import type { HealthReport } from '../api/types'
 import { useAppStore } from '../store'
 import { Badge, Card, Empty, formatTime } from '../components/ui'
-
-interface UsageSummary {
-  calls: number
-  successes: number
-  input_tokens: number
-  output_tokens: number
-  total_tokens: number
-  models: { model: string; calls: number; total_tokens: number }[]
-}
+import { ServiceNotice } from '../components/ServiceNotice'
 
 /** Landing page: where the pipeline stands, and the two ways into it. */
 export default function OverviewPage() {
   const queryClient = useQueryClient()
   const toast = useAppStore(state => state.toast)
   const config = useQuery({ queryKey: ['config'], queryFn: fetchConfig })
-  const usage = useQuery({ queryKey: ['usage-summary'], queryFn: () => get<UsageSummary>('/api/usage') })
+  const usage = useQuery({ queryKey: ['usage-summary'], queryFn: fetchUsage })
   const jobs = useQuery({
     queryKey: ['jobs', 'all'],
-    queryFn: () => get<Job[]>('/api/jobs?limit=8'),
+    queryFn: () => fetchJobsWithAvailability(undefined, 8),
     refetchInterval: 5000,
   })
+  const unavailable = jobs.data?.unavailable ?? []
   // The health probe is expensive (it calls every model and both stores), so it
   // runs on demand and is cached by the server for `health_cache_seconds`.
   const health = useQuery({
@@ -41,7 +34,7 @@ export default function OverviewPage() {
     staleTime: 60_000,
   })
 
-  const active = (jobs.data ?? []).filter(job =>
+  const active = (jobs.data?.jobs ?? []).filter(job =>
     job.status === 'running' || job.status === 'queued')
 
   return (
@@ -64,7 +57,7 @@ export default function OverviewPage() {
       <div className="grid grid--2">
         <ModelSelection config={config.data} />
 
-        <Card title="Token 用量" hint="全部任务的累计值。">
+        <Card title="Token 用量" hint="全部任务的累计值；切分与入库分别记账。">
           <div className="row row--between">
             <span className="row"><MessagesSquare size={15} /> {usage.data?.calls ?? '—'} 次调用</span>
             <Badge tone="accent">{usage.data?.total_tokens ?? 0} tokens</Badge>
@@ -72,6 +65,10 @@ export default function OverviewPage() {
           <p className="field__hint" style={{ marginTop: 8 }}>
             成功 {usage.data?.successes ?? 0} / {usage.data?.calls ?? 0}
           </p>
+          <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+            <UsageLine label="切分" totals={usage.data?.domains?.split} />
+            <UsageLine label="入库" totals={usage.data?.domains?.ingest} />
+          </div>
         </Card>
       </div>
 
@@ -98,7 +95,9 @@ export default function OverviewPage() {
       </Card>
 
       <Card title="最近任务" hint={active.length > 0 ? `${active.length} 个进行中` : '当前没有运行中的任务'}>
-        {(jobs.data?.length ?? 0) === 0 ? (
+        <ServiceNotice unavailable={unavailable}
+                       action="这些任务的进度暂时看不到" />
+        {(jobs.data?.jobs.length ?? 0) === 0 ? (
           <Empty>还没有任务记录。</Empty>
         ) : (
           <table className="table">
@@ -112,7 +111,7 @@ export default function OverviewPage() {
               </tr>
             </thead>
             <tbody>
-              {jobs.data!.map(job => (
+              {jobs.data!.jobs.map(job => (
                 <tr key={job.id}>
                   <td><Badge tone="accent">{job.kind}</Badge></td>
                   <td>
@@ -131,6 +130,26 @@ export default function OverviewPage() {
         )}
       </Card>
     </>
+  )
+}
+
+/**
+ * One domain's share of the total, under the overall figure.
+ *
+ * A domain with no calls is absent from `domains` rather than zeroed, so the
+ * line renders "—" instead of claiming a measured zero.
+ */
+function UsageLine({ label, totals }: {
+  label: string
+  totals?: { calls: number; total_tokens: number }
+}) {
+  return (
+    <div className="row row--between small">
+      <span className="muted">{label}</span>
+      <span>
+        {totals ? `${totals.total_tokens} tokens · ${totals.calls} 次` : '—'}
+      </span>
+    </div>
   )
 }
 

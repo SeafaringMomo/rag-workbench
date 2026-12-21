@@ -1,5 +1,5 @@
 /** One function per endpoint; components never build URLs themselves. */
-import { del, download, get, post, postForm, put } from './client'
+import { del, download, get, getWithHeaders, post, postForm, put } from './client'
 import type {
   AppConfig, ChunkSet, Chunker, Conversion, ConversionList, DocumentRow,
   EstimateResponse, HealthReport, IngestJobResponse, IngestRequest,
@@ -125,6 +125,25 @@ export const estimateSplit = (body: {
 // -------------------------------------------------------------------- jobs
 export const fetchJobs = (kind?: string, limit = 30) =>
   get<Job[]>(`/api/jobs?${kind ? `kind=${kind}&` : ''}limit=${limit}`)
+
+/**
+ * The job list plus the services that did not answer.
+ *
+ * The body stays a plain list so the overview page can render it directly;
+ * a service that was down is named in `X-Unavailable-Services`. Reading it
+ * here keeps the header name out of the components.
+ */
+export async function fetchJobsWithAvailability(kind?: string, limit = 30): Promise<{
+  jobs: Job[]
+  unavailable: string[]
+}> {
+  const { body, headers } = await getWithHeaders<Job[]>(
+    `/api/jobs?${kind ? `kind=${kind}&` : ''}limit=${limit}`)
+  const header = headers.get('X-Unavailable-Services') ?? ''
+  const unavailable = header.split(',').map(name => name.trim()).filter(Boolean)
+  return { jobs: body, unavailable }
+}
+
 export const fetchJob = (jobId: string) => get<Job>(`/api/jobs/${jobId}`)
 
 // ------------------------------------------------------------------ ingest

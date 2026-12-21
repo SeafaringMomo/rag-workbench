@@ -16,6 +16,11 @@ from rag_workbench.api.model_guard import validate_model_selection
 from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
 from rag_workbench.core.usage_store import get_setting, set_settings
+from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+
+# A liveness probe must not inherit `SERVICE_CALL_TIMEOUT` (30 minutes for an
+# ingest). It is a loopback `healthz` call; three seconds is already generous.
+SERVICE_PROBE_TIMEOUT = 3.0
 
 router = APIRouter()
 
@@ -146,4 +151,32 @@ async def service_health():
         services.append(mineru_client.health())
     except Exception as exc:
         services.append({"name": "MinerU", "status": "error", "error": str(exc)[:300]})
+    services.extend(await _service_rows())
     return services
+
+
+async def _service_rows() -> list[dict]:
+    """The two planes, each probed with a short timeout.
+
+    A service that does not answer is a row with `status=error`, not an absent
+    row: a missing line and a down service read the same on the page, and only
+    one of them is true.
+    """
+    return list(await asyncio.gather(
+        _service_row("切分服务", split_client),
+        _service_row("入库服务", ingest_client)))
+
+
+async def _service_row(name: str, make_client) -> dict:
+    def probe() -> None:
+        client = make_client()
+        client.timeout = SERVICE_PROBE_TIMEOUT
+        client.request("GET", "/v1/healthz")
+
+    try:
+        await asyncio.to_thread(probe)
+    except ServiceError as exc:
+        return {"name": name, "status": "error", "error": str(exc)[:300]}
+    except Exception as exc:  # pragma: no cover - defensive
+        return {"name": name, "status": "error", "error": str(exc)[:300]}
+    return {"name": name, "status": "connected"}

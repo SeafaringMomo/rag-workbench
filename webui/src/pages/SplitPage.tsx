@@ -6,11 +6,12 @@ import {
 } from 'lucide-react'
 import {
   createSplitJob, downloadChunks, downloadParse, downloadQa, fetchConfig,
-  fetchJobs, fetchSettingGroup,
+  fetchJobsWithAvailability, fetchSettingGroup,
 } from '../api/endpoints'
 import type { Chunker } from '../api/types'
 import { useAppStore } from '../store'
 import DomainUsageCard from '../components/DomainUsageCard'
+import { ServiceNotice, useRefreshUsageOnCompletion } from '../components/ServiceNotice'
 import SplitJobList from '../components/split/SplitJobList'
 import ChunkPreview from '../components/split/ChunkPreview'
 
@@ -29,9 +30,13 @@ export default function SplitPage() {
   const config = useQuery({ queryKey: ['config'], queryFn: fetchConfig })
   const jobs = useQuery({
     queryKey: ['jobs', 'split'],
-    queryFn: () => fetchJobs('split', 20),
+    queryFn: () => fetchJobsWithAvailability('split', 20),
     refetchInterval: 2500,
   })
+  // A finish is what changes the numbers, so refresh the cards on that edge.
+  useRefreshUsageOnCompletion(jobs.data?.jobs)
+
+  const splitUnavailable = (jobs.data?.unavailable ?? []).includes('split')
 
   const [mode, setMode] = useState<Mode>('fixed')
   const [file, setFile] = useState<File | null>(null)
@@ -329,10 +334,12 @@ export default function SplitPage() {
         </section>
 
         <div className="stack">
+          <ServiceNotice unavailable={splitUnavailable ? ['split'] : []}
+                         action="最近切分记录可能不完整，切分可以稍后重试" />
           <DomainUsageCard domain="split"
                            hint="AI 锚点调用与问答对生成的消耗，不含入库。" />
           <SplitJobList
-            jobs={jobs.data ?? []}
+            jobs={jobs.data?.jobs ?? []}
             loading={jobs.isLoading}
             activeDocId={activeDocId}
             onSelect={setActiveDocId}

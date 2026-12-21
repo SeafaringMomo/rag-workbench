@@ -38,6 +38,21 @@ function detailFrom(payload: unknown, fallback: string): string {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await requestWithHeaders<T>(path, init)).body
+}
+
+export interface BodyAndHeaders<T> {
+  body: T
+  headers: Headers
+}
+
+/**
+ * A body plus the response headers, for the one endpoint whose answer is
+ * partly a header: `/api/jobs` stays a plain list and names a service that did
+ * not answer in `X-Unavailable-Services`, so the page can say so without the
+ * body shape changing.
+ */
+async function requestWithHeaders<T>(path: string, init: RequestInit = {}): Promise<BodyAndHeaders<T>> {
   let response: Response
   try {
     response = await fetch(BASE + path, {
@@ -62,14 +77,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new ApiError(response.status, detailFrom(payload, `请求失败（${response.status}）`))
   }
-  if (response.status === 204) return undefined as T
+  const headers = response.headers
+  if (response.status === 204) return { body: undefined as T, headers }
   const text = await response.text()
-  if (!text) return undefined as T
-  return JSON.parse(text) as T
+  if (!text) return { body: undefined as T, headers }
+  return { body: JSON.parse(text) as T, headers }
 }
 
 export function get<T>(path: string): Promise<T> {
   return request<T>(path)
+}
+
+export function getWithHeaders<T>(path: string): Promise<BodyAndHeaders<T>> {
+  return requestWithHeaders<T>(path)
 }
 
 export function post<T>(path: string, body?: unknown): Promise<T> {

@@ -58,3 +58,66 @@ def test_the_lock_is_asyncio_not_threading() -> None:
     from rag_workbench.api.routes import system
 
     assert isinstance(system._probe_lock, asyncio.Lock)
+
+
+# ---------------------------------------------------- the two service planes
+def test_service_health_names_both_planes(monkeypatch) -> None:
+    """Each plane is its own process; the report says whether each one answers."""
+    from rag_workbench.api.routes import system
+
+    class FakeClient:
+        def __init__(self, *, down: bool):
+            self.down = down
+            self.timeout = None
+            self.paths: list[str] = []
+
+        def request(self, method, path, **kwargs):
+            self.paths.append(path)
+            if self.down:
+                from rag_workbench.proxy.client import ServiceError
+                raise ServiceError("rag-split unreachable", service="rag-split")
+            return {"status": "ok"}
+
+    split = FakeClient(down=True)
+    ingest = FakeClient(down=False)
+    monkeypatch.setattr(system, "split_client", lambda: split)
+    monkeypatch.setattr(system, "ingest_client", lambda: ingest)
+
+    services = asyncio.run(system.service_health())
+
+    by_name = {row["name"]: row for row in services}
+    assert by_name["切分服务"]["status"] == "error"
+    assert "unreachable" in by_name["切分服务"]["error"]
+    assert by_name["入库服务"]["status"] == "connected"
+    assert split.paths == ["/v1/healthz"]
+    assert ingest.paths == ["/v1/healthz"]
+
+
+def test_the_service_probe_does_not_inherit_the_ingest_timeout(monkeypatch) -> None:
+    """`SERVICE_CALL_TIMEOUT` is 30 minutes for an ingest; a health check is not."""
+    from rag_workbench.api.routes import system
+
+    seen: list[float] = []
+
+    class FakeClient:
+        def __init__(self):
+            self._timeout = None
+
+        @property
+        def timeout(self):
+            return self._timeout
+
+        @timeout.setter
+        def timeout(self, value):
+            self._timeout = value
+            seen.append(value)
+
+        def request(self, method, path, **kwargs):
+            return {}
+
+    monkeypatch.setattr(system, "split_client", lambda: FakeClient())
+    monkeypatch.setattr(system, "ingest_client", lambda: FakeClient())
+
+    asyncio.run(system.service_health())
+
+    assert seen and all(value <= 5 for value in seen)
