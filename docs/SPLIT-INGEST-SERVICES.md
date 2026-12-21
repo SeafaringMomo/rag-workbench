@@ -1132,14 +1132,22 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 | `webui/src/pages/SettingsPage.tsx` | `GroupSpec` 增加 `section`；子导航按两组渲染 | 已完成 |
 | `webui/src/pages/SplitPage.tsx`、`IngestPage.tsx` | 本域 Token 卡片、任务列表「本次 tokens」列 | 已完成 |
 | `webui/src/pages/UsagePage.tsx` | 按域分组 | 已完成 |
-| `webui/src/pages/OverviewPage.tsx` | 总量下增加切分/入库两行 | 待办 |
-| `webui/src/api/endpoints.ts` | 新增用量与健康字段 | 部分完成（用量已加，健康待计划三） |
+| `webui/src/pages/OverviewPage.tsx` | 总量下增加切分/入库两行 | 已完成（2026-12-21） |
+| `webui/src/api/endpoints.ts` | 新增用量与健康字段 | 已完成（`fetchJobsWithAvailability`） |
+| `/api/health` | 增加「切分服务」「入库服务」两行 | 已完成（2026-12-21） |
+| 三个任务页面 | `/api/jobs` 缺服务时显示非阻塞提示 | 已完成（2026-12-21） |
 
 **验收**
 
 - 侧栏分组与小标题符合 §9；
 - 任务完成后页面即时显示本次用量；
 - 前端测试与既有 vitest 用例通过。
+
+**执行记录（2026-12-21）**：`/api/jobs` 的响应体保持纯列表，缺失的服务名在
+`X-Unavailable-Services` 响应头（计划三已发布并由 `tests/test_jobs_fanout.py`
+固定），前端因此新增一个读响应头的 `getWithHeaders`，而不是把响应体改成
+`{jobs, unavailable}`。用量刷新按「进入终态的边沿」触发，页面打开时已经完成的
+任务不会触发重取。
 
 ### P15 — 文档与清理
 
@@ -1150,7 +1158,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 | `AGENTS.md` | 更新架构说明、三层分层、两套存储接入 |
 | `README.md`、`README.en.md` | 三进程启动方式、`.env` 新增项 |
 | `.env.example` | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_CLIENT_ID`、`RAG_STORE_CA_CERT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS` |
-| `docs/PIPELINE-DOCX.md` | 拓扑图更新 |
+| `docs/PIPELINE-DOCX.md` | 拓扑图更新（已有，见该文档 §1） |
 | `rag_workbench/runtime/`、`apps/` | 删除 `SPLIT_SERVICE_MODE`、`INGEST_SERVICE_MODE` 开关 |
 
 **验收**
@@ -1158,6 +1166,13 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 - 静态检查：中台不 import 两个平面；
 - `pytest tests -q` 全绿；
 - 前端构建与 vitest 通过。
+
+**状态（2026-12-21）**：文档部分完成。`SPLIT_SERVICE_MODE` /
+`INGEST_SERVICE_MODE` **未删除**：§16 D7 记的是「三进程稳定后删除」，而当前部署
+仍是单进程（`.env` 不设这两个开关，默认 `local`），README 也把三进程写作可选。
+删掉开关等于同时删掉中台内的两套本地路径（`split.py` / `ingest.py` 中约 20 处
+分支与对应的测试），这需要按「三进程是唯一部署」重新验收一次，不在本计划内单方面
+完成。
 
 ### P16 — LightRAG 存储适配器（自包含，外部依赖）
 
@@ -1185,6 +1200,24 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 - 适配器发出的请求携带 `X-Rag-Doc-Id` / `X-Rag-Job-Id` / `X-Rag-Trace`，
   rag-store 审计表可按 `doc_id` 过滤到对应条目；
 - 任务结束后 `storage_ops` 存在一行 `status=verified`（或 `mismatch`）汇总。
+
+**状态：部分完成（2026-12-21），被 rag-store 阻塞。**
+
+对运行中的网关（0.2.0，`10.63.59.6:8765`）逐项实测：`/v1/openapi.json` 共 20 条
+路由，上述验收项依赖的能力**一条都不存在**——集合不接受自定义列（`fields`、
+`id_mode` 均 422）、没有按条件删除向量行的路由、读回与检索都不返回向量、没有
+按 id 批量读节点/边。此外还有两条既有缺陷：`GET /v1/graph/edges` 与
+`GET /v1/graph/nodes` 静默忽略查询参数，以及 REST 写入无法写入 Milvus 直接
+创建的集合。完整复现见 `docs/RAG-STORE-API-FEEDBACK.md`（V1、V2、V3、G3、D1–D4）。
+
+按 `AGENTS.md` 的「rag-store 的问题只上报、不在 workbench 里绕开」，P16 在存储侧
+补齐前不实施：
+
+- **已完成**：`LightRAG/lightrag/kg/rest_store_client.py`（自包含 httpx 客户端：
+  TLS、401 刷新重试、错误映射、审计头），由 `tests/test_rest_store_client.py` 固定；
+- **未实施**：`rest_store_impl.py`、`rest_store_register.py`、审计注入与读回对账；
+- `LIGHTRAG_VECTOR_STORAGE` / `LIGHTRAG_GRAPH_STORAGE` 保持
+  `MilvusVectorDBStorage` / `Neo4JStorage`。
 
 ### P17 — 清理 slim 脚本引用
 
@@ -1279,8 +1312,8 @@ Neo4j / rag-store。真实环境验证按仓库惯例人工执行一次：三进
 | `STALE_TASK_SECONDS` | `1800` | 任务停留超时阈值 |
 | `SPLIT_SERVICE_URL` | `http://127.0.0.1:8101` | 中台代理目标 |
 | `INGEST_SERVICE_URL` | `http://127.0.0.1:8102` | 中台代理目标 |
-| `LIGHTRAG_VECTOR_STORAGE` | `RestVectorDBStorage`（P16 后） | LightRAG 向量存储类 |
-| `LIGHTRAG_GRAPH_STORAGE` | `RestGraphStorage`（P16 后） | LightRAG 图存储类 |
+| `LIGHTRAG_VECTOR_STORAGE` | `MilvusVectorDBStorage`（`RestVectorDBStorage` 待 rag-store 补齐，见 P16 状态） | LightRAG 向量存储类 |
+| `LIGHTRAG_GRAPH_STORAGE` | `Neo4JStorage`（`RestGraphStorage` 待 rag-store 补齐） | LightRAG 图存储类 |
 
 ---
 
@@ -1303,6 +1336,8 @@ Neo4j / rag-store。真实环境验证按仓库惯例人工执行一次：三进
 | D11 | 删除 `scripts/slim_lightrag.sh`；重新同步上游改为手工保留清单 |
 | D12 | LightRAG 路径审计由四个落点构成（§10.6），不做逐请求拦截 |
 | D13 | `rag-store` 修复未完成前，图与 LightRAG 向量经 `PORT_BACKENDS` 指向 `direct` |
+| D14 | P16 的自定义列/按条件删/批量读在 rag-store 补齐前不实施；workbench 不实现网关的能力（2026-12-21 实测，见 `docs/RAG-STORE-API-FEEDBACK.md`） |
+| D15 | `/api/jobs` 的缺失服务名继续走 `X-Unavailable-Services` 响应头，不改响应体（计划三已发布并固定） |
 
 仍待确认：
 

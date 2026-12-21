@@ -185,7 +185,15 @@ SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
 service. All three must use the same LightRAG and tiktoken, or the downloaded
 slices and the indexed slices disagree at their boundaries. `/api/jobs` merges
 the three sources; when a service is down the rest is still returned, with the
-missing one named in `X-Unavailable-Services`.
+missing one named in `X-Unavailable-Services` and shown on the page as a
+non-blocking notice. `/api/health` gives each service its own row.
+
+**LightRAG's vectors and graph still go straight to Milvus / Neo4j**
+(`LIGHTRAG_VECTOR_STORAGE` / `LIGHTRAG_GRAPH_STORAGE`). The gateway capabilities
+needed to move them behind rag-store's `/v1` — per-collection custom columns,
+delete-rows-by-filter, vectors on read-back, batch node/edge reads — do not exist
+yet; the live record is in
+[`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md).
 
 **With rag-store in oauth mode**, authorize once (device code, approved in a
 browser — no callback server needed):

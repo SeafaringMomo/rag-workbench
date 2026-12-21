@@ -133,6 +133,16 @@ contracts, so model selection and token accounting stay single-sourced. LightRAG
 names its Milvus collections `<workspace>_<namespace>_<model>_<dim>d` and therefore
 never reads or writes the workbench's own collection.
 
+**LightRAG's storages are the SDK ones, for now.** `LIGHTRAG_VECTOR_STORAGE` /
+`LIGHTRAG_GRAPH_STORAGE` select `MilvusVectorDBStorage` / `Neo4JStorage`, so
+LightRAG's vectors and graph do not pass through the store port layer. Backing
+them with rag-store's `/v1` needs collection-level custom columns, delete-rows-by-
+filter, vectors on read-back and batch node/edge reads; the gateway has none of
+them (2026-12-21, `docs/RAG-STORE-API-FEEDBACK.md`). The self-contained client
+that will talk to it — `LightRAG/lightrag/kg/rest_store_client.py`, inside the
+vendored tree so it never imports this package — is written and tested; the
+storages above it wait on the store.
+
 **Engines are exclusive, not layered.** `rag_workbench/services/engines.py` owns the
 engine → storage map: `native` writes `MINIO_BUCKET` + `MILVUS_COLLECTION`,
 `lightrag` writes `MINIO_BUCKET_LIGHTRAG` + LightRAG's collections + Neo4j. Ingest,
@@ -184,7 +194,11 @@ through `POST /internal/documents/{id}/state`, which only UPDATEs: a document th
 user deleted while its split ran must not reappear. `SPLIT_SERVICE_MODE` /
 `INGEST_SERVICE_MODE` choose `local` (in-process, the default) or `remote`; they
 are migration switches and go away once the three-process deployment is the only
-one.
+one. `/api/jobs` stays a plain list whatever the mode: a service that did not
+answer is named in `X-Unavailable-Services`, and the three pages that list jobs
+render that as a non-blocking notice rather than an empty page. `/api/health`
+gives the two planes a row each, probed with its own short timeout instead of
+the 30-minute ingest call timeout.
 
 **The planes only point downward.** `shared/` holds what both planes agree on —
 the `RunSettings` snapshot, `Chunk` and its renderers, the staging store.

@@ -162,7 +162,13 @@ SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
 `SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 为迁移期开关：`local`（默认）在控制进程内
 运行该平面，`remote` 代理到对应服务。三个进程必须使用同一份 LightRAG 与 tiktoken，
 否则下载的切片与索引中的切片边界不一致。`/api/jobs` 会并行合并三方结果；任一服务
-下线时返回其余部分，并在响应头 `X-Unavailable-Services` 中标明缺失的服务。
+下线时返回其余部分，页面据此显示一行非阻塞提示（`切分服务未连接` 等），响应头
+`X-Unavailable-Services` 标明缺失的服务；`/api/health` 为两个服务各列一行。
+
+**LightRAG 的向量与图谱目前仍直连 Milvus / Neo4j**（`LIGHTRAG_VECTOR_STORAGE` /
+`LIGHTRAG_GRAPH_STORAGE`）。改由 rag-store `/v1` 承载所需的能力（集合自定义列、
+按条件删向量、读回向量、批量读节点/边）网关尚未提供，实测记录见
+[`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md)。
 
 **rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
 回调服务）：
