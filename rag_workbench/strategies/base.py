@@ -53,7 +53,6 @@ class IndexResult:
     chunks: int
     profile: str
     collection: str = ""
-    skipped: list[str] = field(default_factory=list)
 
 
 @runtime_checkable
