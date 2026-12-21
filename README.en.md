@@ -243,9 +243,14 @@ rag_workbench/
   paths.py             project root / webui / data / logs / tiktoken cache
   core/                model_registry, usage_store, settings_store, object_keys
   parsing/             document_parser (unified schema), mineru_client
-  services/            split, ai_chunking, qa, staging, ingest, engines, chunking,
-                       documents, conversions, chat,
-                       lightrag_runtime / bridge / engine / ingest
+  shared/              the two planes' contract: settings (RunSettings snapshot),
+                       chunks (Chunk + renderers), staging
+  split_plane/         document -> slices: split, ai_chunking, qa, chunking, chunksets
+  ingest_plane/        slices -> index -> answers: ingest (strategy dispatch), chat
+  strategies/          index destinations: protocol + registry, char_chunk,
+                       lightrag_graph, engine_cache
+  services/            conversion and engine plumbing: documents, conversions,
+                       embedding, engines, lightrag_runtime / bridge / engine / ingest
   ports/               four storage interfaces, data classes, shared validation
   runtime/             the single place that selects a backend per port
   adapters/store/      rag-store `/v1` adapters

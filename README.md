@@ -213,8 +213,12 @@ rag_workbench/
   paths.py             项目根 / webui / data / logs / tiktoken 词表定位
   core/                model_registry、usage_store（SQLite 账本）、settings_store、object_keys
   parsing/             document_parser（统一文档 schema）、mineru_client
-  services/            split、ai_chunking、qa、staging、ingest、engines、chunking、
-                       documents、conversions、chat、
+  shared/              两个 plane 的契约：settings（RunSettings 快照）、chunks
+                       （Chunk 与两个渲染器）、staging（暂存区）
+  split_plane/         文档 → 切片：split、ai_chunking、qa、chunking、chunksets
+  ingest_plane/        切片 → 索引 → 回答：ingest（策略调度）、chat
+  strategies/          索引目标：协议与注册表、char_chunk、lightrag_graph、engine_cache
+  services/            转换与引擎：documents、conversions、embedding、engines、
                        lightrag_runtime / bridge / engine / ingest
   ports/               四个存储接口、数据类、共享校验
   runtime/             唯一决定每个端口用哪个适配器的地方

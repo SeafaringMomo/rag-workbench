@@ -25,10 +25,19 @@ rag_workbench/         the application package
   core/                model_registry, usage_store (SQLite ledger), settings_store,
                        object_store, object_keys (reversible key naming)
   parsing/             document_parser (unified document schema), mineru_client
-  services/            split (upload → parse → chunk → stage), ai_chunking
-                       (anchor-based semantic splitter), qa (question/answer pairs),
-                       staging (local chunk-set store), ingest (target profiles +
-                       engine pool), chunking, documents, conversions, chat,
+  shared/              the two planes' contract: settings.py (the RunSettings
+                       snapshot), chunks.py (Chunk + its two renderers),
+                       staging.py (the local chunk-set store both planes read)
+  split_plane/         document → slices: split (parse → chunk → stage),
+                       ai_chunking (anchor-based semantic splitter), qa
+                       (question/answer pairs), chunking, chunksets
+  ingest_plane/        slices → index → answers: ingest (target profiles +
+                       the strategy dispatcher), chat
+  strategies/          the index destinations: base.py (protocol + request),
+                       __init__.py (registry), char_chunk (native collection),
+                       lightrag_graph (LightRAG index), engine_cache
+  services/            conversion and engine plumbing: documents (parse,
+                       materialize), conversions, embedding, engines,
                        lightrag_runtime, lightrag_bridge / lightrag_engine /
                        lightrag_ingest
   adapters/            storage adapters: store/ (rag-store `/v1`) and direct/
@@ -124,37 +133,67 @@ reindex and delete all branch on the `engine` column of the document row, and th
 workbench chunk sizes are characters while LightRAG's are tokens — never copy one
 into the other.
 
-**Chunking is a step of its own.** `services/chunking.py` holds the two shared
+**Chunking is a step of its own.** `split_plane/chunking.py` holds the two shared
 splitters: the workbench character chunker and LightRAG's own
 `chunking_by_fixed_token` (with its `TiktokenTokenizer` and its pre-chunk text
 normalisation). Never re-implement either — a lookalike tokenizer would make the
 downloaded slices differ from the indexed ones.
 
-**The AI splitter returns positions, not text.** `services/ai_chunking.py` asks the
+**The AI splitter returns positions, not text.** `split_plane/ai_chunking.py` asks the
 model for verbatim anchors and locates them with `str.find` in the original, so
 model-generated text can never enter the index. An anchor that cannot be found is
 dropped and counted (`manifest.dropped_anchors`), never guessed; a failed window
 falls back to fixed splitting only when `AI_CHUNK_FALLBACK_FIXED` allows it.
 
 **Two chunk-set layouts exist.** The legacy upload path uses
-`services/chunksets.py` (in the engine's MinIO bucket); the split page uses
-`services/staging.py` (the same four artifacts under `data/staging/<doc_id>/`).
+`split_plane/chunksets.py` (in the engine's MinIO bucket); the split page uses
+`shared/staging.py` (the same four artifacts under `data/staging/<doc_id>/`).
 New work goes through staging.
 
-**Split and ingest are separate steps, deliberately.** `services/split.py` writes
+**Split and ingest are separate steps, deliberately.** `split_plane/split.py` writes
 `data/staging/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` and the
 original; it touches no database and no gateway, so splitting works while storage
-is down. `services/ingest.py` then maps the three independent switches (MinIO,
+is down. `ingest_plane/ingest.py` then maps the three independent switches (MinIO,
 Milvus, Neo4j) to a profile — `full`, `vectors` (skip KG), `graph`
-(`NoopVectorDBStorage`) or `archive` — and is the only place that constructs an
-engine for a document. Both pages share the `jobs` / `job_items` / `job_steps`
-tables; never add a second progress mechanism.
+(`NoopVectorDBStorage`) or `archive`, and dispatches the write to one registered
+strategy. Both pages share the `jobs` / `job_items` / `job_steps` tables; never
+add a second progress mechanism.
+
+**A destination is a strategy, not a branch.** `strategies/` holds the
+`IndexStrategy` protocol and a registry; `char_chunk` writes the native Milvus
+collection and `lightrag_graph` writes LightRAG's index. The dispatcher
+(`ingest_plane/ingest.py`) looks a name up and hands it one `IndexRequest` — it
+names neither strategy. A new destination is a class plus one `register()` call,
+and `tests/test_ingest_targets.py` proves it by registering a probe and watching
+it run. Built-ins register at app startup and, idempotently, at dispatch, because
+a direct caller has never run the lifespan hook.
+
+**The planes only point downward.** `shared/` holds what both planes agree on —
+the `RunSettings` snapshot, `Chunk` and its renderers, the staging store.
+`split_plane/` produces the artifact, `ingest_plane/` consumes it, and neither
+imports the other. The handoff types live in `shared/` for exactly that reason: a
+shared format imported from `split_plane` would make ingest depend on the
+splitter. `tests/test_layout.py` asserts every direction statically.
+
+**A task runs on a snapshot.** `shared.settings.RunSettings.snapshot()` reads
+each UI-editable knob once, at submit time, and the job carries that object. A
+run that resolved per call would change token size halfway through if the
+settings page were saved mid-job. `None` at a service boundary means "take one
+now", so an older caller is unaffected. Deployment values (endpoints,
+credentials) are deliberately absent: they are not editable from the UI and every
+process reads the same `.env`.
 
 **Engine construction is serialised.** LightRAG reads `MILVUS_DB_NAME`,
 `NEO4J_DATABASE`, `MILVUS_WORKSPACE` and `NEO4J_WORKSPACE` while *constructing*
-storages, so `ingest.EnginePool` holds one global lock across set-env → construct
-→ restore, and keys engines by `(profile, milvus_database, neo4j_database,
-workspace)`. Never construct a `LightRAGEngine` outside the pool for an ingest.
+storages, so `strategies.engine_cache.EngineCache` holds one global lock across
+set-env → construct → restore. It keys engines by `(milvus_database,
+neo4j_database, workspace, model_pair)` and the working directory by the first
+three only: LightRAG allows several engines on one `workspace:namespace` but only
+if they share a backing file, and refusing that is the
+`SharedNamespaceBackingConflictError` a profile-keyed directory produced on
+2026-12-20. `query_engine()` must pass the same model pair the strategy does, or
+a read builds a second instance. Never construct a `LightRAGEngine` outside the
+cache.
 
 **Pre-chunked inserts go through LightRAG's `C` strategy.** The slices are
 registered by a content hash of their text and returned from `chunking_func` only

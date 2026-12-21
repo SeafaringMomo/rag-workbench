@@ -972,15 +972,26 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 
 这三项合并为一组，详细任务拆分见
 [`docs/plans/2026-12-21-p6-p8-strategies-and-layers.md`](plans/2026-12-21-p6-p8-strategies-and-layers.md)。
-本节只记录范围与两条与初版设计不同的决定。
+**状态：已完成。** 本节记录范围、与初版设计不同的决定，以及执行中才暴露的两点。
 
 **范围**
 
 | 项 | 内容 |
 |---|---|
-| P6 策略化 | `strategies/` 协议与注册表；`char_chunk`、`lightrag_graph` 两个策略；`services/ingest.py` 退化为调度器 |
+| P6 策略化 | `strategies/` 协议与注册表；`char_chunk`、`lightrag_graph` 两个策略；`ingest_plane/ingest.py` 退化为调度器 |
 | P7 分层 | `shared/`、`split_plane/`、`ingest_plane/` 三层；依赖方向由 `tests/test_layout.py` 静态断言 |
 | P8 快照 | `RunSettings` 在任务入口冻结；切分与入库服务模块不再 import `runtime_settings` |
+
+**执行中才暴露的两点**
+
+1. **缓存键含模型对，工作目录不含。** 引擎的模型绑定在构造时固定，键里不含模型
+   对时会用旧模型继续嵌入。但工作目录必须仍只按命名空间划分：LightRAG 允许同一
+   namespace 上的多个引擎，前提是它们共用一个工作目录。`query_engine()` 必须传
+   同一模型对，否则读路径会另建实例。
+2. **`staging` 与 `Chunk` 属于 `shared/`，不属于 `split_plane/`。** 它们是两个
+   plane 之间的交接格式。留在 `split_plane/` 会让入库侧依赖切分侧——正是分层要
+   禁止的方向。`shared/chunks.py` 持有 `Chunk` 与两个渲染器，`chunking` 重导出
+   它们。
 
 **决定一：`EnginePool` 保留，移动并改名为 `EngineCache`。**
 
@@ -988,7 +999,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 `SharedNamespaceBackingConflictError` 约束——同一 workspace 的 namespace 只允许
 一个内存副本承载一个文件，第二个引擎指向不同工作目录时 LightRAG 直接拒绝启动
 （2026-12-20 的实际入库失败即此原因）。删除它等于先拆掉约束再另找位置重建，风险
-不对等。改为：移动到 `strategies/lightrag_graph.py`，改名 `EngineCache`、入口
+不对等。改为：移动到 `strategies/engine_cache.py`，改名 `EngineCache`、入口
 `engine_cache()`，`_construction_lock` 与工作目录键保持不变；工作目录键为
 `(milvus_database, neo4j_database, workspace)`，不含 profile，使 `vectors` 与
 `full` 共享目录。
@@ -999,14 +1010,24 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 索引」，与「用哪个策略」是两个概念——一个引擎可以有多套策略。列值仍为
 `native` / `lightrag`，由 `IndexStrategy.engine` 做映射；不新增列、不迁移数据。
 
-**验收**
+**验收（P6–P8 完成状态）**
 
-- `grep -r "ENGINE_NATIVE\|ENGINE_LIGHTRAG" rag_workbench` 返回 0（当前 35 处，分布于 7 个文件）；
-- 注册 `NullStrategy` 后调度器无需修改即可调度；
-- `split_plane` 不 import `ingest_plane`；`api` 不 import 两个平面；
-- `runtime_settings` 在两个平面内出现 0 次；
-- 同一 `(milvus_db, neo4j_db, workspace)` 的两次入库命中同一引擎实例；
-- 任务运行中修改设置不影响该任务的快照，下一次任务使用新值。
+- 注册 `NullStrategy` 后调度器无需修改即可调度 —— 已满足（探测策略用例）；
+- `split_plane` 不 import `ingest_plane` —— 已满足（`tests/test_layout.py`）；
+- `runtime_settings` 在两个平面内出现 0 次 —— 已满足；
+- 同一 `(milvus_db, neo4j_db, workspace, model_pair)` 的两次入库命中同一引擎实例 ——
+  已满足；模型对变化则重建；
+- 任务运行中修改设置不影响该任务的快照，下一次任务使用新值 —— 已满足。
+
+**未满足、留给 P9–P13 的一项：**
+
+- `grep -r "ENGINE_NATIVE\|ENGINE_LIGHTRAG" rag_workbench` 返回 0。当前 35 处，
+  全部位于旧线（`services/documents.py`、`services/conversions.py`、`services/engines.py`
+  的常量定义）与 `split_plane/chunking.py` 的 `chunk_unit()`。新线（`ingest_plane`、
+  `strategies`）已无分派点。旧线随 P9–P13 一并移除，届时该项自然成立；P6 不改旧线。
+
+另外两项与初版设计不同：`api` 仍直接 import 两个平面（P9–P13 会把路由改为代理后
+再收紧），工作目录键不含模型对（原因见上文「执行中才暴露的两点」）。
 
 ### P9 — 中台代理与回调
 
@@ -1188,7 +1209,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 
 | 编号 | 断言 | 对应步骤 |
 |---|---|---|
-| T1 | `strategies/` 无 SDK import；业务层无 `storage_mode`；`ENGINE_*` 出现 0 次 | P6、P7 |
+| T1 | `strategies/` 无 SDK import；业务层无 `storage_mode` | P6、P7 |
 | T2 | 切分任务体与**内层池**的调用落 `domain='split'`；入库抽取落 `ingest` | P0 |
 | T3 | 注册 `NullStrategy` 后 `ingest_plane` 无需修改即可调度 | P6 |
 | T4 | 同一组 `VectorRow` 经两个运行时写入后读回字段逐一相等 | P2、P3 |

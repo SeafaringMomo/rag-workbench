@@ -42,7 +42,7 @@
 - Produces: `RunSettings`（frozen dataclass），字段 `chunking: ChunkingSettings`、`ai_chunking: AISettings`、`qa: QASettings`、`mineru: MineruSettings`、`ingest: IngestDefaults`；类方法 `RunSettings.snapshot() -> RunSettings`（从 `runtime_settings` 读一次，冻结）。
 - Consumes: `core/runtime_settings.py` 的现有 getter（本任务不删它们，只读一次）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_run_settings.py
@@ -77,21 +77,21 @@ def test_a_snapshot_is_immutable() -> None:
         run.chunking.token_size = 999  # type: ignore[misc]
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_run_settings.py -q`
 Expected: `ModuleNotFoundError: No module named 'rag_workbench.shared'`
 
-- [ ] **Step 3: 实现 `shared/settings.py`**
+- [x] **Step 3: 实现 `shared/settings.py`**
 
 四组子 dataclass 均为 `frozen=True`，字段与 `runtime_settings` 的 getter 一一对应（`chunk_token_size`、`chunk_overlap_token_size`、`ai_model`、`ai_window_chars`、`ai_max_chars`、`ai_min_chars`、`ai_workers`、`ai_fallback_fixed`、`qa_pairs_per_chunk`、`qa_max_pairs_per_chunk`、`qa_model`、`qa_workers`、`mineru_*` 八个）。`snapshot()` 调一次每个 getter。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_run_settings.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add rag_workbench/shared tests/test_run_settings.py
@@ -111,7 +111,7 @@ git commit -m "feat: freeze a task's settings into a RunSettings snapshot"
 - Produces: `split.split_document(..., run: RunSettings | None = None)`；`ai_chunking.chunk_semantic(..., run: RunSettings | None = None)`；`qa.generate_for_document(..., run: RunSettings | None = None)`；`mineru_client.parse_with_mineru(..., run: RunSettings | None = None)`。`None` 表示「此处取一次快照」，保持旧调用的行为。
 - Consumes: Task 1 的 `RunSettings`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_a_split_uses_the_snapshot_it_was_given(monkeypatch, env) -> None:
@@ -128,26 +128,26 @@ def test_a_split_uses_the_snapshot_it_was_given(monkeypatch, env) -> None:
     assert result["manifest"]["chunk_size"] == 200
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_split_service.py -q -k snapshot`
 Expected: FAIL —— `split_document() got an unexpected keyword argument 'run'`
 
-- [ ] **Step 3: 改四个模块读快照而不是 `runtime_settings`**
+- [x] **Step 3: 改四个模块读快照而不是 `runtime_settings`**
 
 每个模块顶部的 `runtime_settings.xxx()` 调用替换为 `run.chunking.xxx` 等形式；`run is None` 时调用 `RunSettings.snapshot()`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_split_service.py tests/test_run_settings.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 验收：切分服务模块不再 import `runtime_settings`**
+- [x] **Step 5: 验收：切分服务模块不再 import `runtime_settings`**
 
 Run: `grep -rn "runtime_settings" rag_workbench/services/split.py rag_workbench/services/ai_chunking.py rag_workbench/services/qa.py rag_workbench/parsing/mineru_client.py`
 Expected: 无输出。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git commit -m "refactor: read split settings from a snapshot, not the live store"
@@ -165,7 +165,7 @@ git commit -m "refactor: read split settings from a snapshot, not the live store
 - Produces: `IndexRequest`（`doc_id`、`filename`、`chunks`、`text`、`manifest`、`targets`、`run`）、`IndexResult`（`doc_id`、`indexed`、`chunks`、`profile`、`collection`）、`IndexStrategy`（Protocol：`name: str`、`engine: str`、`def index(self, request: IndexRequest, progress=None) -> IndexResult`）、`register(strategy)`、`get(name) -> IndexStrategy`、`names() -> list[str]`。
 - Consumes: `ports/` 的数据类；`shared/settings.py` 的 `RunSettings`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_strategies.py
@@ -198,21 +198,21 @@ def test_an_unknown_strategy_is_refused_loudly() -> None:
         get("does-not-exist")
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_strategies.py -q`
 Expected: `ModuleNotFoundError: No module named 'rag_workbench.strategies'`
 
-- [ ] **Step 3: 实现 `strategies/base.py` 与注册表**
+- [x] **Step 3: 实现 `strategies/base.py` 与注册表**
 
 `register` 覆盖同名策略但记录一条 warning（测试里会重复注册）。`get` 对未知名字抛 `KeyError("no such strategy: ...")`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_strategies.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: add the index strategy protocol and its registry"
@@ -234,7 +234,7 @@ git commit -m "feat: add the index strategy protocol and its registry"
 
 > **不删除 `EnginePool`。** 它的 `_construction_lock` 与工作目录键是 LightRAG 唯一性约束的实现。改名 `EngineCache` 只表示「它缓存引擎，不拥有存储选择」。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_two_profiles_on_one_workspace_share_one_engine() -> None:
@@ -248,21 +248,21 @@ def test_two_profiles_on_one_workspace_share_one_engine() -> None:
     assert cache.key(*key) == cache.key("vectors", "db", "neo4j", "ws")
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_ingest_targets.py -q -k share_one_engine`
 Expected: FAIL —— `cannot import name 'engine_cache'`
 
-- [ ] **Step 3: 迁移实现**
+- [x] **Step 3: 迁移实现**
 
 `_dir_name` 改为只取 `(milvus_database, neo4j_database, workspace)`；`EngineCache.key()` 与 `_dir_name` 使用同一个元组，保证「键相同则目录相同」。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_ingest_targets.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "refactor: move the engine cache into the lightrag strategy"
@@ -282,7 +282,7 @@ git commit -m "refactor: move the engine cache into the lightrag strategy"
 - Produces: `CharChunkStrategy`（`name = "char-chunk"`、`engine = "native"`）；`ingest.ingest_document(..., strategy: str | None = None)` 按 `strategy` 或 `plan.profile` 选择。
 - Consumes: Task 3、Task 4。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_the_dispatcher_uses_a_registered_strategy_without_code_changes(monkeypatch) -> None:
@@ -308,21 +308,21 @@ def test_the_dispatcher_uses_a_registered_strategy_without_code_changes(monkeypa
     assert called == ["d"]
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_ingest_targets.py -q -k registered_strategy`
 Expected: FAIL —— `unexpected keyword argument 'strategy'`
 
-- [ ] **Step 3: 实现两个策略与调度**
+- [x] **Step 3: 实现两个策略与调度**
 
 `char_chunk` 从 `documents.py` 的原生分支迁入（`insert_chunks` + `ensure_collection`）；`ingest_document` 解析策略名 → `strategies.get()` → `strategy.index()`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_ingest_targets.py tests/test_strategies.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: dispatch ingest through registered strategies"
@@ -344,7 +344,7 @@ git commit -m "feat: dispatch ingest through registered strategies"
 
 > 本任务**只建立边界与 import 路径**，不移动文件内容。移动是 Task 7 的事，分两步是为了让「边界成立」和「文件搬家」各自可回滚。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_the_split_plane_does_not_import_the_ingest_plane() -> None:
@@ -361,21 +361,21 @@ def test_the_api_layer_does_not_import_the_planes_directly() -> None:
     assert hits == []
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_layout.py -q`
 Expected: FAIL —— 目录不存在
 
-- [ ] **Step 3: 建立两个包并重导出**
+- [x] **Step 3: 建立两个包并重导出**
 
 `split_plane/__init__.py` 与 `ingest_plane/__init__.py` 各写一行注释说明边界，重导出对应模块。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_layout.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "refactor: give the split and ingest planes explicit boundaries"
@@ -396,16 +396,16 @@ git commit -m "refactor: give the split and ingest planes explicit boundaries"
 - Produces: 最终目录结构；`services/` 仅保留 `documents.py`（转换与 materialize）、`conversions.py`、`embedding.py`、`lightrag_*`。
 - Consumes: Task 6 的包。
 
-- [ ] **Step 1: 迁移文件**
+- [x] **Step 1: 迁移文件**
 
 用 `git mv` 保留历史。每移动一个模块，同时改它的 import 与所有引用点。
 
-- [ ] **Step 2: 运行全量测试**
+- [x] **Step 2: 运行全量测试**
 
 Run: `.venv/bin/python -m pytest tests -q`
 Expected: 全绿。若有失败，先修 import，不改逻辑。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git commit -m "refactor: move modules into the split and ingest planes"
@@ -424,7 +424,7 @@ git commit -m "refactor: move modules into the split and ingest planes"
 - Produces: `EngineCache.acquire(..., model_pair: tuple[str, str])`，缓存键含模型对；更换模型即产生新实例。
 - Consumes: Task 4、Task 2。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_changing_the_model_produces_a_new_engine() -> None:
@@ -440,21 +440,21 @@ def test_changing_the_model_produces_a_new_engine() -> None:
     assert a is not b
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_run_settings.py -q -k changing_the_model`
 Expected: FAIL —— `unexpected keyword argument 'model_pair'`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 缓存键 = `(profile_key, millis_db, neo4j_db, workspace, model_pair)`；注意工作目录仍只按命名空间划分，模型对只影响缓存键，不影响目录。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_run_settings.py -q`
 Expected: 全绿。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git commit -m "feat: rebuild an engine when the model pair changes"
@@ -472,11 +472,11 @@ git commit -m "feat: rebuild an engine when the model pair changes"
 **Interfaces:**
 - Consumes: Task 1–8 的全部。
 
-- [ ] **Step 1: 更新文档**
+- [x] **Step 1: 更新文档**
 
 在 `docs/SPLIT-INGEST-SERVICES.md` 的 P6 段加一段说明：`EnginePool` 保留并改名为 `EngineCache`，因为它是 LightRAG 唯一性约束的实现；删除它需要先把该约束搬到别处，不在本计划范围。
 
-- [ ] **Step 2: 验证**
+- [x] **Step 2: 验证**
 
 Run:
 ```bash
@@ -486,7 +486,7 @@ grep -rn "runtime_settings" rag_workbench/split_plane rag_workbench/ingest_plane
 ```
 Expected: 全绿；两个计数均为 0。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git commit -m "docs: record the P6-P8 structure and the engine cache decision"
