@@ -175,6 +175,17 @@ owns the pool, and `lightrag_engine.get_engine()` delegates to
 the pool. The pool key uses `Targets.resolved_*`, so an unsanitised
 `MILVUS_DATABASE` (e.g. `apptest-database`) cannot yield two engines.
 
+**rag-store's API problems are reported, never adapted around.** If a store
+call returns the wrong shape, a capability is missing, a field is undocumented,
+or the contract forces an awkward client, write it into
+`docs/RAG-STORE-API-FEEDBACK.md` (symptom, reproduction, expected behaviour,
+options with trade-offs) and tell the maintainer. Do not add a layer here that
+compensates for the store's behaviour: the store is the one that should become
+correct, and a private workaround leaves it broken for every other client. This
+is not the same as a supported client-side mode — `STORAGE_BACKEND=direct`, the
+TLS trust anchor and the token store are choices this project owns, not
+corrections to the store.
+
 **Object keys are the user's name.** The gateway follows S3 rules (rag-store
 `174c99a`), so `core/object_keys.py` keeps the filename verbatim — no encoding,
 and the MinIO console shows what was uploaded. It owns the two constraints that
