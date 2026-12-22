@@ -31,10 +31,24 @@ APP_VERSION = runtime.APP_VERSION
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     from rag_workbench import strategies
+    from rag_workbench.api.services import service_control
+    from rag_workbench.config import settings
 
     strategies.register_builtin()
     runtime.startup()
+    # The services are child processes of this one, so a failure to start them
+    # is logged and the control plane still serves: without it there is no way
+    # to reach the button that would fix them.
+    try:
+        if settings.auto_start_services:
+            service_control().autostart()
+    except Exception:
+        logger.exception("could not start the services")
     yield
+    try:
+        service_control().shutdown()
+    except Exception:
+        logger.exception("could not stop the services")
     runtime.shutdown()
 
 

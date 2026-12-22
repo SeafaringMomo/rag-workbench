@@ -12,7 +12,13 @@ timeouts that cannot succeed.
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
+
+# The control plane starts the two services on startup, which is right for a
+# deployment and wrong for the suite: every `TestClient(app)` would spawn real
+# processes. This has to be set before `rag_workbench.config` is imported.
+os.environ["AUTO_START_SERVICES"] = "false"
 
 import pytest
 
