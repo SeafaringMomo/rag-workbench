@@ -359,9 +359,10 @@ Style: Python 3.12, type annotations, absolute `from rag_workbench...` imports,
 - Splitting and ingest are separate processes. The control plane starts them
   by default; with `AUTO_START_SERVICES` off and nothing started by hand, both
   endpoints answer 502 and each page says its service is not connected.
-- Stopping the control plane stops the services it started (work in flight is
-  cancelled); processes started elsewhere are left alone. The buttons do not
-  reach another host, and cannot pause a service's internal queue.
+- Stopping the control plane stops the idle services it started; one with jobs
+  in flight is left to finish (the next control plane finds it as external).
+  Processes started elsewhere are left alone. The buttons do not reach another
+  host, and cannot pause a service's internal queue.
 - LightRAG's vectors and graph still go straight to Milvus / Neo4j: the gateway
   has no custom columns, delete-rows-by-filter, vectors on read-back or batch
   node/edge reads yet (see `docs/RAG-STORE-API-FEEDBACK.md`).

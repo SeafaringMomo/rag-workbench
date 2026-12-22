@@ -134,3 +134,26 @@ def test_a_whole_timeout_can_be_passed_to_the_constructor() -> None:
     assert isinstance(client.timeout, httpx.Timeout)
     with pytest.raises(ServiceError):
         client.request("GET", "/v1/healthz")
+
+
+def test_a_timeout_raises_service_error_even_with_a_whole_timeout() -> None:
+    """The timeout message must not assume the timeout is a number.
+
+    `_healthy()` constructs with `httpx.Timeout(2.0)`; the error path formatted
+    `self.timeout` with `:.0f`, which raises TypeError for a Timeout. That
+    escaped `_healthy`'s `except ServiceError`, so a spawned service that was
+    slow to answer made `start()` return 500 after the process was already up.
+    """
+    import httpx
+
+    from rag_workbench.proxy.client import ServiceClient, ServiceError
+
+    client = ServiceClient(base_url="http://127.0.0.1:1",
+                           timeout=httpx.Timeout(0.01), name="probe")
+    transport_error = httpx.ConnectTimeout("timed out")
+    monkeypatch_transport = httpx.MockTransport(
+        lambda request: (_ for _ in ()).throw(transport_error))
+    client._transport = monkeypatch_transport
+
+    with pytest.raises(ServiceError, match="timed out"):
+        client.request("GET", "/v1/healthz")

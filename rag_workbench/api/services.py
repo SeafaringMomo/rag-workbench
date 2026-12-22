@@ -29,6 +29,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -270,9 +271,32 @@ class ServiceControl:
         return self._status_of(name)
 
     # ------------------------------------------------------- lifecycle
+    def shutdown(self) -> None:
+        """Stop the children this process started, except any with work in flight.
+
+        The button refuses a busy stop for a reason; a control-plane exit is the
+        same action without a user to answer it, so an idle service is stopped
+        and a busy one is left running. It was started detached and reports its
+        outcome to the control plane's `documents` table, so leaving it costs
+        nothing but a process the next control plane finds as `external`.
+        """
+        for name in list(self._managed):
+            try:
+                if self.busy(name):
+                    logger.warning(
+                        "leaving %s running: it has jobs in flight (pid %d)",
+                        name, self._managed[name].pid)
+                    continue
+                self.stop(name, force=True)
+            except Exception:
+                logger.exception("shutdown could not stop %s", name)
+        self.release()
+
     def autostart(self) -> None:
         """Bring both services up; a failure is logged, never raised."""
-        for name in SERVICES:
+        # Concurrently: serially, two services that never become healthy would
+        # delay the server's first request by twice the start timeout.
+        def one(name: str) -> None:
             try:
                 result = self.start(name)
                 if result.get("error"):
@@ -280,14 +304,12 @@ class ServiceControl:
             except Exception:
                 logger.exception("autostart failed for %s", name)
 
-    def shutdown(self) -> None:
-        """Stop only the children this process started."""
-        for name in list(self._managed):
-            try:
-                self.stop(name, force=True)
-            except Exception:
-                logger.exception("shutdown could not stop %s", name)
-        self.release()
+        threads = [threading.Thread(target=one, args=(name,), daemon=True)
+                   for name in SERVICES]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
 
 _control: ServiceControl | None = None

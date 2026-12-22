@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -141,3 +142,46 @@ def test_a_service_that_never_answers_is_reported_running_with_an_error(
     assert result["status"] == "running"
     assert "health" in result["error"].lower()
     assert procs[0].poll() is None
+
+
+def test_shutdown_leaves_a_busy_service_running(control, monkeypatch) -> None:
+    """A control-plane exit must not discard work the button would refuse to.
+
+    `stop(force=True)` on shutdown skipped the busy guard, so Ctrl-C on a
+    running split cancelled it with no 409, no count and no confirm. An idle
+    service is still cleaned up; a busy one is left to finish (it is detached,
+    and the next control plane sees it as external).
+    """
+    ctl, _, procs = control
+    ctl.start("split")
+    ctl.start("ingest")
+    monkeypatch.setattr(ctl, "busy", lambda name: 2 if name == "split" else 0)
+
+    ctl.shutdown()
+
+    assert procs[0].poll() is None, "split had jobs in flight; it must survive"
+    assert procs[1].poll() is not None, "ingest was idle and is stopped"
+    assert list(ctl._managed) == ["split"]
+
+
+def test_autostart_starts_both_services_concurrently(control, monkeypatch) -> None:
+    """The spec says concurrent; serially a failing pair blocks startup 2x."""
+    ctl, _, _ = control
+    seen: list[str] = []
+    overlapped: list[bool] = []
+    started = threading.Event()
+
+    def slow_start(name):
+        seen.append(name)
+        if len(seen) == 1:
+            # Held until the other start has begun. A serial implementation
+            # never gets there, and the timeout is recorded rather than
+            # raised: `autostart` swallows per-service errors by design.
+            overlapped.append(started.wait(timeout=1.0))
+        started.set()
+        return {"name": name, "status": "running", "error": ""}
+
+    monkeypatch.setattr(ctl, "start", slow_start)
+    ctl.autostart()
+    assert sorted(seen) == ["ingest", "split"]
+    assert overlapped == [True], "the two starts ran one after the other"

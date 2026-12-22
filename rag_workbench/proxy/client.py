@@ -93,7 +93,9 @@ class ServiceClient:
             with self._client() as client:
                 response = client.request(method, path, **kwargs)
         except httpx.TimeoutException as exc:
-            raise ServiceError(f"{self.name} timed out after {self.timeout:.0f}s: {exc}",
+            # `timeout` may be a whole `httpx.Timeout`, which has no numeric
+            # format; describing the exception is enough either way.
+            raise ServiceError(f"{self.name} timed out: {exc}",
                                service=self.name) from exc
         except httpx.HTTPError as exc:
             raise ServiceError(f"{self.name} unreachable: {exc}",

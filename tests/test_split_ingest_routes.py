@@ -525,3 +525,18 @@ def test_the_callback_url_follows_the_bind_address(monkeypatch) -> None:
     monkeypatch.setenv("HOST", "0.0.0.0")
     assert config._control_url() == "http://127.0.0.1:1579"
 
+
+
+def test_the_env_template_does_not_pin_the_callback_to_the_loopback() -> None:
+    """`cp .env.example .env` must not reproduce the callback bug.
+
+    The template sets HOST to a LAN address; an explicit 127.0.0.1 callback
+    there is unreachable, so a fresh install would leave documents at
+    `splitting`. The key must be present (documented) but empty (derived).
+    """
+    from pathlib import Path
+
+    template = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
+    lines = [line.strip() for line in template.splitlines()
+             if line.strip().startswith("CONTROL_SERVICE_URL")]
+    assert lines == ["CONTROL_SERVICE_URL="], lines
