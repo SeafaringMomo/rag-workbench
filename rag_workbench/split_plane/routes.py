@@ -151,7 +151,10 @@ async def create_job_endpoint(
         content_type=file.content_type or "application/octet-stream",
         chunker=chunker, size=size, overlap=overlap, ai_options=ai_options,
         use_mineru=use_mineru, qa_pairs=qa_pairs, qa_model=qa_model or None,
-        mineru_options=mineru_options, snapshot=RunSettings.snapshot())
+        mineru_options=mineru_options, snapshot=RunSettings.snapshot(),
+        # Resolved here, on the caller's thread: the pool thread may outlive
+        # this request and must not read a settings value that changed since.
+        staging_root=str(staging.staging_root()))
     return {"job_id": job_id, "document_id": doc_id, "filename": filename,
             "status": "queued", "chunker": chunker}
 
@@ -224,7 +227,8 @@ async def regenerate_qa(doc_id: str, req: QARequest,
                               doc_id=doc_id,
                               pairs_per_chunk=req.pairs_per_chunk,
                               model=req.model,
-                              snapshot=RunSettings.snapshot())
+                              snapshot=RunSettings.snapshot(),
+                              staging_root=str(staging.staging_root()))
     return {"job_id": job_id, "document_id": doc_id, "status": "queued"}
 
 

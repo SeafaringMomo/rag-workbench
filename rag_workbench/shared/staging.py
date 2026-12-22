@@ -22,6 +22,9 @@ share the artifact schema so a chunk set can be moved between them.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
+
 import json
 import logging
 import os
@@ -49,7 +52,29 @@ class StagingError(RuntimeError):
 
 # ------------------------------------------------------------------- paths
 def staging_root() -> Path:
-    return Path(settings.staging_dir)
+    """The staging root for this thread, or the configured one.
+
+    A job body captures its root when it is submitted (`bind_root`) and runs
+    with it. Without that a job that outlives its submitter resolves whatever
+    `settings` says *now*: a test that patches the root and returns would have
+    its pool thread write into the deployment's real `data/staging`, and a
+    settings change mid-job would split one document across two roots.
+    """
+    bound = _ROOT.get()
+    return Path(bound) if bound else Path(settings.staging_dir)
+
+
+_ROOT = contextvars.ContextVar("staging_root", default="")
+
+
+@contextlib.contextmanager
+def bind_root(root: str):
+    """Run this block against `root`, whatever `settings` says meanwhile."""
+    token = _ROOT.set(str(root))
+    try:
+        yield
+    finally:
+        _ROOT.reset(token)
 
 
 def document_dir(doc_id: str) -> Path:
