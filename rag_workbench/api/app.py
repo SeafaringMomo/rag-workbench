@@ -19,8 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from rag_workbench.api import runtime
 from rag_workbench.api.routes import (chat, conversions, documents, graph,
                                       ingest, internal,
-                                      settings as settings_routes, split, system,
-                                      usage)
+                                      services, settings as settings_routes,
+                                      split, system, usage)
 from rag_workbench.paths import WEBUI_DIST
 
 logger = logging.getLogger("rag-workbench")
@@ -80,6 +80,7 @@ app.include_router(split.router)
 app.include_router(ingest.router)
 app.include_router(settings_routes.router)
 app.include_router(usage.router)
+app.include_router(services.router)
 
 
 def _mount_webui() -> None:
