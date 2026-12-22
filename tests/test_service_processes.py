@@ -1,0 +1,143 @@
+"""The control plane starts and stops the two services; it owns nothing inside them."""
+from __future__ import annotations
+
+import dataclasses
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from rag_workbench.api import services as services_module
+
+
+class FakeProc:
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._alive = True
+        self.returncode = None
+
+    def poll(self):
+        return None if self._alive else 0
+
+    def terminate(self):
+        self._alive = False
+
+    def kill(self):
+        self._alive = False
+
+    def wait(self, timeout=None):
+        self._alive = False
+        return 0
+
+
+@pytest.fixture()
+def control(tmp_path, monkeypatch):
+    """A control object with its state files under a temp directory."""
+    monkeypatch.setattr(services_module, "STATE_DIR", tmp_path)
+    # `Settings` is a frozen dataclass, so a shortened wait is a replaced
+    # instance rather than an attribute write. Production code still reads
+    # `settings.service_start_timeout`.
+    monkeypatch.setattr(services_module, "settings", dataclasses.replace(
+        services_module.settings,
+        service_start_timeout=0.2, service_stop_timeout=0.2))
+    spawned: list[tuple] = []
+    procs: list[FakeProc] = []
+
+    def fake_popen(argv, **kwargs):
+        proc = FakeProc(1000 + len(procs))
+        spawned.append((argv, kwargs))
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    # A freshly spawned service is "healthy" immediately: probing is a port
+    # check and these tests have no server.
+    monkeypatch.setattr(services_module, "_healthy", lambda url: True)
+    # Nothing is listening on these ports in the suite.
+    monkeypatch.setattr(services_module, "_port_open", lambda url: False)
+    return services_module.ServiceControl(), spawned, procs
+
+
+def test_start_spawns_the_service_module_and_records_the_pid(control) -> None:
+    ctl, spawned, procs = control
+
+    result = ctl.start("split")
+
+    assert result["status"] == "running" and result["managed"] is True
+    assert result["pid"] == procs[0].pid
+    argv, kwargs = spawned[0]
+    assert argv[1:] == ["-m", "rag_workbench.apps.split_app"]
+    assert kwargs["start_new_session"] is True
+
+
+def test_starting_a_service_that_is_already_up_is_a_no_op(control, monkeypatch) -> None:
+    ctl, spawned, _ = control
+    monkeypatch.setattr(services_module, "_port_open", lambda url: True)
+
+    result = ctl.start("split")
+
+    assert spawned == []
+    assert result["status"] == "external" and result["managed"] is False
+
+
+def test_stop_terminates_only_a_managed_process_and_clears_the_record(control) -> None:
+    ctl, _, procs = control
+    ctl.start("split")
+
+    result = ctl.stop("split")
+
+    assert procs[0].poll() is not None
+    assert result["status"] == "stopped"
+    assert ctl._managed == {}
+
+
+def test_stop_of_an_external_service_is_refused(control, monkeypatch) -> None:
+    ctl, _, _ = control
+    monkeypatch.setattr(services_module, "_port_open", lambda url: True)
+    with pytest.raises(services_module.ServiceConflict, match="external"):
+        ctl.stop("split")
+
+
+def test_stop_with_jobs_in_flight_is_refused_unless_forced(control, monkeypatch) -> None:
+    ctl, _, procs = control
+    ctl.start("split")
+    monkeypatch.setattr(ctl, "busy", lambda name: 2)
+
+    with pytest.raises(services_module.ServiceBusy) as exc:
+        ctl.stop("split")
+    assert exc.value.count == 2
+    assert procs[0].poll() is None, "a refused stop must not signal the process"
+
+    assert ctl.stop("split", force=True)["status"] == "stopped"
+
+
+def test_a_second_control_instance_cannot_manage_the_same_services(control, tmp_path, monkeypatch) -> None:
+    ctl, _, _ = control
+    other = services_module.ServiceControl()
+
+    assert ctl.acquire() is True
+    assert other.acquire() is False
+    ctl.release()
+
+
+def test_an_unknown_service_name_is_rejected(control) -> None:
+    ctl, _, _ = control
+    with pytest.raises(KeyError):
+        ctl.start("worker")
+
+
+def test_a_service_that_never_answers_is_reported_running_with_an_error(
+        control, monkeypatch) -> None:
+    """A spawned process is not healthy just because it exists.
+
+    The button must stay useful when the child dies on import: status says
+    running (the PID is live), and `error` says health never came up.
+    """
+    ctl, _, procs = control
+    monkeypatch.setattr(services_module, "_healthy", lambda url: False)
+
+    result = ctl.start("split")
+
+    assert result["status"] == "running"
+    assert "health" in result["error"].lower()
+    assert procs[0].poll() is None

@@ -182,6 +182,12 @@ class Settings:
     # callers.
     split_service_url: str = os.getenv("SPLIT_SERVICE_URL", "http://127.0.0.1:8101")
     ingest_service_url: str = os.getenv("INGEST_SERVICE_URL", "http://127.0.0.1:8102")
+    # The control plane can start the two services itself, so a single terminal
+    # is enough. The waits below bound the health poll after a spawn and the
+    # grace period after SIGTERM; neither is the 30-minute call timeout.
+    auto_start_services: bool = _bool("AUTO_START_SERVICES", True)
+    service_start_timeout: int = int(os.getenv("SERVICE_START_TIMEOUT", "90"))
+    service_stop_timeout: int = int(os.getenv("SERVICE_STOP_TIMEOUT", "15"))
     # Where the two services reach the control plane (the callback endpoint).
     control_service_url: str = os.getenv("CONTROL_SERVICE_URL", "http://127.0.0.1:1579")
     service_token: str = os.getenv("SERVICE_TOKEN", "")
