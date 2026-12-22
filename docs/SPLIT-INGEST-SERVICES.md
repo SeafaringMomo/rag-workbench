@@ -1187,6 +1187,19 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 
 验收：`grep -rn "SERVICE_MODE" rag_workbench` 为 0，其余两项全绿。
 
+**后续（同日）：进程启停，而不是回到进程内。** 三进程要求开三个终端，日常不便。新增
+`api/services.py`：中台启动时拉起两个服务（`AUTO_START_SERVICES`，默认开），总览页
+「服务」卡片提供启动/停止。它**不改调用方式**：中台仍经 HTTP 调用，按钮只决定进程是否
+存在，因此与被删除的 local/remote 开关性质相反。状态分三种——本进程启动的（可停止）、
+外部启动的（只观察）、未运行的。有任务在跑时停止返回 409 并给出数量，`force=true` 才
+取消；跨进程用 `data/services.lock` 的 `flock` 保证只有一个中台管理子进程。设计与计划见
+`docs/superpowers/specs/2026-12-22-service-process-control-design.md` 与
+`docs/superpowers/plans/2026-12-22-service-process-control.md`。
+
+同期发现并修复一个与部署有关的缺陷：`CONTROL_SERVICE_URL` 原默认硬编码
+`http://127.0.0.1:1579`，而 `.env` 里 `HOST=192.168.137.96`，中台并不监听回环地址，
+服务回调必然失败、文档停在 `splitting`。现默认由 `HOST`/`PORT` 推导（通配地址取回环）。
+
 ### P16 — LightRAG 存储适配器（自包含，外部依赖）
 
 **前置条件**：rag-store 完成自定义列、无向边、REST 删边三项修复。

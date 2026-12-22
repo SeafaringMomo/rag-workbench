@@ -67,7 +67,10 @@ class ServiceClient:
                  transport: httpx.BaseTransport | None = None):
         self.base_url = base_url.rstrip("/")
         self.token = token
-        self.timeout = float(timeout)
+        # A whole `Timeout` is kept as given (a health probe wants connect
+        # bounded too); a number keeps the per-phase default from `_client`.
+        self.timeout = (timeout if isinstance(timeout, httpx.Timeout)
+                        else float(timeout))
         self.name = name or _derived_name(base_url)
         self._transport = transport
 

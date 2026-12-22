@@ -17,6 +17,19 @@ def _bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
+def _control_url() -> str:
+    """The address the callback should use, derived from HOST / PORT.
+
+    A bind address of `0.0.0.0` or `::` is not an address to dial, so it falls
+    back to the loopback; every other host is used as written.
+    """
+    host = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
+    if host in {"0.0.0.0", "::", "[::]"}:
+        host = "127.0.0.1"
+    port = os.getenv("PORT", "1579")
+    return f"http://{host}:{port}"
+
+
 def _path(name: str, default: str) -> str:
     """Resolve a configured filesystem path against the project root.
 
@@ -189,7 +202,10 @@ class Settings:
     service_start_timeout: int = int(os.getenv("SERVICE_START_TIMEOUT", "90"))
     service_stop_timeout: int = int(os.getenv("SERVICE_STOP_TIMEOUT", "15"))
     # Where the two services reach the control plane (the callback endpoint).
-    control_service_url: str = os.getenv("CONTROL_SERVICE_URL", "http://127.0.0.1:1579")
+    # It follows HOST/PORT unless set explicitly: a workbench bound to
+    # 192.168.137.96 never answers on 127.0.0.1, and a callback pointed at the
+    # loopback would fail on every split while looking like a service problem.
+    control_service_url: str = os.getenv("CONTROL_SERVICE_URL") or _control_url()
     service_token: str = os.getenv("SERVICE_TOKEN", "")
     # The legacy synchronous ingest blocks for as long as the write takes.
     service_call_timeout: int = int(os.getenv("SERVICE_CALL_TIMEOUT", "1800"))

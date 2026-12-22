@@ -160,22 +160,28 @@ cp .env.example .env             # fill in AI_API_KEY and service addresses
 ```
 
 Splitting and ingest are each their own process and the control plane only
-proxies, so **start all three** — an upload or an ingest against the control
-plane alone answers 502. In one terminal, in order (one code tree, one `.venv`,
-one `.env`):
+proxies. **The control plane starts both of them** (`AUTO_START_SERVICES=true`
+by default), so one command is enough:
 
 ```bash
-.venv/bin/python -m rag_workbench.apps.split_app    # split, :8101
-.venv/bin/python -m rag_workbench.apps.ingest_app   # ingest, :8102
 .venv/bin/python app.py                             # control plane
 ```
+
+The 服务 card on the Overview page shows each service and offers **start /
+stop**. It only runs a process — nothing inside a service is changed. Stopping
+one with jobs in flight asks first, because the stop cancels them.
+
+You can still run them by hand in separate terminals (one code tree, one
+`.venv`, one `.env`); the control plane detects a service started that way as
+`external` and observes it without offering a stop button.
 
 Open `http://127.0.0.1:8000` (see `HOST` / `PORT`), API docs at `/docs`.
 
 The three processes reach each other through `.env`: `SPLIT_SERVICE_URL`,
-`INGEST_SERVICE_URL`, and the `CONTROL_SERVICE_URL` the services call back on
-(default `http://127.0.0.1:1579` — **set it to wherever the control plane really
-listens**, or a finished split/ingest never updates its document row).
+`INGEST_SERVICE_URL`, and the `CONTROL_SERVICE_URL` the services call back on.
+That default follows `HOST` / `PORT` (the loopback when bound to `0.0.0.0`), so
+it usually needs no setting; if you set it, it must match where the control
+plane really listens, or a finished split/ingest never updates its document row.
 `SERVICE_TOKEN` is an optional loopback guard; empty means this host only.
 
 **Storage** defaults to the rag-store gateway (`STORAGE_BACKEND=store`), so start
@@ -246,7 +252,7 @@ folder can be packaged and moved. Recreate `.venv` with
 | Chunking | `CHUNK_SIZE`, `CHUNK_OVERLAP`, `LIGHTRAG_CHUNK_TOKEN_SIZE`, `AI_CHUNK_*`, `QA_*` |
 | Storage | `MILVUS_URI`, `MINIO_ENDPOINT`, `NEO4J_URI`, buckets and collections |
 | Storage access | `STORAGE_BACKEND`, `PORT_BACKENDS`, `RAG_STORE_*` |
-| Service split | `SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `CONTROL_SERVICE_URL`, `SERVICE_TOKEN`, `SERVICE_CALL_TIMEOUT`, `STALE_TASK_SECONDS`, `SPLIT_LEDGER`, `INGEST_LEDGER` |
+| Service split | `SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `CONTROL_SERVICE_URL`, `AUTO_START_SERVICES`, `SERVICE_START_TIMEOUT`, `SERVICE_STOP_TIMEOUT`, `SERVICE_TOKEN`, `SERVICE_CALL_TIMEOUT`, `STALE_TASK_SECONDS`, `SPLIT_LEDGER`, `INGEST_LEDGER` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`, `LIGHTRAG_GRAPH_STORAGE`, `LIGHTRAG_WORKSPACE`, `DEFAULT_ENGINE` |
 | Pipeline | `STAGING_DIR`, `MINERU_URL` |
 
@@ -350,9 +356,12 @@ Style: Python 3.12, type annotations, absolute `from rag_workbench...` imports,
 - Request logs record path, status and duration — never keys, prompt text or
   document content.
 - Documents ingested as `graph` or `archive` are not vector-searchable.
-- Splitting and ingest are separate processes and **must run alongside the
-  control plane**; alone, the control plane answers 502 for both and each page
-  says its service is not connected.
+- Splitting and ingest are separate processes. The control plane starts them
+  by default; with `AUTO_START_SERVICES` off and nothing started by hand, both
+  endpoints answer 502 and each page says its service is not connected.
+- Stopping the control plane stops the services it started (work in flight is
+  cancelled); processes started elsewhere are left alone. The buttons do not
+  reach another host, and cannot pause a service's internal queue.
 - LightRAG's vectors and graph still go straight to Milvus / Neo4j: the gateway
   has no custom columns, delete-rows-by-filter, vectors on read-back or batch
   node/edge reads yet (see `docs/RAG-STORE-API-FEEDBACK.md`).

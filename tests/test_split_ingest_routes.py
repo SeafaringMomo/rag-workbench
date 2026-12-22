@@ -8,6 +8,7 @@ target set, and a settings write is validated before it is stored.
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 from fake_services import use_fake_services
@@ -504,3 +505,23 @@ def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monke
     assert response.status_code == 502
     with connection() as db:
         assert db.execute("SELECT status FROM documents WHERE id='d1'").fetchone()[0] == "chunked"
+
+
+def test_the_callback_url_follows_the_bind_address(monkeypatch) -> None:
+    """A workbench bound to a LAN address is not reachable on the loopback.
+
+    The default `CONTROL_SERVICE_URL` used to be a hardcoded 127.0.0.1, so a
+    deployment with `HOST=192.168.137.96` had every split report back to a port
+    nothing listened on, and the document stayed `splitting` with no error
+    anywhere the user could see.
+    """
+    from rag_workbench import config
+
+    monkeypatch.delenv("CONTROL_SERVICE_URL", raising=False)
+    monkeypatch.setenv("HOST", "192.168.137.96")
+    monkeypatch.setenv("PORT", "1579")
+    assert config._control_url() == "http://192.168.137.96:1579"
+
+    monkeypatch.setenv("HOST", "0.0.0.0")
+    assert config._control_url() == "http://127.0.0.1:1579"
+

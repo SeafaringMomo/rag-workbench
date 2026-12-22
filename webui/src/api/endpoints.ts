@@ -212,5 +212,6 @@ export const fetchServices = () => get<{ services: ServiceRow[] }>('/api/service
 export const startService = (name: ServiceRow['name']) =>
   post<ServiceRow>(`/api/services/${name}/start`)
 
+/** `force` is a query flag, written so the endpoint scanner can still see the path. */
 export const stopService = (name: ServiceRow['name'], force = false) =>
-  post<ServiceRow>(`/api/services/${name}/stop${force ? '?force=true' : ''}`)
+  post<ServiceRow>(`/api/services/${name}/stop` + (force ? '?force=true' : ''))

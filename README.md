@@ -140,20 +140,32 @@ uv sync                          # 建 .venv 并安装依赖
 cp .env.example .env             # 然后填 AI_API_KEY 与各服务地址
 ```
 
-切分与入库各自是一个进程，中台只代理：**三个进程都要启动**，只起中台时上传与入库
-会返回 502。同一个终端里按顺序跑（同一代码树、同一 `.venv`、同一 `.env`）：
+切分与入库各自是一个进程，中台只代理。**中台启动时会自动把它们拉起来**
+（`AUTO_START_SERVICES=true`，默认），所以日常只需一条命令：
+
+```bash
+.venv/bin/python app.py                             # 中台（端口见 HOST / PORT）
+```
+
+总览页的「服务」卡片显示两个服务的状态，并提供**启动 / 停止**按钮——它只负责进程的
+启停，不改变服务内部的任何状态。停止一个还有任务在跑的服务会先询问，因为停止会取消
+这些任务。
+
+也可以仍按老办法各开一个终端（同一代码树、同一 `.venv`、同一 `.env`）；中台会把这种
+「外部启动」的进程识别出来，只观察、不提供停止按钮：
 
 ```bash
 .venv/bin/python -m rag_workbench.apps.split_app    # 切分 :8101
 .venv/bin/python -m rag_workbench.apps.ingest_app   # 入库 :8102
-.venv/bin/python app.py                             # 中台（端口见 HOST / PORT）
+.venv/bin/python app.py                             # 中台
 ```
 
 打开 `http://127.0.0.1:8000`（端口见 `.env` 的 `HOST` / `PORT`），API 文档在 `/docs`。
 
 三个进程互相调用的地址来自 `.env`：`SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`，
-以及两个服务回调中台用的 `CONTROL_SERVICE_URL`（默认 `http://127.0.0.1:1579`，
-**要改成中台实际监听的地址与端口**，否则切分/入库完成后文档状态不会回写）。
+以及两个服务回调中台用的 `CONTROL_SERVICE_URL`。它的默认值跟随 `HOST` / `PORT`
+（绑定 `0.0.0.0` 时取回环地址），所以通常无需设置；若显式配置，必须与中台实际监听的
+地址一致，否则切分/入库完成后文档状态不会回写。
 `SERVICE_TOKEN` 是可选的回环护栏，留空表示只接受本机调用。
 
 **存储接入**：默认为 rag-store（`STORAGE_BACKEND=store`），需先启动该服务：
@@ -216,7 +228,7 @@ npm test         # vitest
 | 切分 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`LIGHTRAG_CHUNK_TOKEN_SIZE`、`AI_CHUNK_*`、`QA_*` |
 | 存储 | `MILVUS_URI`、`MINIO_ENDPOINT`、`NEO4J_URI`、各 bucket 与 collection |
 | 存储接入 | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_*` |
-| 服务拆分 | `SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`、`CONTROL_SERVICE_URL`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS`、`SPLIT_LEDGER`、`INGEST_LEDGER` |
+| 服务拆分 | `SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`、`CONTROL_SERVICE_URL`、`AUTO_START_SERVICES`、`SERVICE_START_TIMEOUT`、`SERVICE_STOP_TIMEOUT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS`、`SPLIT_LEDGER`、`INGEST_LEDGER` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`、`LIGHTRAG_GRAPH_STORAGE`、`LIGHTRAG_WORKSPACE`、`DEFAULT_ENGINE` |
 | 管道 | `STAGING_DIR`、`MINERU_URL` |
 
@@ -305,8 +317,10 @@ uv sync
 - PDF 与图片经 MinerU 解析；未配置或不可达时回退 MarkItDown（PDF 提取质量较低）。
 - 查询拒绝使用与索引不匹配的 embedding 模型；更换模型需重建索引。
 - 转换任务在进程内线程池执行；重启时未完成的任务标记为失败且可重试。
-- 切分与入库各自是独立进程，**必须与中台一起运行**；只起中台时这两类请求返回 502，
-  页面会显示「切分服务未连接 / 入库服务未连接」。
+- 切分与入库各自是独立进程。中台默认自动拉起它们；若关闭 `AUTO_START_SERVICES` 且
+  没有手动启动，这两类请求返回 502，页面会显示「切分服务未连接 / 入库服务未连接」。
+- 中台退出时会停掉**自己启动**的服务（正在跑的任务随之取消）；外部启动的进程不受影响。
+  按钮不跨主机，也不能暂停服务内部的队列。
 - LightRAG 的向量与图谱仍直连 Milvus / Neo4j：rag-store 尚未提供自定义列、按条件
   删向量、读回向量与批量读节点/边（见 `docs/RAG-STORE-API-FEEDBACK.md`）。
 - 请求日志仅记录路径、状态码与耗时，不记录密钥、提示词正文或文档内容。

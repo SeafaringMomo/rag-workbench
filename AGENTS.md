@@ -202,6 +202,27 @@ non-blocking notice rather than an empty page. `/api/health` gives the two plane
 a row each, probed with its own short timeout instead of the 30-minute ingest
 call timeout.
 
+**The control plane can start the services, but still owns nothing in them.**
+`api/services.py` keeps a registry of the children it spawned: it runs
+`python -m rag_workbench.apps.<plane>_app` in a new session, records the PIDs in
+`data/services.json`, and takes an `flock` on `data/services.lock`, so a second
+control plane reports a conflict instead of racing the first. Three states stay
+distinct — `running` (a child of this process), `external` (something answers on
+the port that this process did not start: observed, never adopted, never
+stopped) and `stopped`. It talks to a service only through `/v1/healthz` and
+`/v1/jobs`; it never reads or writes a ledger, a job row or a setting. A stop
+with jobs in flight is refused (409 carrying the count) unless forced, because
+the service's own shutdown cancels them. `AUTO_START_SERVICES` (default true)
+makes the lifespan bring both up, so one terminal is enough; the suite pins it
+false in `tests/conftest.py` before `config` is imported, so no test spawns a
+child.
+
+**The callback address follows the bind address.** `CONTROL_SERVICE_URL` defaults
+to `http://{HOST}:{PORT}` (`_control_url()` in `config.py`), falling back to the
+loopback when `HOST` is a wildcard. A workbench bound to a LAN address does not
+answer on 127.0.0.1, and a callback aimed there left every document at
+`splitting` with the failure visible only in the service's log.
+
 **The planes only point downward.** `shared/` holds what both planes agree on —
 the `RunSettings` snapshot, `Chunk` and its renderers, the staging store.
 `split_plane/` produces the artifact, `ingest_plane/` consumes it, and neither

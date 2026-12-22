@@ -115,3 +115,22 @@ def test_a_whole_timeout_is_honoured_including_connect() -> None:
     # bare httpx error, and — the point of this test — not an AssertionError.
     with pytest.raises(ServiceError, match="probe unreachable"):
         client.request("GET", "/v1/healthz")
+
+
+def test_a_whole_timeout_can_be_passed_to_the_constructor() -> None:
+    """The health probe constructs with a whole Timeout, not a float.
+
+    `ServiceClient._client()` already honours one; the constructor used to
+    coerce it with `float()`, so passing a `httpx.Timeout` raised TypeError at
+    construction — which is how a spawned service's health poll died.
+    """
+    import httpx
+
+    from rag_workbench.proxy.client import ServiceClient
+
+    client = ServiceClient(base_url="http://127.0.0.1:1",
+                           timeout=httpx.Timeout(2.0), name="probe")
+
+    assert isinstance(client.timeout, httpx.Timeout)
+    with pytest.raises(ServiceError):
+        client.request("GET", "/v1/healthz")
