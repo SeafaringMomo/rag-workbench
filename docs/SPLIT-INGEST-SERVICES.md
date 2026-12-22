@@ -1159,7 +1159,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 | `README.md`、`README.en.md` | 三进程启动方式、`.env` 新增项 |
 | `.env.example` | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_CLIENT_ID`、`RAG_STORE_CA_CERT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS` |
 | `docs/PIPELINE-DOCX.md` | 拓扑图更新（已有，见该文档 §1） |
-| `rag_workbench/runtime/`、`apps/` | 删除 `SPLIT_SERVICE_MODE`、`INGEST_SERVICE_MODE` 开关 |
+| `rag_workbench/runtime/`、`apps/` | 删除 `SPLIT_SERVICE_MODE`、`INGEST_SERVICE_MODE` 开关（已删除） |
 
 **验收**
 
@@ -1167,12 +1167,25 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 - `pytest tests -q` 全绿；
 - 前端构建与 vitest 通过。
 
-**状态（2026-12-21）**：文档部分完成。`SPLIT_SERVICE_MODE` /
-`INGEST_SERVICE_MODE` **未删除**：§16 D7 记的是「三进程稳定后删除」，而当前部署
-仍是单进程（`.env` 不设这两个开关，默认 `local`），README 也把三进程写作可选。
-删掉开关等于同时删掉中台内的两套本地路径（`split.py` / `ingest.py` 中约 20 处
-分支与对应的测试），这需要按「三进程是唯一部署」重新验收一次，不在本计划内单方面
-完成。
+**状态（2026-12-22）：已完成。** `SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE`
+与其本地分支已删除，三进程是唯一部署：
+
+- `api/routes/split.py` / `ingest.py` 只保留代理路径，进程内的 `split_pool`、
+  `run_split_job`、`run_qa_job`、`run_ingest_job` 已移走（服务侧 `split_plane/jobs.py`
+  与 `ingest_plane/jobs.py` 本来就是同一实现，且带回写状态，删除的是重复品）；
+- `services/documents.py`、`services/conversions.py` 的旧线 LightRAG 分支不再在
+  进程内调用 `lightrag_ingest`，一律走 `rag-ingest`；
+- `services/documents.py` 的 `_ingest_lightrag_remote` 有一处此前从未执行到的
+  `save_chunkset(doc_id, ...)` 位置参数错误，本次一并修正；
+- `/api/chat`、`/api/graph/*`、`/api/lightrag/status` 此前仍在中台构造引擎（计划三
+  Task 7 把它们标为已完成，但实际只迁移了旧线的四个动作）。本次补齐：`rag-ingest`
+  增加 `/v1/query`（`engine=lightrag`）、`/v1/graph/{labels/popular,labels/search,
+  subgraph,status}`，中台改为代理；`tests/test_engine_isolation.py` 的
+  `test_reads_reach_the_engine_through_rag_ingest` 固定这一点；
+- `proxy/dispatch.py` 删除（唯一用途就是这两个开关）；`core/reconcile.py`、
+  `runtime.shutdown()`、`/api/jobs`、`/api/health` 中的条件分支一并去掉。
+
+验收：`grep -rn "SERVICE_MODE" rag_workbench` 为 0，其余两项全绿。
 
 ### P16 — LightRAG 存储适配器（自包含，外部依赖）
 
@@ -1329,7 +1342,7 @@ Neo4j / rag-store。真实环境验证按仓库惯例人工执行一次：三进
 | D4 | 设计文档位置：`docs/SPLIT-INGEST-SERVICES.md` |
 | D5 | `文档转换`页归属「分析」 |
 | D6 | 服务端口：`8101`（切分）、`8102`（入库） |
-| D7 | 保留迁移期 `SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 开关，P15 删除 |
+| D7 | 保留迁移期 `SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 开关，P15 删除（已于 2026-12-22 删除） |
 | D8 | 旧线 HTTP 调用超时使用 `SERVICE_CALL_TIMEOUT`（默认 1800 秒） |
 | D9 | `documents.engine` 列改名为 `strategy`；API 响应保留 `engine` 别名一个版本 |
 | D10 | LightRAG 适配层采用甲方案：`LightRAG/lightrag/kg/` 内自包含 `httpx` 客户端 |

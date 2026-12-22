@@ -156,11 +156,11 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 # 三个进程同一代码树、同一 .venv、同一 .env
 .venv/bin/python -m rag_workbench.apps.split_app    # :8101
 .venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
-SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
+.venv/bin/python app.py                             # 中台 :8000/:1579
 ```
 
-`SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` 为迁移期开关：`local`（默认）在控制进程内
-运行该平面，`remote` 代理到对应服务。三个进程必须使用同一份 LightRAG 与 tiktoken，
+中台只代理，两个平面只在各自的进程里运行（没有回到进程内的开关）。三个进程必须
+使用同一份 LightRAG 与 tiktoken，
 否则下载的切片与索引中的切片边界不一致。`/api/jobs` 会并行合并三方结果；任一服务
 下线时返回其余部分，页面据此显示一行非阻塞提示（`切分服务未连接` 等），响应头
 `X-Unavailable-Services` 标明缺失的服务；`/api/health` 为两个服务各列一行。

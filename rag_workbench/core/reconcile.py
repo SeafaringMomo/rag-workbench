@@ -18,7 +18,6 @@ from datetime import datetime, timedelta, timezone
 from rag_workbench.config import settings
 from rag_workbench.core.usage_store import connection
 from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
-from rag_workbench.proxy.dispatch import ingest_is_remote, split_is_remote
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +65,6 @@ def reconcile() -> list[str]:
 
     for row in rows:
         service = IN_FLIGHT[row["status"]]
-        # A plane that runs in this process has no service to ask: its own
-        # runner settles the row, and a stale one here means a crash this pass
-        # cannot learn anything about.
-        if service == "split" and not split_is_remote():
-            continue
-        if service == "ingest" and not ingest_is_remote():
-            continue
         try:
             state = _service_job_state(service, row["id"])
         except ServiceError as exc:

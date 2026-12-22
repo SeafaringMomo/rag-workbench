@@ -194,8 +194,6 @@ class Settings:
     # process, which is how the suite and a single-process deployment work;
     # `remote` proxies to the service. Keeping both for one release lets the
     # three-process deployment be adopted without a flag day.
-    split_service_mode: str = os.getenv("SPLIT_SERVICE_MODE", "local")
-    ingest_service_mode: str = os.getenv("INGEST_SERVICE_MODE", "local")
     # Each service owns a ledger; these name its file. The control plane keeps
     # `database_path` (usage + documents + its own jobs).
     split_ledger_path: str = _path("SPLIT_LEDGER", str(DATA_DIR / "split.sqlite3"))

@@ -19,7 +19,6 @@ from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
 from rag_workbench.core.usage_store import get_setting, set_settings
 from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
-from rag_workbench.proxy.dispatch import ingest_is_remote, split_is_remote
 
 # A liveness probe must not inherit `SERVICE_CALL_TIMEOUT` (30 minutes for an
 # ingest). It is a loopback `healthz` call; three seconds is already generous.
@@ -166,20 +165,17 @@ async def _service_rows() -> list[dict]:
     one of them is true.
     """
     return list(await asyncio.gather(
-        _service_row("切分服务", split_client, split_is_remote),
-        _service_row("入库服务", ingest_client, ingest_is_remote)))
+        _service_row("切分服务", split_client),
+        _service_row("入库服务", ingest_client)))
 
 
-async def _service_row(name: str, make_client, is_remote) -> dict:
-    """`local` where the plane runs here: no service exists, so none is missing.
+async def _service_row(name: str, make_client) -> dict:
+    """One plane, probed with its own bounded timeout.
 
-    The status is not `connected` on purpose. Nothing was probed, and calling
-    it connected would claim a service that does not exist; `local` tells the
-    page to show the plane without a verdict.
+    A service that does not answer is `error` with the reason, never omitted:
+    a missing row and a down service read the same on the page, and only one of
+    them is true.
     """
-    if not is_remote():
-        return {"name": name, "status": "local"}
-
     def probe() -> None:
         client = make_client()
         # A whole Timeout, not the float: `ServiceClient` keeps `connect=15`

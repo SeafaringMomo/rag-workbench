@@ -214,13 +214,9 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
         if old:
             try:
                 if engines.document_engine(old) == engines.ENGINE_LIGHTRAG:
-                    from rag_workbench.proxy.dispatch import ingest_is_remote
-                    if ingest_is_remote():
-                        from rag_workbench.proxy.client import ingest_client
-                        ingest_client().request("DELETE", f"/v1/documents/{old_id}")
-                    else:
-                        from rag_workbench.services import lightrag_ingest
-                        lightrag_ingest.delete_document(old_id)
+                    # LightRAG lives in `rag-ingest`; this process owns no engine.
+                    from rag_workbench.proxy.client import ingest_client
+                    ingest_client().request("DELETE", f"/v1/documents/{old_id}")
                 else:
                     from rag_workbench.services.embedding import delete_document_vectors
                     delete_document_vectors(old_id, old["collection_name"] or settings.collection)

@@ -72,9 +72,14 @@ class ServiceClient:
         self._transport = transport
 
     def _client(self) -> httpx.Client:
+        # A whole `Timeout` replaces every phase (a health probe must bound
+        # connect too, and a 15s connect against a black-holed address is not
+        # what a 3s probe asked for). A float keeps the old per-phase shape.
+        timeout = (self.timeout if isinstance(self.timeout, httpx.Timeout)
+                   else httpx.Timeout(self.timeout, connect=15))
         return httpx.Client(
             base_url=self.base_url,
-            timeout=httpx.Timeout(self.timeout, connect=15),
+            timeout=timeout,
             headers={"X-Service-Token": self.token},
             transport=self._transport,
         )

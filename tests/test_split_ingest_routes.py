@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from fake_services import use_fake_services
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -22,7 +24,13 @@ from rag_workbench.shared import staging
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
+def services(monkeypatch):
+    """A stand-in for both services: the control plane calls them for everything."""
+    return use_fake_services(monkeypatch)
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch, services):
     """A client whose ledger is a temp database, never `data/usage.sqlite3`.
 
     The routes write real job rows, so without this the test suite would leave
@@ -48,8 +56,12 @@ def staged_doc(tmp_path, monkeypatch):
         conversion_workers = 1
     import os
     os.makedirs(FakeSettings.upload_dir, exist_ok=True)
+    FakeSettings.split_service_url = "http://127.0.0.1:8101"
+    FakeSettings.service_call_timeout = 5
+    FakeSettings.service_token = ""
     monkeypatch.setattr(staging, "settings", FakeSettings)
     monkeypatch.setattr(split_routes, "settings", FakeSettings)
+    monkeypatch.setattr("rag_workbench.proxy.client.settings", FakeSettings)
     chunks = [chunking.Chunk(index=0, content="第一片", page=0, section="一"),
               chunking.Chunk(index=1, content="第二片", page=1)]
     staging.save_chunkset(doc_id="d1", chunks=chunks, text="第一片\n第二片",
@@ -58,25 +70,31 @@ def staged_doc(tmp_path, monkeypatch):
 
 
 # -------------------------------------------------------------------- split
-def test_a_chunk_set_is_paged_and_downloadable(client, staged_doc) -> None:
+def test_a_chunk_set_is_served_by_the_split_service(client, staged_doc, services) -> None:
     response = client.get(f"/api/split/documents/{staged_doc}/chunks?offset=0&limit=1")
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["total"] == 2
-    assert len(body["chunks"]) == 1
-    assert body["manifest"]["filename"] == "a.md"
+    assert services.split.paths("GET") == [f"/v1/documents/{staged_doc}/chunks"]
+    _, _, kwargs = services.split.calls[-1]
+    assert kwargs["params"] == {"offset": 0, "limit": 1}
 
 
-def test_the_slice_archive_has_a_filename(client, staged_doc) -> None:
+def test_the_slice_archive_names_the_document(client, staged_doc) -> None:
+    """The zip's download name comes from the request, whatever the service says."""
     response = client.get(f"/api/split/documents/{staged_doc}/chunks.zip")
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
-    assert "a-chunks.zip" in response.headers["content-disposition"]
+    assert f"{staged_doc}-chunks.zip" in response.headers["content-disposition"]
 
 
-def test_a_missing_chunk_set_is_404(client, staged_doc) -> None:
+def test_a_missing_chunk_set_is_404(client, staged_doc, services) -> None:
+    """The service's 404 is the page's 404: a missing set is an answer, not an outage."""
+    from rag_workbench.proxy.client import ServiceError
+
+    services.split.overrides[("GET", f"/v1/documents/nope/chunks")] = ServiceError(
+        "no chunk set", status=404, service="rag-split")
+
     assert client.get("/api/split/documents/nope/chunks").status_code == 404
 
 
@@ -105,11 +123,7 @@ def test_the_token_floor_is_enforced_at_the_boundary(client) -> None:
     assert response.status_code == 422
 
 
-def test_an_upload_answers_immediately_with_a_job(client, monkeypatch) -> None:
-    submitted: list[tuple] = []
-    monkeypatch.setattr(split_routes.split_pool, "submit",
-                        lambda fn: submitted.append(fn))
-
+def test_an_upload_is_forwarded_to_the_split_service(client, services) -> None:
     response = client.post("/api/split/jobs",
                            files={"file": ("a.md", b"body", "text/markdown")},
                            data={"chunker": "fixed", "chunk_size": "120",
@@ -118,12 +132,13 @@ def test_an_upload_answers_immediately_with_a_job(client, monkeypatch) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "queued"
-    assert body["job_id"] and body["document_id"]
-    assert len(submitted) == 1
-    # The job is visible immediately, before the pool body runs.
-    job = client.get(f"/api/jobs/{body['job_id']}").json()
-    assert job["kind"] == "split"
-    assert job["items"][0]["filename"] == "a.md"
+    assert body["job_id"].startswith("sp_")
+    posted = [call for call in services.split.calls
+              if call[0] == "POST" and call[1] == "/v1/jobs"]
+    assert len(posted) == 1
+    # The document id the control plane created travels with the upload, so the
+    # service does not invent a second identity for the same file.
+    assert posted[0][2]["data"]["doc_id"] == body["document_id"]
 
 
 def test_qa_pairs_are_validated_against_the_ceiling(client) -> None:
@@ -135,11 +150,12 @@ def test_qa_pairs_are_validated_against_the_ceiling(client) -> None:
     assert response.status_code == 422
 
 
-def test_a_staged_document_can_be_deleted(client, staged_doc) -> None:
+def test_a_staged_document_is_deleted_through_the_service(client, staged_doc,
+                                                         services) -> None:
     response = client.delete(f"/api/split/documents/{staged_doc}")
 
     assert response.status_code == 200
-    assert not staging.document_dir(staged_doc).exists()
+    assert f"/v1/documents/{staged_doc}" in services.split.paths("DELETE")
 
 
 # ------------------------------------------------------------------- ingest
@@ -180,16 +196,9 @@ def test_ingest_refuses_a_document_without_a_chunk_set(client) -> None:
 
 
 def test_ingest_answers_with_the_resolved_profile(client, staged_doc,
-                                                  monkeypatch) -> None:
-    submitted: list[tuple] = []
-    monkeypatch.setattr(ingest_routes, "run_ingest_job",
-                        lambda *args: submitted.append(args))
+                                                  services, monkeypatch) -> None:
     monkeypatch.setattr(ingest_routes, "connection", _row_context(
         {"id": staged_doc, "name": "a.md", "status": "chunked"}))
-    # `add_job_item` writes to the real ledger; stub it out.
-    monkeypatch.setattr(ingest_routes, "create_job", lambda *a, **k: None)
-    monkeypatch.setattr(ingest_routes, "add_job_item", lambda *a, **k: None)
-    monkeypatch.setattr(ingest_routes, "update_job", lambda *a, **k: None)
 
     response = client.post("/api/ingest/jobs", json={
         "doc_ids": [staged_doc],
@@ -199,7 +208,10 @@ def test_ingest_answers_with_the_resolved_profile(client, staged_doc,
     body = response.json()
     assert body["profile"] == "vectors"
     assert body["retrievable"] is True
-    assert submitted and submitted[0][0].endswith("")
+    posted = [call for call in services.ingest.calls
+              if call[0] == "POST" and call[1] == "/v1/jobs"]
+    assert len(posted) == 1
+    assert posted[0][2]["json"]["doc_ids"] == [staged_doc]
 
 
 def test_the_target_report_names_the_resolved_collection(client, monkeypatch) -> None:
@@ -433,8 +445,6 @@ def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> 
     from rag_workbench.api.routes import split as split_routes
     from rag_workbench.proxy.client import ServiceError
 
-    monkeypatch.setattr(split_routes, "split_is_remote", lambda: True)
-
     class Down:
         def request(self, *_a, **_k):
             raise ServiceError("rag-split unreachable", service="rag-split")
@@ -452,7 +462,6 @@ def test_a_remote_split_creates_the_row_before_the_bytes_leave(client, monkeypat
     from rag_workbench.api.routes import split as split_routes
     from rag_workbench.core.usage_store import connection
 
-    monkeypatch.setattr(split_routes, "split_is_remote", lambda: True)
     seen: dict = {}
 
     class Up:
@@ -477,7 +486,6 @@ def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monke
     from rag_workbench.core.usage_store import connection
     from rag_workbench.proxy.client import ServiceError
 
-    monkeypatch.setattr(ingest_routes, "ingest_is_remote", lambda: True)
     monkeypatch.setattr(ingest_routes.staging, "has_chunkset", lambda doc_id: True)
     with connection() as db:
         db.execute("INSERT INTO documents(id,name,status,sha256,created_at)"

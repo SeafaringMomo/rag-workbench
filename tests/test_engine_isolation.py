@@ -60,22 +60,41 @@ def native_stubs(monkeypatch):
 
 
 @pytest.fixture()
-def lightrag_stubs(monkeypatch):
+def lightrag_stubs(monkeypatch, tmp_path):
+    """Stand in for `rag-ingest`, which owns the engine.
+
+    The control plane no longer calls LightRAG: it stages the text and posts to
+    the service. What a caller can verify here is the request it sends and the
+    staging it leaves behind — the index write happens in the service, whose own
+    suite pins it.
+    """
+    from rag_workbench.shared import staging
+
+    class FakeSettings:
+        staging_dir = str(tmp_path / "staging")
+
+    monkeypatch.setattr(staging, "settings", FakeSettings)
     calls: list[dict] = []
 
-    def fake_index(doc_id, filename, document, *, chunk_token_size=None,
-                   chunk_overlap_token_size=None, progress=None):
-        calls.append({"doc_id": doc_id, "filename": filename,
-                      "chunk_token_size": chunk_token_size,
-                      "chunk_overlap_token_size": chunk_overlap_token_size})
-        if progress:
-            progress("lightrag", "stubbed")
-        return {"id": doc_id, "chunks": 3, "collection": "ws_chunks_m_3d",
-                "chunk_token_size": chunk_token_size,
-                "chunk_overlap_token_size": chunk_overlap_token_size}
+    class FakeClient:
+        def request(self, method, path, **kw):
+            calls.append({"method": method, "path": path, **kw})
+            if method == "POST" and path == "/v1/index/text":
+                payload = kw.get("json") or {}
+                return {"chunks": 3, "collection": "ws_chunks_m_3d",
+                        "doc_id": payload.get("doc_id")}
+            return {}
 
-    monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
-    monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", fake_index)
+    monkeypatch.setattr(
+        "rag_workbench.services.documents.ingest_client", lambda: FakeClient(),
+        raising=False)
+    import rag_workbench.proxy.client as proxy_client
+    monkeypatch.setattr(proxy_client, "ingest_client", lambda: FakeClient())
+
+    def boom(*_a, **_k):
+        raise AssertionError("the control plane must not index LightRAG in-process")
+
+    monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", boom)
     return calls
 
 
@@ -146,12 +165,18 @@ def test_lightrag_ingest_writes_only_lightrag_stores(native_stubs, lightrag_stub
         chunk_size=200, chunk_overlap=0, engine="lightrag")
 
     assert result["engine"] == "lightrag"
-    assert result["collection_name"] == "ws_chunks_m_3d"
-    # The request's chunk limits are token counts for this engine, not the
-    # workbench's character counts, and they reach LightRAG's chunker.
-    assert lightrag_stubs == [{"doc_id": "doc1", "filename": "a.txt",
-                               "chunk_token_size": 200,
-                               "chunk_overlap_token_size": 0}]
+    # The write went to `rag-ingest`, addressed by the document id.
+    writes = [call for call in lightrag_stubs
+              if call["method"] == "POST" and call["path"] == "/v1/index/text"]
+    assert len(writes) == 1
+    assert writes[0]["json"]["doc_id"] == "doc1"
+    assert writes[0]["json"]["filename"] == "a.txt"
+    # The chunk limits are token counts for this engine, not characters, and
+    # they travel in the staged manifest the service reads them from.
+    from rag_workbench.shared import staging
+    manifest = staging.load_manifest("doc1")
+    assert manifest["chunk_size"] == 200
+    assert manifest["chunk_overlap"] == 0
     # No native embedding or chunk write happened: the engines are exclusive.
     assert native_stubs["embed"] == []
     assert native_stubs["insert_chunks"] == []
@@ -170,12 +195,30 @@ def test_lightrag_ingest_records_engine_and_bucket(native_stubs, lightrag_stubs,
     assert "engine=?" in update and "bucket=?" in update
 
 
-def test_a_lightrag_failure_marks_the_document_failed(native_stubs, monkeypatch, record_db) -> None:
-    monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
-    monkeypatch.setattr(lightrag_ingest, "index_document_lightrag",
-                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("LLM down")))
+def test_a_lightrag_failure_marks_the_document_failed(native_stubs, monkeypatch,
+                                                      record_db, tmp_path) -> None:
+    """A service that fails must leave the row `error` with its reason.
 
-    with pytest.raises(RuntimeError, match="LLM down"):
+    The index is written by `rag-ingest`; when it answers 502 the original is
+    already durable in the LightRAG bucket, so the row records the failure
+    instead of pretending the document is indexed.
+    """
+    from rag_workbench.proxy.client import ServiceError
+    from rag_workbench.shared import staging
+
+    class FakeSettings:
+        staging_dir = str(tmp_path / "staging")
+
+    monkeypatch.setattr(staging, "settings", FakeSettings)
+
+    class Failing:
+        def request(self, method, path, **kw):
+            raise ServiceError("LLM down", status=502, service="rag-ingest")
+
+    import rag_workbench.proxy.client as proxy_client
+    monkeypatch.setattr(proxy_client, "ingest_client", lambda: Failing())
+
+    with pytest.raises(ServiceError, match="LLM down"):
         documents.ingest_document(
             doc_id="doc1", filename="a.txt", path="/tmp/a.txt", raw=b"body",
             content_type="text/plain", document=DOCUMENT,
@@ -346,13 +389,67 @@ def test_the_control_plane_builds_no_lightrag_engine(monkeypatch) -> None:
     split that `SharedNamespaceBackingConflictError` turns into a failed ingest.
     """
     from rag_workbench.services import lightrag_engine
-    from rag_workbench.proxy import dispatch
 
     def boom(*_a, **_k):
         raise AssertionError("the control plane must not construct an engine")
 
     monkeypatch.setattr(lightrag_engine.LightRAGEngine, "__init__", boom)
-    monkeypatch.setattr(dispatch, "ingest_is_remote", lambda: True)
 
     from rag_workbench.api import runtime
-    runtime.shutdown()  # must not reach the engine with the plane remote
+    runtime.shutdown()  # this process owns no engine; `rag-ingest` holds them
+
+
+def test_reads_reach_the_engine_through_rag_ingest(monkeypatch) -> None:
+    """`rag-ingest` owns the engine; this process must not build one to read.
+
+    Chat and the graph page used to call `lightrag_engine.get_engine()` here,
+    which builds a second instance with its own working directory and storage
+    connections — the very split the engine cache exists to prevent. They now
+    proxy to the service that owns it.
+    """
+    from rag_workbench.api.routes import chat as chat_routes
+    from rag_workbench.api.routes import graph as graph_routes
+    from rag_workbench.proxy import client as proxy_client
+    from rag_workbench.services import lightrag_engine
+
+    def boom(*_a, **_k):
+        raise AssertionError("the control plane must not build an engine to read")
+
+    monkeypatch.setattr(lightrag_engine, "get_engine", boom)
+    monkeypatch.setattr(lightrag_engine.LightRAGEngine, "__init__", boom)
+
+    seen: list[tuple[str, str]] = []
+
+    class Fake:
+        def request(self, method, path, **kw):
+            seen.append((method, path))
+            if path.endswith("/graph/labels/popular"):
+                return {"labels": ["A"]}
+            if path.endswith("/graph/subgraph"):
+                return {"label": "*", "nodes": [], "edges": [], "truncated": False}
+            if path.endswith("/graph/status"):
+                return {"started": False, "chat_model": "m", "embedding_model": "e",
+                        "embedding_dim": 8, "vector_storage": "default",
+                        "graph_storage": "default", "collections": {}}
+            return {"answer": "ok", "sources": [], "entities": [],
+                    "model": "m", "engine": "lightrag"}
+
+    for module in (chat_routes, graph_routes):
+        if hasattr(module, "ingest_client"):
+            monkeypatch.setattr(module, "ingest_client", lambda: Fake())
+    monkeypatch.setattr(proxy_client, "ingest_client", lambda: Fake())
+    monkeypatch.setattr(chat_routes, "validate_model_selection", lambda *a: None)
+
+    from fastapi.testclient import TestClient
+    from rag_workbench.api.app import app
+
+    client = TestClient(app)
+    assert client.post("/api/graph/labels/popular").json() == {"labels": ["A"]}
+    assert client.post("/api/graph/subgraph", params={"label": "*"}).status_code == 200
+    assert client.post("/api/chat", json={"message": "hi", "engine": "lightrag"}
+                       ).status_code == 200
+    assert client.post("/api/lightrag/status").status_code == 200
+
+    assert ("POST", "/v1/graph/labels/popular") in seen
+    assert any(path == "/v1/graph/subgraph" for _m, path in seen)
+    assert any(path == "/v1/query" for _m, path in seen)

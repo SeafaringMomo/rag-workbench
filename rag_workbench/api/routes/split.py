@@ -7,39 +7,24 @@ works while Milvus, Neo4j and the MCP gateway are down.
 """
 from __future__ import annotations
 
-import asyncio
 import os
-import tempfile
-import uuid
-from concurrent.futures import ThreadPoolExecutor
 
-from fastapi import (APIRouter, BackgroundTasks, File, Form, HTTPException,
-                     UploadFile)
+from fastapi import (APIRouter, File, Form, HTTPException, UploadFile)
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from rag_workbench.api import runtime
 from rag_workbench.api.routes.conversions import zip_headers
 from rag_workbench.config import settings
 from rag_workbench.proxy import jobs as jobs_proxy
 from rag_workbench.proxy.client import ServiceError, split_client
-from rag_workbench.proxy.dispatch import split_is_remote
-from rag_workbench.shared.settings import RunSettings
-from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
-                                        list_jobs, update_job)
+from rag_workbench.core.usage_store import list_jobs
 from rag_workbench.split_plane import split as split_service
-from rag_workbench.shared import staging
 
 router = APIRouter()
 
 ALLOWED_EXTENSIONS = {".docx", ".txt", ".md", ".markdown", ".xlsx", ".xls",
                       ".csv", ".pptx", ".html", ".pdf", ".png", ".jpg",
                       ".jpeg", ".tif", ".tiff"}
-
-# Splits are CPU- and network-bound (MinerU, model calls); a small pool keeps a
-# batch from all hitting the provider at once.
-split_pool = ThreadPoolExecutor(max_workers=max(1, settings.conversion_workers),
-                                thread_name_prefix="split")
 
 
 class QARequest(BaseModel):
@@ -113,7 +98,7 @@ def _remote(method: str, path: str, **request):
         raise HTTPException(502, str(exc)) from exc
 
 
-async def _submit_remote_split(*, file, payload: bytes, filename: str, ext: str,
+async def _submit_split(*, file, payload: bytes, filename: str, ext: str,
                                doc_id: str, chunker: str, size: int, overlap: int,
                                ai_options: dict | None, use_mineru: bool,
                                qa_pairs: int, qa_model: str,
@@ -196,7 +181,6 @@ async def create_split_job(
     mineru_fallback: bool | None = Form(None),
     qa_pairs: int = Form(0, ge=0, le=20),
     qa_model: str = Form(""),
-    background_tasks: BackgroundTasks = None,
 ):
     filename = os.path.basename(file.filename or "upload")
     ext = os.path.splitext(filename)[1].lower()
@@ -238,137 +222,31 @@ async def create_split_job(
     }.items() if value not in (None, "")}
 
     doc_id = split_service.new_doc_id()
-    if split_is_remote():
-        return await _submit_remote_split(
-            file=file, payload=payload, filename=filename, ext=ext, doc_id=doc_id,
-            chunker=chunker, size=size, overlap=overlap, ai_options=ai_options,
-            use_mineru=use_mineru, qa_pairs=qa_pairs, qa_model=qa_model,
-            mineru_options=mineru_options, mineru_backend=mineru_backend,
-            mineru_parse_method=mineru_parse_method, mineru_fallback=mineru_fallback,
-            ai_model=ai_model, ai_window_chars=ai_window_chars,
-            ai_max_chars=ai_max_chars, ai_min_chars=ai_min_chars,
-            ai_fallback_fixed=ai_fallback_fixed)
-
-    job_id = uuid.uuid4().hex
-    params = {"filename": filename, "chunker": chunker, "chunk_size": size,
-              "chunk_overlap": overlap, "use_mineru": use_mineru,
-              "qa_pairs": qa_pairs, "ai_options": ai_options or {},
-              "mineru_options": mineru_options}
-    create_job(job_id, "split", params)
-    add_job_item(job_id, doc_id, filename)
-    update_job(job_id, status="running", message="已接收文件")
-
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext,
-                                         dir=settings.upload_dir) as temp:
-            temp.write(payload)
-            temp_path = temp.name
-    except Exception as exc:
-        update_job(job_id, status="failed", error=str(exc)[:2000])
-        raise HTTPException(502, str(exc)) from exc
-
-    # The background task owns the temp file until it finishes. The snapshot is
-    # taken here, at submit time, so a settings save while the job is queued
-    # cannot change the numbers it runs with.
-    background_tasks.add_task(
-        run_split_job, job_id, doc_id, temp_path, filename, payload,
-        file.content_type or "application/octet-stream", chunker, size, overlap,
-        ai_options, use_mineru, qa_pairs, qa_model or None,
-        mineru_options, RunSettings.snapshot())
-    return {"job_id": job_id, "document_id": doc_id, "filename": filename,
-            "status": "queued", "chunker": chunker}
-
-
-def run_split_job(job_id: str, doc_id: str, path: str, filename: str,
-                  payload: bytes, content_type: str, chunker: str, size: int,
-                  overlap: int, ai_options: dict | None, use_mineru: bool,
-                  qa_pairs: int, qa_model: str | None,
-                  mineru_options: dict | None = None,
-                  snapshot: RunSettings | None = None) -> None:
-    """Pool body of a split; the temp file is removed whatever happens."""
-    from rag_workbench.core import usage_scope
-
-    def job():
-        # `ThreadPoolExecutor.submit` does not copy the caller's context, so the
-        # scope is set inside the task. Without it every model call here would
-        # be recorded as `other` and the split page's token total would be zero.
-        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id):
-            try:
-                split_service.split_document(
-                    job_id=job_id, doc_id=doc_id, filename=filename, path=path,
-                    raw=payload, content_type=content_type, chunker=chunker,
-                    chunk_size=size, chunk_overlap=overlap, ai_options=ai_options,
-                    use_mineru=use_mineru, mineru_options=mineru_options,
-                    qa_pairs=qa_pairs, qa_model=qa_model, snapshot=snapshot)
-                update_job(job_id, status="completed", message="切分完成")
-            except Exception as exc:
-                runtime.logger.exception("Split job failed job_id=%s", job_id)
-                update_job(job_id, status="failed", error=str(exc)[:2000],
-                           message="切分失败")
-            finally:
-                if os.path.exists(path):
-                    os.unlink(path)
-                _close_job(job_id)
-
-    split_pool.submit(job)
-
-
-def _close_job(job_id: str) -> None:
-    """Mark a job partial when any item failed, completed when none did."""
-    job = get_job(job_id)
-    if not job:
-        return
-    items = job.get("items") or []
-    failed = [item for item in items if item["status"] == "failed"]
-    if failed and len(failed) == len(items):
-        return  # already failed
-    if failed:
-        update_job(job_id, status="partial",
-                   message=f"{len(failed)} 个文档失败")
+    return await _submit_split(
+        file=file, payload=payload, filename=filename, ext=ext, doc_id=doc_id,
+        chunker=chunker, size=size, overlap=overlap, ai_options=ai_options,
+        use_mineru=use_mineru, qa_pairs=qa_pairs, qa_model=qa_model,
+        mineru_options=mineru_options, mineru_backend=mineru_backend,
+        mineru_parse_method=mineru_parse_method, mineru_fallback=mineru_fallback,
+        ai_model=ai_model, ai_window_chars=ai_window_chars,
+        ai_max_chars=ai_max_chars, ai_min_chars=ai_min_chars,
+        ai_fallback_fixed=ai_fallback_fixed)
 
 
 @router.get("/api/split/documents/{doc_id}/chunks")
 async def chunks(doc_id: str, offset: int = 0, limit: int = 100):
-    if split_is_remote():
-        return _remote("GET", f"/v1/documents/{doc_id}/chunks",
-                       params={"offset": offset, "limit": limit})
-    try:
-        manifest = staging.load_manifest(doc_id)
-        slices = staging.load_chunks(doc_id)
-    except staging.StagingError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    offset = max(0, offset)
-    limit = max(1, min(limit, 500))
-    return {"manifest": manifest, "total": len(slices), "offset": offset,
-            "limit": limit,
-            "chunks": [chunk.as_dict() for chunk in slices[offset:offset + limit]]}
+    return _remote("GET", f"/v1/documents/{doc_id}/chunks",
+                   params={"offset": offset, "limit": limit})
 
 
 @router.get("/api/split/documents/{doc_id}/chunks.zip")
 async def chunks_zip(doc_id: str):
-    if split_is_remote():
-        return _remote_bytes(doc_id, "chunks.zip", f"{doc_id}-chunks.zip")
-    try:
-        manifest = staging.load_manifest(doc_id)
-        payload = staging.build_zip(doc_id, manifest.get("filename", ""))
-    except staging.StagingError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    stem = os.path.splitext(manifest.get("filename") or "chunks")[0] or "chunks"
-    return Response(payload, media_type="application/zip",
-                    headers=zip_headers(f"{stem}-chunks.zip"))
+    return _remote_bytes(doc_id, "chunks.zip", f"{doc_id}-chunks.zip")
 
 
 @router.get("/api/split/documents/{doc_id}/parse.zip")
 async def parse_zip(doc_id: str):
-    if split_is_remote():
-        return _remote_bytes(doc_id, "parse.zip", f"{doc_id}-parse.zip")
-    try:
-        payload = staging.build_parse_zip(doc_id)
-    except staging.StagingError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    return Response(payload, media_type="application/zip",
-                    headers=zip_headers(f"{doc_id}-parse.zip"))
+    return _remote_bytes(doc_id, "parse.zip", f"{doc_id}-parse.zip")
 
 
 @router.delete("/api/split/documents/{doc_id}")
@@ -377,80 +255,32 @@ async def remove_document(doc_id: str):
     from rag_workbench.core.usage_store import connection
     with connection() as db:
         row = db.execute("SELECT status FROM documents WHERE id=?", (doc_id,)).fetchone()
-    # This decision stays here even when the split runs remotely: the row is
-    # this process's, and the service cannot know whether the document is indexed.
+    # The row is this process's, so the decision to refuse an indexed document
+    # stays here: the service cannot know whether it is indexed.
     if row and row["status"] == "ready":
         raise HTTPException(409, "已入库的文档请从入库页删除")
-    if split_is_remote():
-        _remote("DELETE", f"/v1/documents/{doc_id}")
-        with connection() as db:
-            db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
-        return {"success": True, "id": doc_id}
-    split_service.remove_document(doc_id)
+    _remote("DELETE", f"/v1/documents/{doc_id}")
+    with connection() as db:
+        db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
     return {"success": True, "id": doc_id}
 
 
 @router.post("/api/split/documents/{doc_id}/qa")
-async def regenerate_qa(doc_id: str, req: QARequest,
-                        background_tasks: BackgroundTasks = None):
+async def regenerate_qa(doc_id: str, req: QARequest):
     """Generate (or regenerate) question/answer pairs for a staged document."""
-    if split_is_remote():
-        return _remote("POST", f"/v1/documents/{doc_id}/qa",
-                       json=req.model_dump(exclude_none=True))
-    if not staging.has_chunkset(doc_id):
-        raise HTTPException(404, "Document has no staged chunk set")
-    job_id = uuid.uuid4().hex
-    create_job(job_id, "qa", {"doc_id": doc_id,
-                              "pairs_per_chunk": req.pairs_per_chunk})
-    add_job_item(job_id, doc_id)
-    update_job(job_id, status="running", message="正在生成问答对")
-    background_tasks.add_task(run_qa_job, job_id, doc_id, req,
-                              RunSettings.snapshot())
-    return {"job_id": job_id, "document_id": doc_id, "status": "queued"}
-
-
-def run_qa_job(job_id: str, doc_id: str, req: QARequest,
-               snapshot: RunSettings | None = None) -> None:
-    def job():
-        try:
-            result = split_service.refresh_qa(
-                job_id=job_id, doc_id=doc_id,
-                pairs_per_chunk=req.pairs_per_chunk, model=req.model,
-                snapshot=snapshot)
-            update_job(job_id, status="completed",
-                       message=f"已生成 {result['pairs']} 对",
-                       result={"pairs": result["pairs"]})
-        except Exception as exc:
-            runtime.logger.exception("QA job failed job_id=%s", job_id)
-            update_job(job_id, status="failed", error=str(exc)[:2000])
-
-    split_pool.submit(job)
+    return _remote("POST", f"/v1/documents/{doc_id}/qa",
+                   json=req.model_dump(exclude_none=True))
 
 
 @router.get("/api/split/documents/{doc_id}/qa")
 async def qa_pairs(doc_id: str, offset: int = 0, limit: int = 100):
-    if split_is_remote():
-        return _remote("GET", f"/v1/documents/{doc_id}/qa",
-                       params={"offset": offset, "limit": limit})
-    from rag_workbench.split_plane import qa
-    pairs = qa.load_pairs(doc_id)
-    offset = max(0, offset)
-    limit = max(1, min(limit, 500))
-    return {"total": len(pairs), "offset": offset, "limit": limit,
-            "pairs": pairs[offset:offset + limit]}
+    return _remote("GET", f"/v1/documents/{doc_id}/qa",
+                   params={"offset": offset, "limit": limit})
 
 
 @router.get("/api/split/documents/{doc_id}/qa.zip")
 async def qa_zip(doc_id: str):
-    if split_is_remote():
-        return _remote_bytes(doc_id, "qa.zip", f"{doc_id}-qa.zip")
-    from rag_workbench.split_plane import qa
-    try:
-        payload = qa.build_zip(doc_id)
-    except Exception as exc:
-        raise HTTPException(404, str(exc)) from exc
-    return Response(payload, media_type="application/zip",
-                    headers=zip_headers(f"{doc_id}-qa.zip"))
+    return _remote_bytes(doc_id, "qa.zip", f"{doc_id}-qa.zip")
 
 
 @router.post("/api/split/estimate")
@@ -467,7 +297,5 @@ async def estimate(req: dict):
 
 @router.get("/api/split/staging")
 async def staging_usage():
-    """Disk footprint of the staging area, for the overview page."""
-    if split_is_remote():
-        return _remote("GET", "/v1/staging")
-    return await asyncio.to_thread(staging.usage)
+    """Disk footprint of the staging area, owned by `rag-split`."""
+    return _remote("GET", "/v1/staging")

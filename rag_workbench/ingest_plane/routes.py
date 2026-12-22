@@ -53,6 +53,23 @@ class QueryRequest(BaseModel):
     chat_model: str | None = None
     embedding_model: str | None = None
     collection_name: str | None = None
+    # The LightRAG branch: the control plane's chat page sends these, and the
+    # engine in this process is the one that can answer them.
+    engine: str = "native"
+    mode: str = "mix"
+    chunk_top_k: int | None = None
+    conversation_history: list[dict[str, str]] = []
+
+
+class GraphRequest(BaseModel):
+    label: str = "*"
+    max_depth: int = 2
+    max_nodes: int = 200
+
+
+class LabelSearchRequest(BaseModel):
+    query: str
+    limit: int = 30
 
 
 @router.get("/v1/healthz")
@@ -148,12 +165,21 @@ def delete_document(doc_id: str):
 
 @router.post("/v1/query")
 def query(req: QueryRequest):
-    """The chat page's retrieval-and-answer, against this process's index.
+    """The chat page's answer, against this process's index.
 
-    The signature mirrors `chat.answer`; the control plane's `/api/chat` accepts
-    a richer request and calls whichever process owns the index. Keeping the
-    subset identical is what stops the two deployments answering differently.
+    `engine=lightrag` answers through the graph index with sources and entities
+    (`answer_with_sources`); anything else uses the native chunk store. The
+    control plane forwards the request and returns this body unchanged, so a
+    single definition of the answer shape serves both.
     """
+    if req.engine == "lightrag":
+        from rag_workbench.services import lightrag_engine
+        engine = lightrag_engine.get_engine()
+        return engine.answer_with_sources(
+            req.message, mode=req.mode,
+            top_k=req.top_k if req.top_k is not None else 60,
+            chunk_top_k=req.chunk_top_k if req.chunk_top_k is not None else 20,
+            conversation_history=list(req.conversation_history or []))
     from rag_workbench.ingest_plane import chat
     kwargs: dict = {}
     if req.top_k is not None:
@@ -165,6 +191,73 @@ def query(req: QueryRequest):
     if req.collection_name:
         kwargs["collection_name"] = req.collection_name
     return chat.answer(req.message, **kwargs)
+
+
+@router.post("/v1/graph/labels/popular")
+def graph_popular(req: dict | None = None):
+    """The graph page's opening view: entities by degree."""
+    from rag_workbench.services import lightrag_engine
+    limit = int((req or {}).get("limit") or 60)
+    return {"labels": lightrag_engine.get_engine().popular_labels(limit)}
+
+
+@router.post("/v1/graph/labels/search")
+def graph_label_search(req: LabelSearchRequest):
+    from rag_workbench.services import lightrag_engine
+    return {"labels": lightrag_engine.get_engine().search_labels(req.query, req.limit)}
+
+
+@router.post("/v1/graph/subgraph")
+def graph_subgraph(req: GraphRequest):
+    """The bounded subgraph, normalized to the shape the canvas renders."""
+    from rag_workbench.services import lightrag_engine
+    result = lightrag_engine.get_engine().graph(req.label, req.max_depth,
+                                                req.max_nodes)
+    return _normalize_graph(result, req.label)
+
+
+@router.get("/v1/graph/status")
+def graph_status():
+    """The LightRAG engine's configuration, for the chat page's status line."""
+    from rag_workbench.services import lightrag_engine
+    engine = lightrag_engine.get_engine()
+    try:
+        binding = engine.binding
+    except Exception as exc:
+        raise HTTPException(503, f"LightRAG is unavailable: {exc}") from exc
+    return {"started": engine._started,
+            "engine": "lightrag",
+            "chat_model": binding.chat_model,
+            "embedding_model": binding.embedding_model,
+            "embedding_dim": binding.embedding_dim,
+            "vector_storage": engine.vector_storage or "default",
+            "graph_storage": engine.graph_storage or "default",
+            "working_dir": str(engine.working_dir),
+            "workspace": engine.workspace,
+            "collections": engine.collection_names()}
+
+
+def _normalize_graph(result, label: str) -> dict:
+    """LightRAG's Pydantic graph objects as the plain shape the canvas wants."""
+    nodes = []
+    for node in getattr(result, "nodes", None) or []:
+        properties = dict(getattr(node, "properties", None) or {})
+        labels = [x for x in (getattr(node, "labels", None) or []) if x]
+        nodes.append({"id": str(getattr(node, "id", "")),
+                      "label": labels[0] if labels else properties.get("entity_id", ""),
+                      "type": properties.get("entity_type", "UNKNOWN"),
+                      "properties": properties})
+    edges = []
+    for edge in getattr(result, "edges", None) or []:
+        properties = dict(getattr(edge, "properties", None) or {})
+        edges.append({"id": str(getattr(edge, "id", "")),
+                      "source": str(getattr(edge, "source", "")),
+                      "target": str(getattr(edge, "target", "")),
+                      "description": properties.get("description", ""),
+                      "keywords": properties.get("keywords", ""),
+                      "weight": properties.get("weight", 1.0)})
+    return {"label": label, "nodes": nodes, "edges": edges,
+            "truncated": bool(getattr(result, "is_truncated", False))}
 
 
 @router.get("/v1/status")

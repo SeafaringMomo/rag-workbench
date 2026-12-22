@@ -17,7 +17,6 @@ from rag_workbench.config import settings
 from rag_workbench.core.model_registry import registry
 from rag_workbench.core import usage_scope
 from rag_workbench.core.usage_store import get_setting
-from rag_workbench.services import lightrag_engine
 from rag_workbench.ingest_plane.chat import answer
 
 router = APIRouter()
@@ -82,26 +81,29 @@ async def chat(req: ChatRequest):
 async def _lightrag_chat(req: ChatRequest, history: list[dict[str, str]]) -> dict:
     """Answer through the LightRAG graph index, with sources and entities.
 
-    LightRAG is synchronous from our side (it owns a loop thread), so the call
-    runs in a worker thread to keep the request loop free while extraction or a
-    long retrieval is in flight. `answer_with_sources` is used rather than the
-    plain query so the response carries the same `sources` shape the native
-    engine returns.
+    The engine lives in `rag-ingest` — building one here would be a second
+    instance on the same namespace — so this is an HTTP call to that service.
+    It runs in a worker thread and is bounded: extraction or a long retrieval
+    must not hold the request loop.
     """
+    from rag_workbench.proxy.client import ServiceError, ingest_client
+
     chat_model = req.chat_model or get_setting("chat_model", settings.chat_model)
     embedding_model = req.embedding_model or get_setting("embedding_model", settings.embedding_model)
     validate_model_selection(chat_model, embedding_model)
-    engine = lightrag_engine.get_engine()
+    payload = {"message": req.message, "engine": "lightrag",
+               "mode": req.lightrag_mode,
+               "top_k": min(max(req.top_k * 10, 20), 200),
+               "chunk_top_k": req.top_k,
+               "conversation_history": history}
     try:
         result = await asyncio.wait_for(
-            asyncio.to_thread(engine.answer_with_sources, req.message,
-                              mode=req.lightrag_mode,
-                              top_k=min(max(req.top_k * 10, 20), 200),
-                              chunk_top_k=req.top_k,
-                              conversation_history=history),
+            asyncio.to_thread(lambda: ingest_client().request(
+                "POST", "/v1/query", json=payload)),
             timeout=300)
-    except lightrag_engine.LightRAGUnavailable as exc:
-        raise HTTPException(503, str(exc)) from exc
+    except ServiceError as exc:
+        status = 503 if exc.status == 503 else 502
+        raise HTTPException(status, str(exc)) from exc
     return {"model": chat_model, "embedding_model": embedding_model,
             "engine": "lightrag", "mode": req.lightrag_mode,
             "answer": result.get("answer", ""),
@@ -127,22 +129,19 @@ def _clean_history(history: list[dict[str, str]]) -> list[dict[str, str]]:
 
 @router.post("/api/lightrag/status")
 async def lightrag_status():
-    """Report the LightRAG index configuration without starting it."""
-    engine = lightrag_engine.get_engine()
+    """Report the LightRAG index configuration without starting it.
+
+    `rag-ingest` owns the engine, so the report comes from there; asking here
+    would start a second instance just to describe it.
+    """
+    from rag_workbench.proxy.client import ServiceError, ingest_client
+
     try:
-        binding = engine.binding
-    except Exception as exc:
-        raise HTTPException(503, f"LightRAG is unavailable: {exc}") from exc
-    return {"started": engine._started, **{
-        "chat_model": binding.chat_model,
-        "embedding_model": binding.embedding_model,
-        "embedding_dim": binding.embedding_dim,
-        "vector_storage": engine.vector_storage or "default",
-        "working_dir": str(engine.working_dir),
-        "workspace": engine.workspace,
-        "collections": engine.collection_names(),
-        "graph_storage": engine.graph_storage or "default",
-    }}
+        return await asyncio.to_thread(
+            lambda: ingest_client().request("GET", "/v1/graph/status"))
+    except ServiceError as exc:
+        status = 503 if exc.status == 503 else 502
+        raise HTTPException(status, f"LightRAG is unavailable: {exc}") from exc
 
 
 @router.post("/api/embed")

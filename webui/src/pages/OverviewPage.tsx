@@ -277,19 +277,8 @@ function HealthTable({ report }: { report: HealthReport }) {
   )
 }
 
-/**
- * One service. `local` means the plane runs in this process: nothing was
- * probed, so it is neither available nor unavailable — calling it either
- * would be a claim about a service that does not exist.
- */
+/** One service: connected or not, with the reason on hover. */
 function StatusPill({ service }: { service: ServiceHealth }) {
-  if (service.status === 'local') {
-    return (
-      <span className="step" title="本进程内运行">
-        <Badge>本进程</Badge> {service.name}
-      </span>
-    )
-  }
   const ok = service.status === 'connected'
   return (
     <span className="step" title={service.error}>

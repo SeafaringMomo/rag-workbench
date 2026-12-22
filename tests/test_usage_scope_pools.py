@@ -147,7 +147,7 @@ def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> Non
 
 
 # ------------------------------------------------- the job runners open a scope
-def _run_inline(monkeypatch, module, name: str):
+def _run_inline(monkeypatch, module, name: str, *, function: bool = False):
     """Swap a module's pool for an inline executor and run the submitted body.
 
     The runners submit to a `ThreadPoolExecutor`, whose `submit()` does not copy
@@ -160,25 +160,28 @@ def _run_inline(monkeypatch, module, name: str):
         def submit(self, fn, *args, **kwargs):
             return _Pool(max_workers=1).submit(fn, *args, **kwargs)
 
-    monkeypatch.setattr(module, name, Inline())
+    # `pool` is a function that returns the executor; `split_pool` in the old
+    # route module was the executor itself. Both are supported so a call site can
+    # move without rewriting its test.
+    monkeypatch.setattr(module, name, (lambda: Inline()) if function else Inline())
 
 
-def test_a_split_job_records_the_split_domain(monkeypatch) -> None:
-    """Without this the split page's token card would always read zero."""
-    from rag_workbench.api.routes import split as split_routes
-    from rag_workbench.core import usage_store
+def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
+    """Without this the split page's token card would always read zero.
+
+    The runner lives in `rag-split` now; the scope must still wrap the work.
+    """
+    from rag_workbench.split_plane import jobs as split_jobs
+    from rag_workbench.split_plane import split as split_service
 
     seen: list[tuple[str, str]] = []
-    monkeypatch.setattr(split_routes, "split_service",
-                        SimpleNamespace(split_document=lambda **kw: seen.append(
-                            (usage_scope.current_domain(),
-                             usage_scope.current_job_id()))))
-    monkeypatch.setattr(split_routes, "update_job", lambda *a, **k: None)
-    monkeypatch.setattr(split_routes, "_close_job", lambda *a, **k: None)
-    monkeypatch.setattr(usage_store, "update_job", lambda *a, **k: None)
-    _run_inline(monkeypatch, split_routes, "split_pool")
+    monkeypatch.setattr(split_service, "split_document", lambda **kw: seen.append(
+        (usage_scope.current_domain(), usage_scope.current_job_id())) or {"chunks": 0})
+    monkeypatch.setattr(split_jobs, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(split_jobs, "report_state", lambda *a, **k: None)
+    _run_inline(monkeypatch, split_jobs, "pool", function=True)
 
-    split_routes.run_split_job(
+    split_jobs.run_split_job(
         job_id="j1", doc_id="d1", path="/nonexistent", filename="a.md",
         payload=b"", content_type="text/markdown", chunker="fixed", size=100,
         overlap=0, ai_options=None, use_mineru=False, qa_pairs=0, qa_model=None)
@@ -186,21 +189,26 @@ def test_a_split_job_records_the_split_domain(monkeypatch) -> None:
     assert seen == [("split", "j1")]
 
 
-def test_an_ingest_job_records_the_ingest_domain(monkeypatch) -> None:
-    from rag_workbench.api.routes import ingest as ingest_routes
-    from rag_workbench.core import usage_store
+def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
+    from rag_workbench.ingest_plane import ingest
+    from rag_workbench.ingest_plane import jobs as ingest_jobs
 
     seen: list[tuple[str, str]] = []
 
     def fake_ingest(**kw):
         seen.append((usage_scope.current_domain(), usage_scope.current_job_id()))
+        return {"status": "ready", "chunks": 1, "profile": "full"}
 
-    monkeypatch.setattr(ingest_routes.ingest, "ingest_document", fake_ingest)
-    monkeypatch.setattr(ingest_routes, "get_job", lambda job_id: {"items": []})
-    monkeypatch.setattr(usage_store, "get_job", lambda job_id: {"items": []})
-    monkeypatch.setattr(ingest_routes, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(ingest, "ingest_document", fake_ingest)
+    monkeypatch.setattr(ingest_jobs, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(ingest_jobs, "get_job", lambda *a, **k: {"items": []})
+    monkeypatch.setattr(ingest_jobs, "report_state", lambda *a, **k: None)
+    _run_inline(monkeypatch, ingest_jobs, "pool", function=True)
 
-    ingest_routes.run_ingest_job("j2", ["d1", "d2"], SimpleNamespace(), SimpleNamespace())
+    targets = SimpleNamespace(resolved_milvus_database="m",
+                              resolved_neo4j_database="n")
+    ingest_jobs.run_ingest_job(job_id="j2", doc_ids=["d1", "d2"],
+                               targets=targets, plan=SimpleNamespace(profile="full"))
 
     assert seen == [("ingest", "j2"), ("ingest", "j2")]
 

@@ -80,21 +80,24 @@ def test_a_per_request_override_beats_the_stored_setting(store) -> None:
 
 
 def test_the_split_route_forwards_inline_overrides(monkeypatch) -> None:
-    """The form fields must reach `split_document`, not be dropped at the route."""
+    """The form fields must reach `rag-split`, not be dropped at the route."""
     from fastapi.testclient import TestClient
 
     from rag_workbench.api.app import app
     from rag_workbench.api.routes import split as split_routes
 
-    seen: dict = {}
+    sent: dict = {}
 
-    def fake_split_document(**kwargs):
-        seen.update(kwargs)
-        return {"id": kwargs["doc_id"]}
+    class FakeClient:
+        def request(self, method, path, **kw):
+            sent.update(kw)
+            return {"job_id": "sp_1", "status": "queued"}
 
-    monkeypatch.setattr(split_routes.split_service, "split_document",
-                        fake_split_document)
-    monkeypatch.setattr(split_routes, "split_pool", _InlinePool())
+    monkeypatch.setattr(
+        "rag_workbench.proxy.client.split_client", lambda: FakeClient()
+    )
+    monkeypatch.setattr(split_routes, "split_client", lambda: FakeClient(),
+                        raising=False)
 
     response = TestClient(app).post("/api/split/jobs", files={
         "file": ("a.md", b"body", "text/markdown")}, data={
@@ -102,8 +105,10 @@ def test_the_split_route_forwards_inline_overrides(monkeypatch) -> None:
         "mineru_backend": "vlm", "mineru_fallback": "false"})
 
     assert response.status_code == 200
-    assert seen["ai_options"]["fallback_fixed"] is False
-    assert seen["mineru_options"] == {"backend": "vlm", "fallback": False}
+    form = sent.get("data") or {}
+    assert form["ai_fallback_fixed"] == "false"
+    assert form["mineru_backend"] == "vlm"
+    assert form["mineru_fallback"] == "false"
 
 
 class _InlinePool:

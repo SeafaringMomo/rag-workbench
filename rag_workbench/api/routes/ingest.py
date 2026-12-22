@@ -9,17 +9,12 @@ collection can be named freely.
 """
 from __future__ import annotations
 
-import uuid
-
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.config import settings
-from rag_workbench.proxy.dispatch import ingest_is_remote
-from rag_workbench.shared.settings import RunSettings
-from rag_workbench.core.usage_store import (add_job_item, connection, create_job,
-                                        get_job, update_job)
+from rag_workbench.core.usage_store import connection
 from rag_workbench.services import engines
 from rag_workbench.ingest_plane import ingest
 from rag_workbench.shared import staging
@@ -122,8 +117,7 @@ async def targets():
 
 
 @router.post("/api/ingest/jobs")
-async def create_ingest_job(req: IngestRequest,
-                            background_tasks: BackgroundTasks = None):
+async def create_ingest_job(req: IngestRequest):
     minio = req.targets.minio
     milvus = req.targets.milvus
     neo4j = req.targets.neo4j
@@ -153,33 +147,17 @@ async def create_ingest_job(req: IngestRequest,
             documents.append(dict(row))
 
     doc_ids = [d["id"] for d in documents]
-    if ingest_is_remote():
-        return _submit_remote_ingest(doc_ids, targets, plan)
-
-    job_id = uuid.uuid4().hex
-    create_job(job_id, "ingest", {"profile": plan.profile,
-                                  "targets": targets.describe()})
-    for document in documents:
-        add_job_item(job_id, document["id"], document["name"])
-    update_job(job_id, status="running", message="已加入入库队列")
-
-    # Frozen here, at submit time: a job that waits in the queue must run with
-    # the numbers the user saw when they submitted it.
-    background_tasks.add_task(run_ingest_job, job_id, doc_ids,
-                              targets, plan, RunSettings.snapshot())
-    return {"job_id": job_id, "status": "queued", "profile": plan.profile,
-            "retrievable": plan.retrievable, "warnings": plan.warnings,
-            "documents": len(documents)}
+    return _submit_ingest(doc_ids, targets, plan)
 
 
-def _submit_remote_ingest(doc_ids: list[str], targets: ingest.Targets,
-                          plan: ingest.IngestPlan) -> dict:
-    """Mark `ingesting` here, run the write there.
+def _submit_ingest(doc_ids: list[str], targets: ingest.Targets,
+                   plan: ingest.IngestPlan) -> dict:
+    """Mark `ingesting` here, run the write in `rag-ingest`.
 
     The row is this process's, so the `ingesting` state that stops a second job
-    picking the same document is set before the bytes leave. A 409 from the
-    service means it is already being written: the mark rolls back to `chunked`
-    rather than leaving the document stuck.
+    picking the same document is set before the bytes leave. A failure rolls it
+    back to `chunked` rather than leaving the document stuck.
+
     """
     from rag_workbench.proxy.client import ServiceError, ingest_client
     with connection() as db:
@@ -198,35 +176,6 @@ def _submit_remote_ingest(doc_ids: list[str], targets: ingest.Targets,
     return {"job_id": submitted.get("job_id"), "status": "queued",
             "profile": plan.profile, "retrievable": plan.retrievable,
             "warnings": plan.warnings, "documents": len(doc_ids)}
-
-
-def run_ingest_job(job_id: str, doc_ids: list[str], targets: ingest.Targets,
-                   plan: ingest.IngestPlan,
-                   snapshot: RunSettings | None = None) -> None:
-    """Background body: one document at a time, failures isolated."""
-    from rag_workbench.core import usage_scope
-
-    with usage_scope.scoped(usage_scope.DOMAIN_INGEST, job_id):
-        failures = 0
-        for doc_id in doc_ids:
-            try:
-                ingest.ingest_document(job_id=job_id, doc_id=doc_id,
-                                       targets=targets, plan=plan,
-                                       snapshot=snapshot)
-            except Exception:
-                failures += 1
-                runtime.logger.exception("Ingest item failed job_id=%s doc_id=%s",
-                                         job_id, doc_id)
-        job = get_job(job_id) or {}
-        items = job.get("items") or []
-        failed = [item for item in items if item["status"] == "failed"]
-        if failed and len(failed) == len(items):
-            update_job(job_id, status="failed", message="全部文档入库失败")
-        elif failed:
-            update_job(job_id, status="partial",
-                       message=f"{len(failed)} 个文档失败")
-        else:
-            update_job(job_id, status="completed", message="入库完成")
 
 
 @router.delete("/api/ingest/documents/{doc_id}")

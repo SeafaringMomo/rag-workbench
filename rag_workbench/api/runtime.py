@@ -16,8 +16,6 @@ from rag_workbench import runtime
 from rag_workbench.config import settings
 from rag_workbench.core.usage_store import init_db, list_conversions, update_conversion
 from rag_workbench.logging_config import configure_logging
-from rag_workbench.proxy.dispatch import ingest_is_remote
-from rag_workbench.services import lightrag_engine
 from rag_workbench.services.conversions import run_conversion
 
 configure_logging()
@@ -86,15 +84,11 @@ def startup() -> None:
 
 def shutdown() -> None:
     conversion_pool.shutdown(wait=False, cancel_futures=True)
-    # Only a process that owns engines may close them. In the three-process
-    # deployment this one owns none, and `rag-ingest` holds the connections;
-    # shutting down here would close another process's engines by name, which
-    # does nothing, and hiding that behind "harmless" makes the next reader
-    # think this process still has them.
-    if not ingest_is_remote():
-        from rag_workbench.ingest_plane import ingest
-        ingest.shutdown_pool()
-        lightrag_engine.shutdown_engine()
+    # This process owns no LightRAG engines: `rag-ingest` holds them, and its
+    # own lifespan closes them. Closing "by name" here would either do nothing
+    # or close a different process's working directory, which is exactly the
+    # conflict `SharedNamespaceBackingConflictError` exists to prevent.
+    #
     # Store calls go through one short-lived httpx client per request
     # (`adapters/store/client.py`), so there is no pooled session to close.
     runtime.reset()

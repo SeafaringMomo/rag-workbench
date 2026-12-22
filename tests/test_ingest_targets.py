@@ -589,8 +589,6 @@ def test_reconcile_settles_a_document_whose_callback_was_lost(monkeypatch) -> No
     """A killed service leaves a row in flight with nothing working on it."""
     from rag_workbench.core import reconcile
 
-    monkeypatch.setattr(reconcile, "split_is_remote", lambda: True)
-    monkeypatch.setattr(reconcile, "ingest_is_remote", lambda: False)
     monkeypatch.setattr(reconcile, "_service_job_state", lambda service, job_id: None)
     monkeypatch.setattr(reconcile, "_stale", lambda updated: True)
 

@@ -185,20 +185,22 @@ and `tests/test_ingest_targets.py` proves it by registering a probe and watching
 it run. Built-ins register at app startup and, idempotently, at dispatch, because
 a direct caller has never run the lifespan hook.
 
-**Three processes, one code tree.** The split and ingest planes can each run in
-their own process (`apps/split_app.py` on :8101, `apps/ingest_app.py` on :8102),
-with the control plane proxying to them. Each owns its ledger
-(`data/split.sqlite3`, `data/ingest.sqlite3`); the control plane owns
-`documents` and the browser contract. A service reports a document's outcome back
-through `POST /internal/documents/{id}/state`, which only UPDATEs: a document the
-user deleted while its split ran must not reappear. `SPLIT_SERVICE_MODE` /
-`INGEST_SERVICE_MODE` choose `local` (in-process, the default) or `remote`; they
-are migration switches and go away once the three-process deployment is the only
-one. `/api/jobs` stays a plain list whatever the mode: a service that did not
-answer is named in `X-Unavailable-Services`, and the three pages that list jobs
-render that as a non-blocking notice rather than an empty page. `/api/health`
-gives the two planes a row each, probed with its own short timeout instead of
-the 30-minute ingest call timeout.
+**Three processes, one code tree, and no in-process fallback.** `rag-split`
+(`apps/split_app.py`, :8101) and `rag-ingest` (`apps/ingest_app.py`, :8102) are
+the only places splitting, ingest and the LightRAG engine run; the control plane
+proxies every such call and holds no engine of its own. There is no switch that
+runs a plane inside the control process: a mode that could do so would let two
+places own one engine's working directory, and it would make the suite pass on a
+path no deployment uses. Each service owns its ledger (`data/split.sqlite3`,
+`data/ingest.sqlite3`); the control plane owns `documents` and the browser
+contract. A service reports a document's outcome back through
+`POST /internal/documents/{id}/state`, which only UPDATEs: a document the user
+deleted while its split ran must not reappear. `/api/jobs` merges the two
+services' ledgers and this process's own; a service that did not answer is named
+in `X-Unavailable-Services`, and the three pages that list jobs render that as a
+non-blocking notice rather than an empty page. `/api/health` gives the two planes
+a row each, probed with its own short timeout instead of the 30-minute ingest
+call timeout.
 
 **The planes only point downward.** `shared/` holds what both planes agree on —
 the `RunSettings` snapshot, `Chunk` and its renderers, the staging store.

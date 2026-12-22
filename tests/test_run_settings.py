@@ -136,32 +136,35 @@ def test_the_model_pair_is_not_part_of_the_working_directory() -> None:
     assert engine_cache.dir_name(a) == engine_cache.dir_name(b)
 
 
-def test_the_ingest_route_freezes_a_snapshot(monkeypatch) -> None:
-    """The runner must receive a snapshot, taken once, and hand it to every item.
+def test_the_ingest_job_runner_freezes_a_snapshot(monkeypatch) -> None:
+    """The runner must hand the same snapshot to every item.
 
     A runner that resolved the settings itself would let a settings save change
-    the numbers between the first document and the last.
+    the numbers between the first document and the last. The runner lives in
+    `rag-ingest` now; the rule is the same.
     """
-    from rag_workbench.api.routes import ingest as ingest_route
+    from rag_workbench.ingest_plane import ingest
+    from rag_workbench.ingest_plane import jobs as ingest_jobs
     from rag_workbench.shared.settings import RunSettings as Frozen
 
     frozen = Frozen.snapshot()
-    monkeypatch.setattr(
-        ingest_route, "RunSettings",
-        type("Stub", (), {"snapshot": staticmethod(lambda: frozen)}))
     seen: list = []
 
     def fake_ingest(**kwargs):
         seen.append(kwargs["snapshot"])
+        return {"status": "ready", "chunks": 1, "profile": "full"}
 
-    monkeypatch.setattr(ingest_route.ingest, "ingest_document", fake_ingest)
-    monkeypatch.setattr(ingest_route, "update_job", lambda *a, **k: None)
-    monkeypatch.setattr(ingest_route, "get_job", lambda *a, **k: {"items": []})
-    monkeypatch.setattr(ingest_route, "load_chunks_for",
-                        lambda *a, **k: None, raising=False)
-    plan = ingest_route.ingest.plan(minio=True, milvus=True, neo4j=True)
+    monkeypatch.setattr(ingest, "ingest_document", fake_ingest)
+    monkeypatch.setattr(ingest_jobs, "update_job", lambda *a, **k: None)
+    monkeypatch.setattr(ingest_jobs, "get_job", lambda *a, **k: {"items": []})
+    monkeypatch.setattr(ingest_jobs, "report_state", lambda *a, **k: None)
+    from tests.test_usage_scope_pools import _run_inline
+    _run_inline(monkeypatch, ingest_jobs, "pool", function=True)
+    plan = ingest.plan(minio=True, milvus=True, neo4j=True)
 
-    ingest_route.run_ingest_job("j1", ["d1", "d2"], plan.targets, plan, frozen)
+    ingest_jobs.run_ingest_job(job_id="j1", doc_ids=["d1", "d2"],
+                               targets=plan.targets, plan=plan,
+                               snapshot=frozen)
 
     assert seen == [frozen, frozen], "every item gets the same snapshot"
     assert seen[0] is frozen

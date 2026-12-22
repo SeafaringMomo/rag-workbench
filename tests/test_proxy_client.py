@@ -94,3 +94,24 @@ def test_the_service_name_is_derived_from_the_url_when_absent() -> None:
 
     with pytest.raises(ServiceError, match="ingest.test"):
         client.request("GET", "/v1/healthz")
+
+
+def test_a_whole_timeout_is_honoured_including_connect() -> None:
+    """Assigning an `httpx.Timeout` must bound every phase, not just read.
+
+    `ServiceClient._client()` always passes `connect=15`, so a whole Timeout has
+    to replace the entire object rather than fill in one field. Passing one to
+    the old code raised `AssertionError` from httpx — with an empty message,
+    which is why the health rows read `error: ""`.
+    """
+    import httpx
+
+    from rag_workbench.proxy.client import ServiceClient
+
+    client = ServiceClient(base_url="http://127.0.0.1:1", name="probe")
+    client.timeout = httpx.Timeout(3.0)
+
+    # A refused port surfaces as `ServiceError` (the client's contract), not a
+    # bare httpx error, and — the point of this test — not an AssertionError.
+    with pytest.raises(ServiceError, match="probe unreachable"):
+        client.request("GET", "/v1/healthz")

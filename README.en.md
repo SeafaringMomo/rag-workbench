@@ -177,12 +177,12 @@ LightRAG engine has exactly one owner.
 # one code tree, one .venv, one .env for all three
 .venv/bin/python -m rag_workbench.apps.split_app    # :8101
 .venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
-SPLIT_SERVICE_MODE=remote INGEST_SERVICE_MODE=remote .venv/bin/python app.py
+.venv/bin/python app.py                            # control plane
 ```
 
-`SPLIT_SERVICE_MODE` / `INGEST_SERVICE_MODE` are migration switches: `local`
-(the default) runs the plane inside the control process, `remote` proxies to the
-service. All three must use the same LightRAG and tiktoken, or the downloaded
+The control plane only proxies: each plane runs in its own process, with no
+switch back into the control process. All three must use the same LightRAG and
+tiktoken, or the downloaded
 slices and the indexed slices disagree at their boundaries. `/api/jobs` merges
 the three sources; when a service is down the rest is still returned, with the
 missing one named in `X-Unavailable-Services` and shown on the page as a
