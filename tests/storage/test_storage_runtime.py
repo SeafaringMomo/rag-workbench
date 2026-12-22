@@ -107,7 +107,7 @@ def test_storage_mode_is_not_read_anywhere_else() -> None:
     the runtime. The directory is deleted with the rest of the MCP path.
     """
     import pathlib
-    root = pathlib.Path("rag_workbench")
+    root = pathlib.Path(__file__).resolve().parents[2] / "rag_workbench"
     hits = [str(p) for p in root.rglob("*.py")
             if "storage_mode()" in p.read_text(encoding="utf-8")
             and "adapters" not in p.parts

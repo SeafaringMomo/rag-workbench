@@ -158,7 +158,7 @@ def test_the_ingest_job_runner_freezes_a_snapshot(monkeypatch) -> None:
     monkeypatch.setattr(ingest_jobs, "update_job", lambda *a, **k: None)
     monkeypatch.setattr(ingest_jobs, "get_job", lambda *a, **k: {"items": []})
     monkeypatch.setattr(ingest_jobs, "report_state", lambda *a, **k: None)
-    from tests.test_usage_scope_pools import _run_inline
+    from support import run_inline as _run_inline
     _run_inline(monkeypatch, ingest_jobs, "pool", function=True)
     plan = ingest.plan(minio=True, milvus=True, neo4j=True)
 

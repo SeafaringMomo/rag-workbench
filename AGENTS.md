@@ -74,8 +74,9 @@ The virtualenv is `.venv` in the project root. It has **no pip**; install with
 `uv pip install --python .venv/bin/python ...`. Run Python as `.venv/bin/python`.
 
 ```bash
-.venv/bin/python -m pytest tests -q          # full suite (~20 s)
-.venv/bin/python -m pytest tests/test_x.py   # one file
+.venv/bin/python -m pytest tests -q          # full suite (~50 s)
+.venv/bin/python -m pytest tests/control -q  # one group (see tests/README.md)
+.venv/bin/python -m pytest tests/control/test_x.py -q   # one file
 .venv/bin/python -m uvicorn rag_workbench.api.app:app --reload   # dev server
 .venv/bin/python app.py                       # same app, launcher path
 .venv/bin/python -m rag_workbench.apps.split_app    # rag-split, :8101
@@ -364,8 +365,12 @@ repository's `.env`.
 
 ## Testing
 
-- Tests live under `tests/`, mirroring the module under test. Add a regression
-  pin for every bug fix; extend an existing test before adding a new one.
+- Tests live under `tests/`, grouped by the plane they exercise — `control/`,
+  `split/`, `ingest/`, `storage/` — so a change to one plane need not rerun the
+  rest. `tests/README.md` maps a change to the groups it needs. A test must not
+  import a module from another group; shared helpers go in `tests/support.py`.
+  Add a regression pin for every bug fix; extend an existing test before adding
+  a new one. The full suite is still the gate for a change spanning planes.
 - Prefer contract tests with fakes over live services. The LightRAG suite stubs
   LightRAG, and the gateway-client tests stub the MCP session, so no Milvus or
   MinIO is needed. The gateway's own suites live in the `rag-store` repository.

@@ -33,7 +33,7 @@ def test_default_runtime_paths_live_under_project_root() -> None:
 import pathlib
 import re
 
-_ROOT = pathlib.Path(__file__).resolve().parents[1] / "rag_workbench"
+_ROOT = pathlib.Path(__file__).resolve().parents[2] / "rag_workbench"
 
 
 def _imports(package: str) -> list[tuple[pathlib.Path, str]]:

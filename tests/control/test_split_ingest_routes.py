@@ -536,7 +536,7 @@ def test_the_env_template_does_not_pin_the_callback_to_the_loopback() -> None:
     """
     from pathlib import Path
 
-    template = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
+    template = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
     lines = [line.strip() for line in template.splitlines()
              if line.strip().startswith("CONTROL_SERVICE_URL")]
     assert lines == ["CONTROL_SERVICE_URL="], lines

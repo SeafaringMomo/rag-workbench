@@ -13,7 +13,7 @@ def test_the_adapter_tree_imports_no_platform_code() -> None:
     Anchored at this file, not the process cwd: run from anywhere else a
     relative glob matches nothing and the guard would pass without looking.
     """
-    root = pathlib.Path(__file__).resolve().parents[1] / "LightRAG" / "lightrag" / "kg"
+    root = pathlib.Path(__file__).resolve().parents[2] / "LightRAG" / "lightrag" / "kg"
     sources = sorted(root.glob("rest_store_*.py"))
     assert sources, f"no adapter files found under {root}"
     hits = [str(p) for p in sources if "rag_workbench" in p.read_text()]

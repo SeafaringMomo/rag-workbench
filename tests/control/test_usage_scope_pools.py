@@ -147,23 +147,8 @@ def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> Non
 
 
 # ------------------------------------------------- the job runners open a scope
-def _run_inline(monkeypatch, module, name: str, *, function: bool = False):
-    """Swap a module's pool for an inline executor and run the submitted body.
-
-    The runners submit to a `ThreadPoolExecutor`, whose `submit()` does not copy
-    contextvars -- the point of the test is that the *body* opens the scope
-    itself rather than inheriting one.
-    """
-    from concurrent.futures import ThreadPoolExecutor as _Pool
-
-    class Inline:
-        def submit(self, fn, *args, **kwargs):
-            return _Pool(max_workers=1).submit(fn, *args, **kwargs)
-
-    # `pool` is a function that returns the executor; `split_pool` in the old
-    # route module was the executor itself. Both are supported so a call site can
-    # move without rewriting its test.
-    monkeypatch.setattr(module, name, (lambda: Inline()) if function else Inline())
+# The helper is shared with the ingest suite, so it lives in `tests/support.py`.
+from support import run_inline as _run_inline
 
 
 def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
