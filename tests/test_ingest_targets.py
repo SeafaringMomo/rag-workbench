@@ -514,6 +514,10 @@ def test_the_dispatcher_runs_a_registered_strategy_without_changes(
     from rag_workbench.strategies.base import IndexResult
 
     _stub_document(monkeypatch, tmp_path)
+    # This test proves dispatch; the archive write is storage, not dispatch, and
+    # stubbing it keeps the suite off a live gateway (AGENTS.md: contract tests
+    # with fakes, not live services).
+    monkeypatch.setattr(ingest, "_archive", lambda *a, **k: None)
     items: list[dict] = []
     monkeypatch.setattr(ingest, "update_job_item",
                         lambda job_id, doc_id, **kw: items.append(kw))
@@ -575,6 +579,7 @@ def test_a_non_archive_profile_without_a_strategy_is_refused(monkeypatch, tmp_pa
     itself: archived but unindexed must never look like a completed write.
     """
     _stub_document(monkeypatch, tmp_path)
+    monkeypatch.setattr(ingest, "_archive", lambda *a, **k: None)
     monkeypatch.setattr(ingest, "update_job_item", lambda *a, **k: None)
     monkeypatch.setattr(ingest, "record_job_step", lambda *a, **k: None)
     plan = ingest.plan(minio=True, milvus=True, neo4j=False)
@@ -613,3 +618,35 @@ def test_reconcile_settles_a_document_whose_callback_was_lost(monkeypatch) -> No
 
     assert changed == ["d1"]
     assert status == "unconfirmed"
+
+
+def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> None:
+    """The row must name the engine that indexed it.
+
+    A staging document's row is created by the split route without an `engine`,
+    so the column holds its `'native'` default. Nothing updated it afterwards,
+    which left a LightRAG-indexed document claiming to be native: reindex and
+    delete both branch on that column and would reach for the wrong stores.
+    """
+    writes: dict = {}
+
+    class Capture:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, params):
+            writes["sql"] = sql
+            writes["params"] = params
+
+    monkeypatch.setattr(ingest, "connection", lambda: Capture())
+    plan = ingest.plan(minio=True, milvus=True, neo4j=True)
+
+    ingest._mark_ready("doc1", plan, plan.targets, [1, 2, 3],
+                       indexed=True, collection="lightrag_chunks_x_1024d",
+                       engine="lightrag")
+
+    assert "engine=?" in writes["sql"]
+    assert "lightrag" in writes["params"], writes["params"]

@@ -550,7 +550,7 @@ id 的便捷方法。
 
 **(m) 授权：设备码优先。** `/.well-known/oauth-authorization-server` 的
 `grant_types_supported` 含 `urn:ietf:params:oauth:grant-type:device_code` 时，
-`scripts/store_authorize.py` 走 RFC 8628：申请 → 运维在浏览器批准 → 轮询 `/token`。
+`../create-oauth/store_authorize.py` 走 RFC 8628：申请 → 运维在浏览器批准 → 轮询 `/token`。
 轮询按 `authorization_pending` / `slow_down` 继续，其余错误终止；一个设备码只
 签发一次 token。旧网关没有该 grant 时回落为驱动同意页表单（依赖其 HTML 结构，
 仅作过渡）。`/authorize` 的错误码已可区分：未登记 client 为 `unauthorized_client`，

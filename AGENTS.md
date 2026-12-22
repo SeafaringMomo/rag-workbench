@@ -58,7 +58,8 @@ webui/                 React 19 + TypeScript UI, built to dist/ and served at /
   src/components/      Shell + shared ui; split/ and ingest/ hold page-specific parts
   src/pages/           one file per page
   src/styles/          tokens.css + app.css
-scripts/               operational notebooks
+scripts/               operational notebooks (Milvus / MinIO; gateway
+                       authorization lives in the sibling create-oauth/)
 tests/
 LightRAG/              vendored trimmed LightRAG (MIT), imported from sys.path at runtime
 ```

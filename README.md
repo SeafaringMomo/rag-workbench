@@ -194,13 +194,14 @@ LightRAG 引擎只有一个所有者（`rag-ingest`），中台不再持有引�
 [`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md)。
 
 **rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
-回调服务）：
+回调服务）。该脚本不属于本仓库：授权是对网关自身的操作，放在同级的 `create-oauth/` 目录：
 
 ```bash
-.venv/bin/python scripts/store_authorize.py
+cd ../create-oauth && python3 store_authorize.py
 ```
 
-凭据写入 `RAG_STORE_TOKEN_FILE`（默认 `data/store-tokens.json`，权限 0600），此后自动刷新。
+脚本会读本仓库的 `.env` 取得网关地址与 CA。凭据写入 `RAG_STORE_TOKEN_FILE`
+（默认 `data/store-tokens.json`，权限 0600），此后自动刷新。
 
 **前端**：
 
@@ -277,7 +278,7 @@ rag_workbench/
   proxy/               中台对两个服务的客户端与 /api/jobs 合并
   vendor/tiktoken/     tiktoken 词表（离线可用，见该目录 README）
 webui/                 React 19 + TypeScript，构建到 dist/，FastAPI 挂到 /
-scripts/               运维脚本（store_authorize.py 等）
+scripts/               运维笔记本（Milvus / MinIO 管理）
 tests/
 LightRAG/              裁剪版 LightRAG（MIT，见 LightRAG/VENDOR.md）
 ```

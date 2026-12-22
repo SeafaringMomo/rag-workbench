@@ -286,12 +286,14 @@ def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
             step("neo4j", "completed", "实体与关系已写入图谱")
 
     _mark_ready(doc_id, plan, targets, chunks, indexed=result.indexed,
-                collection=result.collection)
+                collection=result.collection,
+                engine=getattr(strategy, "engine", "") or None)
     update_job_item(job_id, doc_id, status="completed", done=len(chunks),
                     message=f"已写入 {result.chunks} 个片段")
     return {"doc_id": doc_id, "status": "ready", "indexed": result.indexed,
             "chunks": result.chunks, "profile": plan.profile,
-            "collection": result.collection}
+            "collection": result.collection,
+            "engine": getattr(strategy, "engine", "")}
 
 
 def strategy_step_key(strategy) -> str:
@@ -346,16 +348,24 @@ def _archive(doc_id: str, chunks, manifest: dict, targets: Targets, step) -> Non
 
 
 def _mark_ready(doc_id: str, plan: IngestPlan, targets: Targets, chunks,
-                *, indexed: bool, collection: str = "") -> None:
+                *, indexed: bool, collection: str = "",
+                engine: str | None = None) -> None:
+    """Record the outcome, including which engine now owns the document.
+
+    `engine` is not decoration: reindex, delete and the duplicate check all read
+    it to decide which stores to reach for, and a staging row is inserted with
+    no engine at all (so it carries the column's `'native'` default). Without
+    this the row for a LightRAG-indexed document claimed to be native.
+    """
     with connection() as db:
         db.execute(
             "UPDATE documents SET status=?,chunks=?,ingest_profile=?,"
-            "milvus_database=?,neo4j_database=?,collection_name=?,error=NULL "
-            "WHERE id=?",
+            "milvus_database=?,neo4j_database=?,collection_name=?,engine=?,"
+            "error=NULL WHERE id=?",
             ("ready" if indexed else "chunked", len(chunks), plan.profile,
              targets.resolved_milvus_database,
              targets.resolved_neo4j_database,
-             collection, doc_id))
+             collection, engine or "", doc_id))
 
 
 # --------------------------------------------------------------- engine cache

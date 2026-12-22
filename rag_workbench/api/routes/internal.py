@@ -31,7 +31,7 @@ router = APIRouter()
 _MUTABLE = {
     "status", "chunks", "chunker", "parse_engine", "qa_pairs", "staged_at",
     "ingest_profile", "milvus_database", "neo4j_database", "collection_name",
-    "error", "split_failed", "ingesting",
+    "engine", "error", "split_failed", "ingesting",
 }
 
 

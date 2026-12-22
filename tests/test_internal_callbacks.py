@@ -103,3 +103,19 @@ def test_an_empty_body_is_rejected(client, staged_doc) -> None:
     response = client.post(f"/internal/documents/{staged_doc}/state", json={})
 
     assert response.status_code == 422
+
+
+def test_a_callback_may_record_which_engine_indexed_the_document(
+        client, staged_doc) -> None:
+    """Ingest knows the engine; the row is created without one.
+
+    The split route inserts a staging document with no `engine`, so the column
+    keeps its `'native'` default until ingest reports. Without this field a
+    LightRAG-indexed document stays `native`, and reindex/delete branch on it.
+    """
+    client.post(f"/internal/documents/{staged_doc}/state",
+                json={"status": "ready", "chunks": 7, "engine": "lightrag"})
+
+    with usage_store.connection() as db:
+        row = db.execute("SELECT engine,status FROM documents WHERE id='d1'").fetchone()
+    assert (row["engine"], row["status"]) == ("lightrag", "ready")

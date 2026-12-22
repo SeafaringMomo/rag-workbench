@@ -215,13 +215,16 @@ yet; the live record is in
 [`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md).
 
 **With rag-store in oauth mode**, authorize once (device code, approved in a
-browser — no callback server needed):
+browser — no callback server needed). The script is not part of this repository:
+authorizing a gateway is the store's own concern, so it lives in the sibling
+`create-oauth/` directory:
 
 ```bash
-.venv/bin/python scripts/store_authorize.py
+cd ../create-oauth && python3 store_authorize.py
 ```
 
-Tokens land in `RAG_STORE_TOKEN_FILE` (default `data/store-tokens.json`, mode
+It reads this repository's `.env` for the gateway URL and CA. Tokens land in
+`RAG_STORE_TOKEN_FILE` (default `data/store-tokens.json`, mode
 0600) and refresh automatically.
 
 **Frontend**
@@ -309,7 +312,7 @@ rag_workbench/
   proxy/               the control plane's clients for the services + /api/jobs merge
   vendor/tiktoken/     tiktoken encodings (offline; see its README)
 webui/                 React 19 + TypeScript, built to dist/, served at /
-scripts/               operational scripts (store_authorize.py)
+scripts/               operational notebooks (Milvus / MinIO)
 tests/
 LightRAG/              trimmed LightRAG (MIT; see LightRAG/VENDOR.md)
 ```

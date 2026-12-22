@@ -83,6 +83,7 @@ def _ingest_one(job_id: str, doc_id: str, targets, plan,
                  milvus_database=targets.resolved_milvus_database,
                  neo4j_database=targets.resolved_neo4j_database,
                  collection_name=result.get("collection") or "",
+                 engine=result.get("engine") or "",
                  error=None)
 
 
