@@ -11,6 +11,11 @@
   下文每条都注明请求与网关的原始回复。没有一条是推测。
 - 存储侧同期文档：`API.md`（2026-12-21 21:36）、`RAG-WORKBENCH-API-FEEDBACK.md`。
   本文件与它们一致：**网关实测与文档都没有下列能力**，所以问题不在文档滞后。
+- **2026-12-22 复测**：网关重启后再次逐项实测，`version` 仍为 0.2.0、
+  `/v1/openapi.json` 仍 20 条路由，下述能力与两个缺陷的状态**完全未变**
+  （`fields`/`id_mode` 仍 422，`DELETE /v1/vector/chunks` 与
+  `POST /v1/graph/nodes:batch-read` 仍 404，`/v1/graph/edges` 与
+  `/v1/graph/nodes` 仍静默忽略筛选参数，REST 仍无法写入 Milvus 直建集合）。
 
 ---
 
