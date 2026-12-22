@@ -11,6 +11,7 @@ chat and the document table can never make that promise.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -22,6 +23,7 @@ from rag_workbench.config import settings
 from rag_workbench.core import usage_scope
 from rag_workbench.core.usage_store import get_job, update_job
 from rag_workbench.proxy.client import ServiceError, control_client
+from rag_workbench.shared import staging
 from rag_workbench.shared.settings import RunSettings
 from rag_workbench.split_plane import split as split_service
 
@@ -68,13 +70,21 @@ def run_split_job(*, job_id: str, doc_id: str, path: str, filename: str,
                   overlap: int, ai_options: dict | None, use_mineru: bool,
                   qa_pairs: int, qa_model: str | None,
                   mineru_options: dict | None = None,
-                  snapshot: RunSettings | None = None) -> None:
-    """Pool body of a split; the temp file is removed whatever happens."""
+                  snapshot: RunSettings | None = None,
+                  staging_root: str = "") -> None:
+    """Pool body of a split; the temp file is removed whatever happens.
+
+    `staging_root` is resolved by the caller, before the job is submitted: this
+    body runs on a pool thread that may outlive whoever submitted it, so it
+    must not read `settings` for a path that can change underneath it.
+    """
     def job() -> None:
         # `ThreadPoolExecutor.submit` does not copy the caller's context, so the
         # scope is set inside the task. Without it every model call here would
         # be recorded as `other` and the split page's token total would be zero.
-        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id):
+        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id), \
+                (staging.bind_root(staging_root) if staging_root
+                 else contextlib.nullcontext()):
             try:
                 result = split_service.split_document(
                     job_id=job_id, doc_id=doc_id, filename=filename, path=path,
@@ -105,9 +115,13 @@ def run_split_job(*, job_id: str, doc_id: str, path: str, filename: str,
 
 
 def run_qa_job(*, job_id: str, doc_id: str, pairs_per_chunk: int | None,
-               model: str | None, snapshot: RunSettings | None = None) -> None:
+               model: str | None, snapshot: RunSettings | None = None,
+               staging_root: str = "") -> None:
+    """Pool body of a QA regeneration; `staging_root` as in `run_split_job`."""
     def job() -> None:
-        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id):
+        with usage_scope.scoped(usage_scope.DOMAIN_SPLIT, job_id), \
+                (staging.bind_root(staging_root) if staging_root
+                 else contextlib.nullcontext()):
             try:
                 result = split_service.refresh_qa(
                     job_id=job_id, doc_id=doc_id,
