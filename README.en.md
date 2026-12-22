@@ -77,30 +77,32 @@ graph retrieval is worth the cost; not for bulk loading.
 ## 3. Architecture
 
 ```
-                    ┌──────────────────────────────┐
-  browser ─────────► │ FastAPI (api/routes/*)       │
-                    └──────────────┬───────────────┘
-                                   │ services/
-              ┌────────────────────┼─────────────────────┐
-              ▼                    ▼                     ▼
-        split + staging      ingest + engine pool    chat / graph
-        (local only)         (only engine builder)   (reads)
-              │                    │
-              │                    ▼
-              │            ┌───────────────┐
-              │            │  ports/       │  objects / vectors / graphs / kv
-              │            └───────┬───────┘
-              │                    ▼
-              │            ┌───────────────┐
-              │            │  runtime/     │  the only reader of STORAGE_BACKEND
-              │            └───────┬───────┘
-              │          ┌─────────┴─────────┐
-              │          ▼                   ▼
-              │   adapters/store/       adapters/direct/
-              │   (rag-store HTTP)      (Milvus / MinIO / Neo4j SDKs)
-              │
-              ▼
-        data/staging/<doc_id>/
+  browser ─► ┌──────────────────────────────┐
+             │ rag-workbench (control plane)  │
+             │ api/routes/*, documents table  │
+             │ proxies only, owns no engine   │
+             └───────┬──────────────┬────────┘
+                     │ /api/split/* │ /api/ingest/*, /api/chat, /api/graph/*
+                     ▼              ▼
+        ┌────────────────────┐  ┌──────────────────────────────┐
+        │ rag-split :8101    │  │ rag-ingest :8102             │
+        │ parse / split / QA │  │ strategies / LightRAG pool   │
+        │ data/split.sqlite3 │  │ data/ingest.sqlite3          │
+        │ data/staging/<id>/ │  │                              │
+        │ touches no storage │  │      │                       │
+        └────────────────────┘  └──────┼───────────────────────┘
+                                       ▼
+                               ┌───────────────┐
+                               │  ports/       │  objects / vectors / graphs / kv
+                               └───────┬───────┘
+                                       ▼
+                               ┌───────────────┐
+                               │  runtime/     │  the only reader of STORAGE_BACKEND
+                               └───────┬───────┘
+                         ┌─────────┴─────────┐
+                         ▼                   ▼
+                  adapters/store/       adapters/direct/
+                  (rag-store HTTP)      (Milvus / MinIO / Neo4j SDKs)
 ```
 
 **Layering rules** (asserted by `tests/test_storage_runtime.py`):
@@ -122,12 +124,13 @@ graph retrieval is worth the cost; not for bulk loading.
 Characters and tokens are not interchangeable, so the two parameter sets stay
 separate.
 
-**One LightRAG engine, two callers.** Its working directory holds the
-document/entity KV shards and its storages are bound to the resolved Milvus
-database and workspace, so writes and reads must reach the same instance.
-`ingest.EnginePool` owns the pool and `lightrag_engine.get_engine()` delegates
-to it; construction is serialised because LightRAG reads environment variables
-while building storages.
+**One LightRAG engine, and only in `rag-ingest`.** Its working directory holds
+the document/entity KV shards and its storages are bound to the resolved Milvus
+database and workspace, so writes and reads must reach the same instance — and
+that instance lives only in the ingest service. The control plane's `/api/chat`,
+`/api/graph/*` and `/api/lightrag/status` forward over `/v1`; they never build
+an engine. `ingest.EnginePool` owns the pool and construction is serialised
+because LightRAG reads environment variables while building storages.
 
 ## 4. Stack
 
@@ -154,10 +157,26 @@ frontend build.
 ```bash
 uv sync
 cp .env.example .env             # fill in AI_API_KEY and service addresses
-uv run python app.py             # or: uv run rag-workbench
+```
+
+Splitting and ingest are each their own process and the control plane only
+proxies, so **start all three** — an upload or an ingest against the control
+plane alone answers 502. In one terminal, in order (one code tree, one `.venv`,
+one `.env`):
+
+```bash
+.venv/bin/python -m rag_workbench.apps.split_app    # split, :8101
+.venv/bin/python -m rag_workbench.apps.ingest_app   # ingest, :8102
+.venv/bin/python app.py                             # control plane
 ```
 
 Open `http://127.0.0.1:8000` (see `HOST` / `PORT`), API docs at `/docs`.
+
+The three processes reach each other through `.env`: `SPLIT_SERVICE_URL`,
+`INGEST_SERVICE_URL`, and the `CONTROL_SERVICE_URL` the services call back on
+(default `http://127.0.0.1:1579` — **set it to wherever the control plane really
+listens**, or a finished split/ingest never updates its document row).
+`SERVICE_TOKEN` is an optional loopback guard; empty means this host only.
 
 **Storage** defaults to the rag-store gateway (`STORAGE_BACKEND=store`), so start
 it first:
@@ -169,24 +188,18 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 Set `STORAGE_BACKEND=direct` to skip the gateway and use the SDKs, or move a
 single port back, e.g. `PORT_BACKENDS=graphs:direct`.
 
-**Three-process deployment (optional).** Splitting and ingest can each run in
-their own process, so splitting stays available with every store down, and the
-LightRAG engine has exactly one owner.
+**Why three processes.** Splitting stays available with every store down (it
+touches none), and the LightRAG engine has exactly one owner (`rag-ingest`); the
+control plane holds no engine and only proxies. There is no switch back into the
+control process: such a mode would let two places own one engine's working
+directory. All three must use the same LightRAG and tiktoken, or the downloaded
+slices and the indexed slices disagree at their boundaries.
 
-```bash
-# one code tree, one .venv, one .env for all three
-.venv/bin/python -m rag_workbench.apps.split_app    # :8101
-.venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
-.venv/bin/python app.py                            # control plane
-```
-
-The control plane only proxies: each plane runs in its own process, with no
-switch back into the control process. All three must use the same LightRAG and
-tiktoken, or the downloaded
-slices and the indexed slices disagree at their boundaries. `/api/jobs` merges
-the three sources; when a service is down the rest is still returned, with the
-missing one named in `X-Unavailable-Services` and shown on the page as a
-non-blocking notice. `/api/health` gives each service its own row.
+`/api/jobs` merges both services' ledgers with this process's own; when a
+service is down the rest is still returned, with the missing one named in
+`X-Unavailable-Services` and shown on the page as a non-blocking notice.
+`/api/health` gives each service its own row, probed with a short timeout of
+its own rather than the 30-minute ingest call timeout.
 
 **LightRAG's vectors and graph still go straight to Milvus / Neo4j**
 (`LIGHTRAG_VECTOR_STORAGE` / `LIGHTRAG_GRAPH_STORAGE`). The gateway capabilities
@@ -233,6 +246,7 @@ folder can be packaged and moved. Recreate `.venv` with
 | Chunking | `CHUNK_SIZE`, `CHUNK_OVERLAP`, `LIGHTRAG_CHUNK_TOKEN_SIZE`, `AI_CHUNK_*`, `QA_*` |
 | Storage | `MILVUS_URI`, `MINIO_ENDPOINT`, `NEO4J_URI`, buckets and collections |
 | Storage access | `STORAGE_BACKEND`, `PORT_BACKENDS`, `RAG_STORE_*` |
+| Service split | `SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `CONTROL_SERVICE_URL`, `SERVICE_TOKEN`, `SERVICE_CALL_TIMEOUT`, `STALE_TASK_SECONDS`, `SPLIT_LEDGER`, `INGEST_LEDGER` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`, `LIGHTRAG_GRAPH_STORAGE`, `LIGHTRAG_WORKSPACE`, `DEFAULT_ENGINE` |
 | Pipeline | `STAGING_DIR`, `MINERU_URL` |
 
@@ -271,8 +285,10 @@ rag_workbench/
   parsing/             document_parser (unified schema), mineru_client
   shared/              the two planes' contract: settings (RunSettings snapshot),
                        chunks (Chunk + renderers), staging
-  split_plane/         document -> slices: split, ai_chunking, qa, chunking, chunksets
-  ingest_plane/        slices -> index -> answers: ingest (strategy dispatch), chat
+  split_plane/         document -> slices: split, ai_chunking, qa, chunking,
+                       chunksets, jobs (rag-split runner), routes (/v1)
+  ingest_plane/        slices -> index -> answers: ingest (strategy dispatch),
+                       chat, jobs (rag-ingest runner), routes (/v1)
   strategies/          index destinations: protocol + registry, char_chunk,
                        lightrag_graph, engine_cache
   services/            conversion and engine plumbing: documents, conversions,
@@ -282,7 +298,9 @@ rag_workbench/
   adapters/store/      rag-store `/v1` adapters
   adapters/direct/     SDK adapters + local JSON KV
   audit/               storage_ops, one shape for both backends
-  api/                 app assembly + routes/ by domain
+  apps/                the two service entry points: split_app (:8101), ingest_app (:8102)
+  api/                 app assembly + routes/ by domain (proxies, runs no plane)
+  proxy/               the control plane's clients for the services + /api/jobs merge
   vendor/tiktoken/     tiktoken encodings (offline; see its README)
 webui/                 React 19 + TypeScript, built to dist/, served at /
 scripts/               operational scripts (store_authorize.py)
@@ -332,6 +350,12 @@ Style: Python 3.12, type annotations, absolute `from rag_workbench...` imports,
 - Request logs record path, status and duration — never keys, prompt text or
   document content.
 - Documents ingested as `graph` or `archive` are not vector-searchable.
+- Splitting and ingest are separate processes and **must run alongside the
+  control plane**; alone, the control plane answers 502 for both and each page
+  says its service is not connected.
+- LightRAG's vectors and graph still go straight to Milvus / Neo4j: the gateway
+  has no custom columns, delete-rows-by-filter, vectors on read-back or batch
+  node/edge reads yet (see `docs/RAG-STORE-API-FEEDBACK.md`).
 
 ## 11. Further reading
 

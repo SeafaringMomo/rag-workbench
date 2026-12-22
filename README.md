@@ -64,31 +64,32 @@
 ## 3. 框架
 
 ```
-                    ┌──────────────────────────────┐
-  浏览器 ──────────► │ FastAPI (api/routes/*)       │
-                    │   split / ingest / chat / …   │
-                    └──────────────┬───────────────┘
-                                   │ 服务层（services/）
-              ┌────────────────────┼─────────────────────┐
-              ▼                    ▼                     ▼
-        split + staging      ingest + 引擎池        问答 / 图谱
-        （只写本地）          （唯一构造引擎的地方）    （读）
-              │                    │
-              │                    ▼
-              │            ┌───────────────┐
-              │            │  ports/       │  四个接口：objects / vectors / graphs / kv
-              │            └───────┬───────┘
-              │                    ▼
-              │            ┌───────────────┐
-              │            │  runtime/     │  唯一读取 STORAGE_BACKEND 的地方
-              │            └───────┬───────┘
-              │          ┌─────────┴─────────┐
-              │          ▼                   ▼
-              │   adapters/store/       adapters/direct/
-              │   （rag-store HTTP）    （Milvus / MinIO / Neo4j SDK）
-              │
-              ▼
-        data/staging/<doc_id>/
+  浏览器 ──► ┌──────────────────────────────┐
+             │ rag-workbench  中台            │
+             │  api/routes/*  /  documents 表 │
+             │  只代理，不切分、不构造引擎     │
+             └───────┬──────────────┬────────┘
+                     │ /api/split/* │ /api/ingest/*  /api/chat  /api/graph/*
+                     ▼              ▼
+        ┌────────────────────┐  ┌──────────────────────────────┐
+        │ rag-split :8101    │  │ rag-ingest :8102             │
+        │ 解析 / 切分 / 问答对│  │ 策略调度 / LightRAG 引擎池    │
+        │ data/split.sqlite3 │  │ data/ingest.sqlite3          │
+        │ data/staging/<id>/ │  │                              │
+        │ 不访问任何存储      │  │      │                       │
+        └────────────────────┘  └──────┼───────────────────────┘
+                                       ▼
+                               ┌───────────────┐
+                               │  ports/       │  objects / vectors / graphs / kv
+                               └───────┬───────┘
+                                       ▼
+                               ┌───────────────┐
+                               │  runtime/     │  唯一读取 STORAGE_BACKEND 的地方
+                               └───────┬───────┘
+                         ┌─────────┴─────────┐
+                         ▼                   ▼
+                  adapters/store/       adapters/direct/
+                  （rag-store HTTP）    （Milvus / MinIO / Neo4j SDK）
 ```
 
 **分层约定**（`tests/test_storage_runtime.py` 会断言）：
@@ -107,10 +108,12 @@
 
 字符数与 token 数不可互换，两套参数相互独立。
 
-**单一 LightRAG 实例，两处调用。** 该实例的工作目录保存文档与实体的 KV 分片，其存储也
-绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一实例。
-`ingest.EnginePool` 持有实例池，`lightrag_engine.get_engine()` 委托至该池；构造过程串行
-执行（LightRAG 在构造时读取环境变量），`LightRAGEngine` 独立持有一个事件循环线程。
+**单一 LightRAG 实例，只在 `rag-ingest` 里。** 该实例的工作目录保存文档与实体的 KV
+分片，其存储也绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一
+实例，而这个实例只存在于 `rag-ingest`：中台的 `/api/chat`、`/api/graph/*`、
+`/api/lightrag/status` 都经 `/v1` 转发过去，不在这里构造引擎。`ingest.EnginePool`
+持有实例池，构造过程串行执行（LightRAG 在构造时读取环境变量），`LightRAGEngine`
+独立持有一个事件循环线程。
 
 ## 4. 技术栈
 
@@ -135,10 +138,23 @@
 ```bash
 uv sync                          # 建 .venv 并安装依赖
 cp .env.example .env             # 然后填 AI_API_KEY 与各服务地址
-uv run python app.py             # 或 uv run rag-workbench
+```
+
+切分与入库各自是一个进程，中台只代理：**三个进程都要启动**，只起中台时上传与入库
+会返回 502。同一个终端里按顺序跑（同一代码树、同一 `.venv`、同一 `.env`）：
+
+```bash
+.venv/bin/python -m rag_workbench.apps.split_app    # 切分 :8101
+.venv/bin/python -m rag_workbench.apps.ingest_app   # 入库 :8102
+.venv/bin/python app.py                             # 中台（端口见 HOST / PORT）
 ```
 
 打开 `http://127.0.0.1:8000`（端口见 `.env` 的 `HOST` / `PORT`），API 文档在 `/docs`。
+
+三个进程互相调用的地址来自 `.env`：`SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`，
+以及两个服务回调中台用的 `CONTROL_SERVICE_URL`（默认 `http://127.0.0.1:1579`，
+**要改成中台实际监听的地址与端口**，否则切分/入库完成后文档状态不会回写）。
+`SERVICE_TOKEN` 是可选的回环护栏，留空表示只接受本机调用。
 
 **存储接入**：默认为 rag-store（`STORAGE_BACKEND=store`），需先启动该服务：
 
@@ -149,21 +165,16 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 不启用网关时，在 `.env` 设 `STORAGE_BACKEND=direct` 以直连 SDK；也可仅切换单个端口，
 例如 `PORT_BACKENDS=graphs:direct` 使图谱直连 Neo4j、其余端口仍经网关。
 
-**三进程部署（可选）**：切分与入库可各占一个进程，使切分在存储全部下线时仍可用，
-并让 LightRAG 引擎只有一个所有者。
+**为什么分成三个进程。** 切分在存储全部下线时仍可用（它不访问任何存储），而
+LightRAG 引擎只有一个所有者（`rag-ingest`），中台不再持有引擎。中台只代理，
+没有回到进程内的开关——一个能回到进程内的模式会让两处同时拥有同一个引擎的工作目录。
+三个进程必须使用同一份 LightRAG 与 tiktoken，否则下载的切片与索引中的切片边界
+不一致。
 
-```bash
-# 三个进程同一代码树、同一 .venv、同一 .env
-.venv/bin/python -m rag_workbench.apps.split_app    # :8101
-.venv/bin/python -m rag_workbench.apps.ingest_app   # :8102
-.venv/bin/python app.py                             # 中台 :8000/:1579
-```
-
-中台只代理，两个平面只在各自的进程里运行（没有回到进程内的开关）。三个进程必须
-使用同一份 LightRAG 与 tiktoken，
-否则下载的切片与索引中的切片边界不一致。`/api/jobs` 会并行合并三方结果；任一服务
-下线时返回其余部分，页面据此显示一行非阻塞提示（`切分服务未连接` 等），响应头
-`X-Unavailable-Services` 标明缺失的服务；`/api/health` 为两个服务各列一行。
+`/api/jobs` 合并两个服务的账本与本进程自己的记录；任一服务下线时返回其余部分，
+页面据此显示一行非阻塞提示（`切分服务未连接` 等），响应头 `X-Unavailable-Services`
+标明缺失的服务；`/api/health` 为两个服务各列一行，并用独立的短超时探测（不沿用
+入库调用的 30 分钟超时）。
 
 **LightRAG 的向量与图谱目前仍直连 Milvus / Neo4j**（`LIGHTRAG_VECTOR_STORAGE` /
 `LIGHTRAG_GRAPH_STORAGE`）。改由 rag-store `/v1` 承载所需的能力（集合自定义列、
@@ -205,6 +216,7 @@ npm test         # vitest
 | 切分 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`LIGHTRAG_CHUNK_TOKEN_SIZE`、`AI_CHUNK_*`、`QA_*` |
 | 存储 | `MILVUS_URI`、`MINIO_ENDPOINT`、`NEO4J_URI`、各 bucket 与 collection |
 | 存储接入 | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_*` |
+| 服务拆分 | `SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`、`CONTROL_SERVICE_URL`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS`、`SPLIT_LEDGER`、`INGEST_LEDGER` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`、`LIGHTRAG_GRAPH_STORAGE`、`LIGHTRAG_WORKSPACE`、`DEFAULT_ENGINE` |
 | 管道 | `STAGING_DIR`、`MINERU_URL` |
 
@@ -236,17 +248,21 @@ rag_workbench/
   parsing/             document_parser（统一文档 schema）、mineru_client
   shared/              两个 plane 的契约：settings（RunSettings 快照）、chunks
                        （Chunk 与两个渲染器）、staging（暂存区）
-  split_plane/         文档 → 切片：split、ai_chunking、qa、chunking、chunksets
-  ingest_plane/        切片 → 索引 → 回答：ingest（策略调度）、chat
+  split_plane/         文档 → 切片：split、ai_chunking、qa、chunking、chunksets、
+                       jobs（rag-split 的任务执行）、routes（/v1）
+  ingest_plane/        切片 → 索引 → 回答：ingest（策略调度）、chat、
+                       jobs（rag-ingest 的任务执行）、routes（/v1）
   strategies/          索引目标：协议与注册表、char_chunk、lightrag_graph、engine_cache
   services/            转换与引擎：documents、conversions、embedding、engines、
                        lightrag_runtime / bridge / engine / ingest
+  apps/                两个服务入口：split_app（:8101）、ingest_app（:8102）
   ports/               四个存储接口、数据类、共享校验
   runtime/             唯一决定每个端口用哪个适配器的地方
   adapters/store/      rag-store `/v1` 适配器（client、token_store、objects、vectors、graphs）
   adapters/direct/     SDK 直连适配器 + 本地 JSON KV
   audit/               storage_ops，两条路径同构的操作记录
-  api/                 app.py 装配 + routes/ 按域拆分
+  api/                 app.py 装配 + routes/ 按域拆分（只代理，不执行两个平面）
+  proxy/               中台对两个服务的客户端与 /api/jobs 合并
   vendor/tiktoken/     tiktoken 词表（离线可用，见该目录 README）
 webui/                 React 19 + TypeScript，构建到 dist/，FastAPI 挂到 /
 scripts/               运维脚本（store_authorize.py 等）
@@ -289,6 +305,10 @@ uv sync
 - PDF 与图片经 MinerU 解析；未配置或不可达时回退 MarkItDown（PDF 提取质量较低）。
 - 查询拒绝使用与索引不匹配的 embedding 模型；更换模型需重建索引。
 - 转换任务在进程内线程池执行；重启时未完成的任务标记为失败且可重试。
+- 切分与入库各自是独立进程，**必须与中台一起运行**；只起中台时这两类请求返回 502，
+  页面会显示「切分服务未连接 / 入库服务未连接」。
+- LightRAG 的向量与图谱仍直连 Milvus / Neo4j：rag-store 尚未提供自定义列、按条件
+  删向量、读回向量与批量读节点/边（见 `docs/RAG-STORE-API-FEEDBACK.md`）。
 - 请求日志仅记录路径、状态码与耗时，不记录密钥、提示词正文或文档内容。
 - `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片仍可经图谱访问。
 
