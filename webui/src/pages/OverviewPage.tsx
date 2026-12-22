@@ -11,6 +11,7 @@ import {
 import type { HealthReport, ServiceHealth } from '../api/types'
 import { useAppStore } from '../store'
 import { Badge, Card, Empty, formatTime } from '../components/ui'
+import { ServiceControls } from '../components/ServiceControls'
 import { ServiceNotice } from '../components/ServiceNotice'
 
 /** Landing page: where the pipeline stands, and the two ways into it. */
@@ -92,6 +93,7 @@ export default function OverviewPage() {
         {health.isLoading ? <Empty>检测中…</Empty>
           : health.isError ? <Empty>{(health.error as Error).message}</Empty>
             : <HealthTable report={health.data!} />}
+        <ServiceControls />
       </Card>
 
       <Card title="最近任务" hint={active.length > 0 ? `${active.length} 个进行中` : '当前没有运行中的任务'}>

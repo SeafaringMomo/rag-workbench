@@ -334,3 +334,23 @@ export interface DomainUsageSummary extends UsageSummary {
 export interface JobUsage extends UsageTotals {
   job_id: string
 }
+
+// --------------------------------------------------------- service processes
+
+/**
+ * One of the two services, as the control plane sees it.
+ *
+ * `external` is its own state rather than a flavour of running: the process
+ * answers on the port but was not started here, so the page must not offer a
+ * stop button for it.
+ */
+export interface ServiceRow {
+  name: 'split' | 'ingest'
+  label: string
+  status: 'running' | 'external' | 'stopped'
+  managed: boolean
+  pid: number | null
+  url: string
+  busy: number
+  error: string
+}

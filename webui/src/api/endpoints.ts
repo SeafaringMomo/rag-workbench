@@ -3,7 +3,8 @@ import { del, download, get, getWithHeaders, post, postForm, put } from './clien
 import type {
   AppConfig, ChunkSet, Chunker, Conversion, ConversionList, DocumentRow,
   EstimateResponse, HealthReport, IngestJobResponse, IngestRequest,
-  IngestTargetsReport, Job, JobUsage, QAPairs, SettingsGroup, SettingsGroups,
+  IngestTargetsReport, Job, JobUsage, QAPairs, ServiceRow, SettingsGroup,
+  SettingsGroups,
   DomainUsageSummary, StorageProbeResult, StorageSettings, UsageDomain,
   UsageSummary,
 } from './types'
@@ -204,3 +205,12 @@ export const retryConversion = (conversionId: string) =>
   post<{ id: string; status: string }>(`/api/conversions/${conversionId}/retry`)
 export const deleteConversion = (conversionId: string) =>
   del<{ success: boolean; id: string }>(`/api/conversions/${conversionId}`)
+
+// ------------------------------------------------------------ service control
+export const fetchServices = () => get<{ services: ServiceRow[] }>('/api/services')
+
+export const startService = (name: ServiceRow['name']) =>
+  post<ServiceRow>(`/api/services/${name}/start`)
+
+export const stopService = (name: ServiceRow['name'], force = false) =>
+  post<ServiceRow>(`/api/services/${name}/stop${force ? '?force=true' : ''}`)
