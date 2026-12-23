@@ -37,6 +37,18 @@ _REPO = pathlib.Path(__file__).resolve().parents[2]
 _ROOT = _REPO / "rag_workbench"
 
 
+def _imports_text(root: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
+    """Every `rag_*` module string named anywhere under `root`."""
+    found = []
+    for path in root.rglob("*.py"):
+        text = path.read_text()
+        for match in re.finditer(
+                r"(?:rag_core|rag_storage|rag_split|rag_ingest|rag_workbench)"
+                r"(?:\.\w+)+", text):
+            found.append((path, match.group(0)))
+    return found
+
+
 def _imports(package: str, *, root: pathlib.Path | None = None) -> list[tuple[pathlib.Path, str]]:
     """Every `rag_workbench...` module string named in a package's files."""
     found = []
@@ -47,15 +59,20 @@ def _imports(package: str, *, root: pathlib.Path | None = None) -> list[tuple[pa
     return found
 
 
-def test_the_split_plane_does_not_import_the_ingest_plane() -> None:
+def test_the_split_service_does_not_import_the_ingest_plane() -> None:
     """A split must work while ingest is down or absent.
 
-    The split plane is the half that has no storage dependency; a reach into the
-    ingest plane would drag a graph store into it.
+    `rag_split` is the half that has no storage dependency; a reach into the
+    ingest plane would drag a graph store into it. Task 9 formalises this scan
+    for all five packages; here it points at the service that now owns the
+    splitter.
     """
-    hits = [f"{p}: {m}" for p, m in _imports("split_plane")
-            if m.startswith("rag_workbench.ingest_plane")
-            or m.startswith("rag_workbench.services.ingest")
+    import rag_split
+
+    root = pathlib.Path(rag_split.__file__).resolve().parent
+    hits = [f"{p}: {m}" for p, m in _imports_text(root)
+            if m.startswith("rag_ingest")
+            or m.startswith("rag_workbench.ingest_plane")
             or m.startswith("rag_workbench.strategies")]
 
     assert hits == []
@@ -71,7 +88,8 @@ def test_the_ingest_plane_does_not_re_split_a_document() -> None:
     another. The splitters and QA, which *produce* that artifact, are the line.
     """
     hits = [f"{p}: {m}" for p, m in _imports("ingest_plane")
-            if m.startswith("rag_workbench.split_plane")
+            if m.startswith("rag_split")
+            or m.startswith("rag_workbench.split_plane")
             or m.startswith("rag_workbench.services.split")
             or m.startswith("rag_workbench.services.qa")
             or m.startswith("rag_workbench.services.ai_chunking")]
@@ -79,11 +97,11 @@ def test_the_ingest_plane_does_not_re_split_a_document() -> None:
     assert hits == []
 
 
-def test_the_planes_are_importable() -> None:
+def test_the_split_service_and_the_ingest_plane_are_importable() -> None:
+    import rag_split
     import rag_workbench.ingest_plane as ingest_plane
-    import rag_workbench.split_plane as split_plane
 
-    assert split_plane.split.SPLITTERS
+    assert rag_split.split.SPLITTERS
     assert ingest_plane.ingest.PROFILES
 
 
@@ -97,7 +115,8 @@ def test_the_strategies_layer_imports_no_storage_adapter() -> None:
 
 def test_the_strategies_layer_imports_neither_plane() -> None:
     hits = [f"{p}: {m}" for p, m in _imports("strategies")
-            if m.startswith("rag_workbench.split_plane")
+            if m.startswith("rag_split")
+            or m.startswith("rag_workbench.split_plane")
             or m.startswith("rag_workbench.ingest_plane")]
 
     assert hits == []
@@ -106,8 +125,9 @@ def test_the_strategies_layer_imports_neither_plane() -> None:
 def test_the_shared_layer_imports_neither_plane_nor_an_adapter() -> None:
     # The shared contract layer lives in `rag_core`; it may name neither plane,
     # an adapter nor a strategy.
-    hits = [f"{p}: {m}" for p, m in _imports("shared", root=_REPO / "rag_core")
-            if m.startswith("rag_workbench.split_plane")
+    hits = [f"{p}: {m}" for p, m in _imports_text(_REPO / "rag_core" / "shared")
+            if m.startswith("rag_split")
+            or m.startswith("rag_workbench.split_plane")
             or m.startswith("rag_workbench.ingest_plane")
             or ".adapters." in m
             or m.startswith("rag_workbench.strategies")]

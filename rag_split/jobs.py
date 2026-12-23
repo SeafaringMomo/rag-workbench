@@ -1,9 +1,9 @@
 """The split service's job runner.
 
-The work is `split_plane.split`'s; this module owns the things a job needs that
+The work is `rag_split.split`'s; this module owns the things a job needs that
 the splitter does not: a bounded thread pool, the usage domain every model call
-belongs to, and the two callbacks that tell the control plane where the document
-ended up.
+belongs to, and the callback that offers the control plane the document's final
+state (best effort -- this service works with the control plane down).
 
 The control plane used to run this itself. It is here because a split must work
 while Milvus, Neo4j and the gateway are all down, and a process that also serves
@@ -22,10 +22,10 @@ from datetime import datetime, timezone
 from rag_core.config import settings
 from rag_core import usage_scope
 from rag_core.usage_store import get_job, update_job
-from rag_core.proxy.client import ServiceError, control_client
+from rag_core.proxy.client import control_client
 from rag_core.shared import staging
 from rag_core.shared.settings import RunSettings
-from rag_workbench.split_plane import split as split_service
+from rag_split import split as split_service
 
 logger = logging.getLogger(__name__)
 
@@ -52,16 +52,17 @@ def shutdown() -> None:
 
 
 def report_state(doc_id: str, *, job_id: str, **fields) -> None:
-    """Tell the control plane how the document ended up.
+    """Tell the control plane how the document ended up, if it is there.
 
-    Best effort on purpose: the split has already succeeded, and a control plane
-    that is briefly unreachable must not turn a finished split into a failed
-    job. The next callback, or reconciliation, will carry the state.
+    Best effort on purpose: the split is this service's own work and has already
+    finished, so a control plane that is down (or never deployed) must not turn
+    it into a failed job. Every failure is swallowed and logged; the split page
+    reads the document back from staging, not from this callback.
     """
     try:
         control_client().request("POST", f"/internal/documents/{doc_id}/state",
                                  json={**fields, "job_id": job_id})
-    except ServiceError as exc:
+    except Exception as exc:  # unreachable, 5xx, bad body: all just a lost update
         logger.warning("State callback failed doc_id=%s error=%s", doc_id, exc)
 
 

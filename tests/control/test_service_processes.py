@@ -67,7 +67,7 @@ def test_start_spawns_the_service_module_and_records_the_pid(control) -> None:
     assert result["status"] == "running" and result["managed"] is True
     assert result["pid"] == procs[0].pid
     argv, kwargs = spawned[0]
-    assert argv[1:] == ["-m", "rag_workbench.apps.split_app"]
+    assert argv[1:] == ["-m", "rag_split.app"]
     assert kwargs["start_new_session"] is True
 
 

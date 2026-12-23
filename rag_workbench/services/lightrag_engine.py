@@ -244,7 +244,7 @@ class LightRAGEngine:
         fixed token chunker for any other text, so a concurrent insert of a
         different document cannot receive these slices.
         """
-        from rag_workbench.split_plane.chunking import lightrag_text
+        from rag_core.chunkers.token import lightrag_text
         rag = self.rag
         key = _slice_key(lightrag_text(_as_text(content)))
         rows = [{"content": piece, "tokens": len(piece), "chunk_order_index": index}

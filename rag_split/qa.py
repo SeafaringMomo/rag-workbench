@@ -21,10 +21,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from rag_core.config import settings
 from rag_core.shared.settings import RunSettings, resolve
 from rag_core.shared import staging
-from rag_workbench.split_plane.chunking import Chunk
+from rag_split.chunking import Chunk
 
 logger = logging.getLogger(__name__)
 
@@ -318,4 +317,7 @@ def _csv(pairs: list[dict]) -> str:
 
 
 def _model_name(model: str | None, snapshot: RunSettings) -> str:
-    return model or snapshot.qa.model or settings.chat_model
+    # The split service's own model is the last fallback: the request, then the
+    # snapshot's QA model, then the model picked on this service's settings page.
+    from rag_split.settings import split_chat_model
+    return model or snapshot.qa.model or split_chat_model()

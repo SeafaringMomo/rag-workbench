@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from rag_core.chunkers import char, token, units
-from rag_workbench.split_plane import chunking
+from rag_split import chunking
 
 DOCUMENT = {
     "source": {"converter": "test"},

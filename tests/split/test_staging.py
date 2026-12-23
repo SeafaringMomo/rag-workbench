@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from rag_workbench.split_plane import chunking
+from rag_split import chunking
 from rag_core.shared import staging
 
 

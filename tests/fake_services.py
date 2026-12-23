@@ -84,7 +84,6 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
     modules = (
         "rag_core.proxy.client",
         "rag_workbench.proxy.jobs",
-        "rag_workbench.api.routes.split",
         "rag_workbench.api.routes.ingest",
         "rag_workbench.api.routes.system",
         "rag_workbench.core.reconcile",
@@ -99,20 +98,6 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
             monkeypatch.setattr(module, "split_client", lambda: split)
         if hasattr(module, "ingest_client"):
             monkeypatch.setattr(module, "ingest_client", lambda: ingest)
-
-    # The byte-proxying helper builds its own httpx client for zips.
-    from rag_workbench.api.routes import split as split_routes
-
-    class _ZipResponse:
-        status_code = 200
-        content = b"zip"
-        text = ""
-
-    monkeypatch.setattr(
-        split_routes, "_remote_bytes",
-        lambda doc_id, suffix, filename: split_routes.Response(
-            b"zip", media_type="application/zip",
-            headers={"content-disposition": f'attachment; filename="{filename}"'}))
 
     return SimpleNamespace(split=split, ingest=ingest)
 

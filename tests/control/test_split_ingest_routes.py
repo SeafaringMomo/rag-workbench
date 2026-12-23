@@ -1,14 +1,13 @@
-"""The new HTTP routes: split uploads, ingest planning, settings groups.
+"""The control plane's ingest proxy and the shared usage surface.
 
-These are contract tests with the services stubbed. They pin what the two-page
-UI relies on: an upload answers with a job id without blocking, the split
-endpoints read the staging area rather than a database, ingest refuses an empty
-target set, and a settings write is validated before it is stored.
+These are contract tests with the services stubbed. They pin what remains in the
+control plane: ingest refuses an empty target set, a staged document is what the
+pick list shows, the usage endpoints read this process's ledger, and the
+callback address follows the bind address. The split proxy these tests once
+covered is retired -- the split page calls `rag-split` directly.
 """
 from __future__ import annotations
 
-import json
-import os
 from types import SimpleNamespace
 
 from fake_services import use_fake_services
@@ -18,9 +17,7 @@ from fastapi.testclient import TestClient
 
 from rag_workbench.api.app import app
 from rag_workbench.api.routes import ingest as ingest_routes
-from rag_workbench.api.routes import settings as settings_routes
-from rag_workbench.api.routes import split as split_routes
-from rag_workbench.split_plane import chunking
+from rag_core.shared.chunks import Chunk
 from rag_core.shared import staging
 
 
@@ -61,102 +58,12 @@ def staged_doc(tmp_path, monkeypatch):
     FakeSettings.service_call_timeout = 5
     FakeSettings.service_token = ""
     monkeypatch.setattr(staging, "settings", FakeSettings)
-    monkeypatch.setattr(split_routes, "settings", FakeSettings)
     monkeypatch.setattr("rag_core.proxy.client.settings", FakeSettings)
-    chunks = [chunking.Chunk(index=0, content="第一片", page=0, section="一"),
-              chunking.Chunk(index=1, content="第二片", page=1)]
+    chunks = [Chunk(index=0, content="第一片", page=0, section="一"),
+              Chunk(index=1, content="第二片", page=1)]
     staging.save_chunkset(doc_id="d1", chunks=chunks, text="第一片\n第二片",
                           manifest={"filename": "a.md", "chunker": "fixed"})
     return "d1"
-
-
-# -------------------------------------------------------------------- split
-def test_a_chunk_set_is_served_by_the_split_service(client, staged_doc, services) -> None:
-    response = client.get(f"/api/split/documents/{staged_doc}/chunks?offset=0&limit=1")
-
-    assert response.status_code == 200
-    assert services.split.paths("GET") == [f"/v1/documents/{staged_doc}/chunks"]
-    _, _, kwargs = services.split.calls[-1]
-    assert kwargs["params"] == {"offset": 0, "limit": 1}
-
-
-def test_the_slice_archive_names_the_document(client, staged_doc) -> None:
-    """The zip's download name comes from the request, whatever the service says."""
-    response = client.get(f"/api/split/documents/{staged_doc}/chunks.zip")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "application/zip"
-    assert f"{staged_doc}-chunks.zip" in response.headers["content-disposition"]
-
-
-def test_a_missing_chunk_set_is_404(client, staged_doc, services) -> None:
-    """The service's 404 is the page's 404: a missing set is an answer, not an outage."""
-    from rag_core.proxy.client import ServiceError
-
-    services.split.overrides[("GET", f"/v1/documents/nope/chunks")] = ServiceError(
-        "no chunk set", status=404, service="rag-split")
-
-    assert client.get("/api/split/documents/nope/chunks").status_code == 404
-
-
-def test_an_unknown_chunker_is_rejected_before_reading_the_file(client) -> None:
-    response = client.post("/api/split/jobs",
-                           files={"file": ("a.md", b"body", "text/markdown")},
-                           data={"chunker": "magic"})
-
-    assert response.status_code == 422
-
-
-def test_an_unsupported_extension_is_rejected(client) -> None:
-    response = client.post("/api/split/jobs",
-                           files={"file": ("a.exe", b"body", "application/octet-stream")},
-                           data={"chunker": "fixed"})
-
-    assert response.status_code == 415
-
-
-def test_the_token_floor_is_enforced_at_the_boundary(client) -> None:
-    response = client.post("/api/split/jobs",
-                           files={"file": ("a.md", b"body", "text/markdown")},
-                           data={"chunker": "fixed", "chunk_size": "32",
-                                 "chunk_overlap": "0"})
-
-    assert response.status_code == 422
-
-
-def test_an_upload_is_forwarded_to_the_split_service(client, services) -> None:
-    response = client.post("/api/split/jobs",
-                           files={"file": ("a.md", b"body", "text/markdown")},
-                           data={"chunker": "fixed", "chunk_size": "120",
-                                 "chunk_overlap": "10"})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["status"] == "queued"
-    assert body["job_id"].startswith("sp_")
-    posted = [call for call in services.split.calls
-              if call[0] == "POST" and call[1] == "/v1/jobs"]
-    assert len(posted) == 1
-    # The document id the control plane created travels with the upload, so the
-    # service does not invent a second identity for the same file.
-    assert posted[0][2]["data"]["doc_id"] == body["document_id"]
-
-
-def test_qa_pairs_are_validated_against_the_ceiling(client) -> None:
-    response = client.post("/api/split/jobs",
-                           files={"file": ("a.md", b"body", "text/markdown")},
-                           data={"chunker": "fixed", "chunk_size": "120",
-                                 "chunk_overlap": "10", "qa_pairs": "99"})
-
-    assert response.status_code == 422
-
-
-def test_a_staged_document_is_deleted_through_the_service(client, staged_doc,
-                                                         services) -> None:
-    response = client.delete(f"/api/split/documents/{staged_doc}")
-
-    assert response.status_code == 200
-    assert f"/v1/documents/{staged_doc}" in services.split.paths("DELETE")
 
 
 # ------------------------------------------------------------------- ingest
@@ -273,67 +180,6 @@ def test_the_target_report_marks_an_unreachable_backend(client, monkeypatch) -> 
     assert "connection refused" in body["minio"]["error"]
 
 
-# ----------------------------------------------------------------- settings
-def test_settings_groups_are_listed_with_resolved_values(client, monkeypatch) -> None:
-    monkeypatch.setattr(settings_routes, "get_setting",
-                        lambda key, default: default)
-
-    body = client.get("/api/settings/groups").json()
-
-    assert set(body) == {"chunking", "ai-chunking", "qa", "mineru", "ingest"}
-    assert "chunk_token_size" in body["chunking"]
-
-
-def test_a_settings_write_is_stored_and_returned(client, monkeypatch) -> None:
-    stored: dict[str, str] = {}
-    monkeypatch.setattr(settings_routes, "set_settings", lambda values: stored.update(values))
-    monkeypatch.setattr(settings_routes, "get_setting",
-                        lambda key, default: stored.get(key, default))
-
-    response = client.put("/api/settings/chunking",
-                          json={"values": {"chunk_token_size": 900}})
-
-    assert response.status_code == 200
-    assert response.json()["values"]["chunk_token_size"] == 900
-    assert stored["chunking.token_size"] == "900"
-
-
-def test_an_unknown_setting_is_rejected(client) -> None:
-    response = client.put("/api/settings/chunking",
-                          json={"values": {"nope": 1}})
-
-    assert response.status_code == 422
-
-
-def test_an_out_of_range_value_is_rejected_before_storage(client, monkeypatch) -> None:
-    stored: dict[str, str] = {}
-    monkeypatch.setattr(settings_routes, "set_settings",
-                        lambda values: stored.update(values))
-
-    response = client.put("/api/settings/chunking",
-                          json={"values": {"chunk_token_size": 10}})
-
-    assert response.status_code == 422
-    assert stored == {}
-
-
-def test_an_unknown_group_is_404(client) -> None:
-    assert client.get("/api/settings/nope").status_code == 404
-
-
-def test_a_group_can_be_reset_to_its_defaults(client, monkeypatch) -> None:
-    deleted: list[list[str]] = []
-    monkeypatch.setattr(settings_routes, "delete_settings",
-                        lambda keys: deleted.append(list(keys)))
-    monkeypatch.setattr(settings_routes, "get_setting",
-                        lambda key, default: default)
-
-    response = client.delete("/api/settings/qa")
-
-    assert response.status_code == 200
-    assert deleted and "qa.pairs_per_chunk" in deleted[0]
-
-
 # ------------------------------------------------------------------- helpers
 def _row_context(row):
     class Context:
@@ -441,47 +287,6 @@ def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
 
 
 # ------------------------------------------------------- remote dispatch (P9)
-def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> None:
-    """A refused upload must say which service, not hang the request."""
-    from rag_workbench.api.routes import split as split_routes
-    from rag_core.proxy.client import ServiceError
-
-    class Down:
-        def request(self, *_a, **_k):
-            raise ServiceError("rag-split unreachable", service="rag-split")
-
-    monkeypatch.setattr(split_routes, "split_client", lambda: Down())
-
-    response = client.post("/api/split/jobs", files={"file": ("a.md", b"x")})
-
-    assert response.status_code == 502
-    assert "rag-split" in response.json()["detail"]
-
-
-def test_a_remote_split_creates_the_row_before_the_bytes_leave(client, monkeypatch) -> None:
-    """The control plane owns `documents`; the service must not have to create it."""
-    from rag_workbench.api.routes import split as split_routes
-    from rag_core.usage_store import connection
-
-    seen: dict = {}
-
-    class Up:
-        def request(self, method, path, **kw):
-            # The row exists while the service is being called.
-            with connection() as db:
-                seen["row"] = db.execute(
-                    "SELECT status FROM documents").fetchone()
-            return {"job_id": "sp_1"}
-
-    monkeypatch.setattr(split_routes, "split_client", lambda: Up())
-
-    response = client.post("/api/split/jobs", files={"file": ("a.md", b"# t")})
-
-    assert response.status_code == 200
-    assert seen["row"]["status"] == "splitting"
-    assert response.json()["job_id"] == "sp_1"
-
-
 def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monkeypatch) -> None:
     from rag_workbench.api.routes import ingest as ingest_routes
     from rag_core.usage_store import connection

@@ -17,10 +17,11 @@ import uuid
 from datetime import datetime, timezone
 
 from rag_core.config import settings
+from rag_core.chunkers.char import content_hash
 from rag_core.shared.settings import RunSettings, resolve
 from rag_core.usage_store import (add_job_item, connection, record_job_step,
                                         update_job, update_job_item)
-from rag_workbench.split_plane import ai_chunking, chunking, qa
+from rag_split import ai_chunking, chunking, qa
 from rag_core.shared import staging
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     and raises on failure after recording it, so a batch runner can continue
     with the other documents.
     """
-    from rag_workbench.services import documents as documents_service
+    from rag_core.parsing.convert import parse_document
 
     # One snapshot for the whole job: a settings save mid-run must not change
     # the token size between the first document and the last.
@@ -98,7 +99,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
 
     parse_engine = "mineru" if use_mineru else "local"
     try:
-        document = documents_service.parse_document(
+        document = parse_document(
             path, filename, raw, progress=_parse_progress(progress),
             force_mineru=use_mineru, mineru_options=mineru_options,
             snapshot=snapshot)
@@ -178,7 +179,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     else:
         step("qa", "skipped", "未启用问答对")
 
-    digest = documents_service.content_hash(raw) if raw else ""
+    digest = content_hash(raw) if raw else ""
     now = datetime.now(timezone.utc).isoformat()
     with connection() as db:
         existing = db.execute("SELECT id FROM documents WHERE id=?", (doc_id,)).fetchone()

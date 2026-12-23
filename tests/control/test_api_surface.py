@@ -78,24 +78,14 @@ def test_chat_system_and_usage_surface() -> None:
 
 
 def test_split_ingest_and_settings_surface() -> None:
-    """The two-page flow's endpoints.
+    """What the control plane still serves of the two-page flow.
 
-    Splitting and ingest are separate pages, so each side owns its own job
-    endpoints; the settings routes are what the gear icons link to.
+    The split page calls `rag-split` directly now, so its upload and slice
+    endpoints are gone from this process. What remains here is the ingest proxy
+    (retired in a later step), the shared job list, and the settings groups the
+    control plane still owns.
     """
     assert {
-        # Split: upload, slice preview/download, parse bundle, deletion.
-        ("POST", "/api/split/jobs"),
-        ("GET", "/api/split/jobs"),
-        ("GET", "/api/split/documents/{doc_id}/chunks"),
-        ("GET", "/api/split/documents/{doc_id}/chunks.zip"),
-        ("GET", "/api/split/documents/{doc_id}/parse.zip"),
-        ("DELETE", "/api/split/documents/{doc_id}"),
-        ("POST", "/api/split/documents/{doc_id}/qa"),
-        ("GET", "/api/split/documents/{doc_id}/qa"),
-        ("GET", "/api/split/documents/{doc_id}/qa.zip"),
-        ("POST", "/api/split/estimate"),
-        ("GET", "/api/split/staging"),
         # Ingest: target resolution, staged pick list, job creation, deletion.
         ("GET", "/api/ingest/targets"),
         ("GET", "/api/ingest/documents"),
@@ -104,7 +94,8 @@ def test_split_ingest_and_settings_surface() -> None:
         # Jobs are shared by both pages.
         ("GET", "/api/jobs"),
         ("GET", "/api/jobs/{job_id}"),
-        # Settings groups, addressed by the gear icons.
+        # Settings groups still addressed here (the split groups move to
+        # `rag-split`; the control plane's `ingest` group is retired later).
         ("GET", "/api/settings/groups"),
         ("GET", "/api/settings/{group}"),
         ("PUT", "/api/settings/{group}"),

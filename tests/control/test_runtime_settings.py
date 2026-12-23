@@ -1,8 +1,10 @@
-"""The runtime settings resolver and the split route's inline overrides.
+"""The runtime settings resolver.
 
 These pin the bug this layer exists to fix: a value saved on the settings page
 must change the very next run. The resolver's cache is exercised too, because a
-stale cache would make a save invisible until restart.
+stale cache would make a save invisible until restart. The split service reads
+these same knobs through the split service's own settings module; its inline
+override forwarding is pinned in `tests/split/test_split_app.py`.
 """
 from __future__ import annotations
 
@@ -77,42 +79,3 @@ def test_a_per_request_override_beats_the_stored_setting(store) -> None:
     params = mineru_client._params({"backend": "pipeline"})
 
     assert params["backend"] == "pipeline"
-
-
-def test_the_split_route_forwards_inline_overrides(monkeypatch) -> None:
-    """The form fields must reach `rag-split`, not be dropped at the route."""
-    from fastapi.testclient import TestClient
-
-    from rag_workbench.api.app import app
-    from rag_workbench.api.routes import split as split_routes
-
-    sent: dict = {}
-
-    class FakeClient:
-        def request(self, method, path, **kw):
-            sent.update(kw)
-            return {"job_id": "sp_1", "status": "queued"}
-
-    monkeypatch.setattr(
-        "rag_core.proxy.client.split_client", lambda: FakeClient()
-    )
-    monkeypatch.setattr(split_routes, "split_client", lambda: FakeClient(),
-                        raising=False)
-
-    response = TestClient(app).post("/api/split/jobs", files={
-        "file": ("a.md", b"body", "text/markdown")}, data={
-        "chunker": "ai", "use_mineru": "true", "ai_fallback_fixed": "false",
-        "mineru_backend": "vlm", "mineru_fallback": "false"})
-
-    assert response.status_code == 200
-    form = sent.get("data") or {}
-    assert form["ai_fallback_fixed"] == "false"
-    assert form["mineru_backend"] == "vlm"
-    assert form["mineru_fallback"] == "false"
-
-
-class _InlinePool:
-    """Run the submitted job on the calling thread instead of the real pool."""
-
-    def submit(self, fn, *args, **kwargs):
-        fn(*args, **kwargs)

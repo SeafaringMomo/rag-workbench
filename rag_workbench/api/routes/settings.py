@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 from rag_core.config import settings
 from rag_core import runtime_settings
 from rag_core.usage_store import delete_settings, get_setting, set_settings
-from rag_workbench.split_plane import ai_chunking, chunking
+from rag_core.chunkers.units import (MAX_ANCHOR_CHARS, MIN_ANCHOR_CHARS,
+                                     MIN_LIGHTRAG_CHUNK_TOKENS)
 
 router = APIRouter()
 
@@ -137,9 +138,9 @@ async def effective_ai_chunking():
     """The AI chunker's resolved options, including derived bounds."""
     values = current("ai-chunking")
     return {**values,
-            "min_anchor_chars": ai_chunking.MIN_ANCHOR_CHARS,
-            "max_anchor_chars": ai_chunking.MAX_ANCHOR_CHARS,
-            "min_token_floor": chunking.MIN_LIGHTRAG_CHUNK_TOKENS}
+            "min_anchor_chars": MIN_ANCHOR_CHARS,
+            "max_anchor_chars": MAX_ANCHOR_CHARS,
+            "min_token_floor": MIN_LIGHTRAG_CHUNK_TOKENS}
 
 
 def _validate(group: str, name: str, value) -> None:
@@ -150,9 +151,9 @@ def _validate(group: str, name: str, value) -> None:
         if name in {"chunk_token_size", "chunk_overlap_token_size"}:
             number = int(value)
             if name == "chunk_token_size" and not (
-                    chunking.MIN_LIGHTRAG_CHUNK_TOKENS <= number <= 20000):
+                    MIN_LIGHTRAG_CHUNK_TOKENS <= number <= 20000):
                 raise HTTPException(
-                    422, f"单片长度必须在 {chunking.MIN_LIGHTRAG_CHUNK_TOKENS}–20000 token")
+                    422, f"单片长度必须在 {MIN_LIGHTRAG_CHUNK_TOKENS}–20000 token")
             if name == "chunk_overlap_token_size" and not 0 <= number < 20000:
                 raise HTTPException(422, "重叠必须非负")
     if group == "ai-chunking":

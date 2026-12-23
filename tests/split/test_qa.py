@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.split_plane import chunking, qa
+from rag_split import chunking, qa
 from rag_core.shared import staging
 
 
@@ -28,7 +28,6 @@ def staged(tmp_path, monkeypatch):
         chat_model = "chat-x"
 
     monkeypatch.setattr(staging, "settings", FakeSettings)
-    monkeypatch.setattr(qa, "settings", FakeSettings)
     doc_id = "doc1"
     chunks = [
         chunking.Chunk(index=0, content="第一片的内容很长。" * 40, section="第一节"),

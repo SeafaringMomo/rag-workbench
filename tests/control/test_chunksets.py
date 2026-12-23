@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from rag_workbench.services import documents, lightrag_ingest
-from rag_workbench.split_plane import chunking, chunksets
+from rag_workbench.services import chunksets
+from rag_core.chunkers.document import chunk_document
+from rag_core.shared.chunks import Chunk
 
 DOCUMENT = {
     "source": {"converter": "test"},
@@ -120,7 +122,7 @@ def test_chunk_only_stores_slices_and_leaves_the_row_chunked(
         chunk_size=100, chunk_overlap=10, engine="native")
 
     assert result["status"] == "chunked"
-    assert result["chunks"] == len(chunking.chunk_document("native", DOCUMENT, 100, 10))
+    assert result["chunks"] == len(chunk_document("native", DOCUMENT, 100, 10))
     assert result["chunkset_key"] == "chunksets/d1/"
     # The three artifacts plus the exact chunker input are written.
     names = {key for bucket, key in fake_store if bucket == "bucket1"}
@@ -198,8 +200,8 @@ def _chunked_row(**overrides):
 def test_materialize_indexes_the_stored_slices(monkeypatch, fake_store, fake_settings) -> None:
     db = FakeConnection(_chunked_row())
     monkeypatch.setattr(documents, "connection", db)
-    chunks = [chunking.Chunk(index=0, content="甲", page=0, section="S"),
-              chunking.Chunk(index=1, content="乙", page=1)]
+    chunks = [Chunk(index=0, content="甲", page=0, section="S"),
+              Chunk(index=1, content="乙", page=1)]
     chunksets.save_chunkset(doc_id="d1", chunks=chunks, bucket="bucket1",
                             text="甲乙", manifest={"engine": "native"})
     seen: dict = {}
@@ -232,7 +234,7 @@ def test_materialize_indexes_the_stored_slices(monkeypatch, fake_store, fake_set
 
 def test_materialize_does_not_reparse_the_original(monkeypatch, fake_store, fake_settings) -> None:
     monkeypatch.setattr(documents, "connection", FakeConnection(_chunked_row()))
-    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+    chunksets.save_chunkset(doc_id="d1", chunks=[Chunk(index=0, content="x")],
                             bucket="bucket1", text="x", manifest={})
     monkeypatch.setattr(documents, "parse_document",
                         lambda *a, **k: pytest.fail("materialize must not parse"))
@@ -270,7 +272,7 @@ def test_materialize_returns_the_row_to_chunked_on_failure(
         monkeypatch, fake_store, fake_settings) -> None:
     db = FakeConnection(_chunked_row())
     monkeypatch.setattr(documents, "connection", db)
-    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+    chunksets.save_chunkset(doc_id="d1", chunks=[Chunk(index=0, content="x")],
                             bucket="bucket1", text="x", manifest={})
     import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
@@ -289,7 +291,7 @@ def test_lightrag_materialize_forwards_skip_kg(monkeypatch, fake_store, fake_set
                         FakeConnection(_chunked_row(engine="lightrag", bucket="bucket2",
                                                     collection_name="ws_chunks_m_3d",
                                                     chunk_size=120, chunk_overlap=10)))
-    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+    chunksets.save_chunkset(doc_id="d1", chunks=[Chunk(index=0, content="x")],
                             bucket="bucket2", text="x", manifest={})
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
     seen: dict = {}
@@ -355,7 +357,7 @@ def test_deleting_a_chunked_document_removes_its_chunk_set(
         monkeypatch, fake_store, fake_settings) -> None:
     db = FakeConnection(_chunked_row())
     monkeypatch.setattr(documents, "connection", db)
-    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+    chunksets.save_chunkset(doc_id="d1", chunks=[Chunk(index=0, content="x")],
                             bucket="bucket1", text="x", manifest={})
     monkeypatch.setattr(documents, "remove_file", lambda *a, **k: None)
     monkeypatch.setattr(documents, "delete_document_vectors", lambda *a, **k: None)
@@ -401,7 +403,7 @@ def test_materialize_writes_to_the_documents_collection(monkeypatch, fake_store,
     row["collection_name"] = "custom_collection"
     db = FakeConnection(row)
     monkeypatch.setattr(documents, "connection", db)
-    chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
+    chunksets.save_chunkset(doc_id="d1", chunks=[Chunk(index=0, content="x")],
                             bucket="bucket1", text="x", manifest={})
     seen: dict = {}
     monkeypatch.setattr(embedding, "insert_chunks",

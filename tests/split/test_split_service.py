@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.split_plane import chunking, qa, split
+from rag_split import chunking, qa, split
 from rag_core.shared import staging
 
 DOCUMENT = {
@@ -71,7 +71,6 @@ def env(tmp_path, monkeypatch):
         embedding_model = "embed-x"
 
     monkeypatch.setattr(staging, "settings", FakeSettings)
-    monkeypatch.setattr(qa, "settings", FakeSettings)
     monkeypatch.setattr(split, "settings", FakeSettings)
 
     steps: list[tuple] = []
@@ -82,8 +81,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(split, "update_job_item",
                         lambda *a, **k: items.append((a, k)))
 
-    from rag_workbench.services import documents as documents_service
-    monkeypatch.setattr(documents_service, "parse_document",
+    from rag_core.parsing import convert as parse_module
+    monkeypatch.setattr(parse_module, "parse_document",
                         lambda path, filename, raw, progress=None,
                         force_mineru=False, mineru_options=None,
                         snapshot=None: DOCUMENT)
@@ -145,7 +144,7 @@ def test_the_original_is_kept_for_download(env) -> None:
 
 # ----------------------------------------------------------------------- AI
 def test_an_ai_split_records_its_counters(env, monkeypatch) -> None:
-    from rag_workbench.split_plane import ai_chunking
+    from rag_split import ai_chunking
 
     monkeypatch.setattr(ai_chunking, "split_semantic", lambda *a, **k:
                         ai_chunking.SemanticResult(
@@ -167,7 +166,7 @@ def test_an_ai_split_records_its_counters(env, monkeypatch) -> None:
 
 def test_an_ai_split_uses_the_defaults_of_its_own_unit(env, monkeypatch) -> None:
     """AI limits are characters; they must not be read as tokens."""
-    from rag_workbench.split_plane import ai_chunking
+    from rag_split import ai_chunking
     seen: dict = {}
     monkeypatch.setattr(ai_chunking, "split_semantic",
                         lambda document, **kwargs:
@@ -181,9 +180,9 @@ def test_an_ai_split_uses_the_defaults_of_its_own_unit(env, monkeypatch) -> None
 
 # ------------------------------------------------------------------ MinerU
 def test_mineru_is_used_only_when_the_box_is_ticked(env, monkeypatch) -> None:
-    from rag_workbench.services import documents as documents_service
+    from rag_core.parsing import convert as parse_module
     calls: list[bool] = []
-    monkeypatch.setattr(documents_service, "parse_document",
+    monkeypatch.setattr(parse_module, "parse_document",
                         lambda path, filename, raw, progress=None,
                         force_mineru=False, mineru_options=None, snapshot=None:
                         calls.append(force_mineru) or DOCUMENT)
@@ -218,8 +217,8 @@ def test_an_unknown_chunker_is_rejected(env) -> None:
 
 
 def test_an_empty_document_fails_without_writing_a_chunk_set(env, monkeypatch) -> None:
-    from rag_workbench.services import documents as documents_service
-    monkeypatch.setattr(documents_service, "parse_document",
+    from rag_core.parsing import convert as parse_module
+    monkeypatch.setattr(parse_module, "parse_document",
                         lambda *a, **k: {"markdown": "", "pages": [], "metadata": {}})
 
     with pytest.raises(split.SplitError, match="No text"):

@@ -14,7 +14,7 @@ Two rules make that safe:
   quote with ``str.find`` and converts it to an absolute offset. An anchor that
   does not occur in the original is dropped and counted, never trusted.
 
-The result is a list of :class:`~rag_workbench.split_plane.chunking.Chunk` with
+The result is a list of :class:`~rag_split.chunking.Chunk` with
 character offsets, so it can be fed to the same storage, download and QA steps
 as a fixed split. When anything fails the caller can fall back to the fixed
 chunker; the manifest records that this happened.
@@ -28,15 +28,12 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
-from rag_core.config import settings
 from rag_core.shared.settings import RunSettings, resolve
 from rag_core.parsing.document_parser import chunk_provenance, document_text
-from rag_workbench.split_plane.chunking import Chunk
+from rag_core.chunkers.units import MAX_ANCHOR_CHARS, MIN_ANCHOR_CHARS
+from rag_split.chunking import Chunk
 
 logger = logging.getLogger(__name__)
-
-MIN_ANCHOR_CHARS = 8
-MAX_ANCHOR_CHARS = 80
 # Two boundaries closer than this are the same place: the model often quotes
 # the same paragraph twice when it appears in two overlapping windows.
 MIN_BOUNDARY_GAP = 20
@@ -459,7 +456,7 @@ def _provenance(document: dict, body: str, contents: list[str]) -> list[dict | N
 
 
 def _fixed(document: dict, engine: str, run: RunSettings) -> list[Chunk]:
-    from rag_workbench.split_plane import chunking
+    from rag_split import chunking
     return chunking.chunk_document(engine, document,
                                    run.chunking.token_size,
                                    run.chunking.overlap)
@@ -467,9 +464,12 @@ def _fixed(document: dict, engine: str, run: RunSettings) -> list[Chunk]:
 
 def _options(options: dict | None, run: RunSettings) -> dict:
     provided = options or {}
+    # The split service's own model is the last fallback: the request, then the
+    # snapshot's AI model, then the model picked on this service's settings page.
+    from rag_split.settings import split_chat_model
     return {
         "model": provided.get("model") or run.ai_chunking.model
-                 or settings.chat_model,
+                 or split_chat_model(),
         "window_chars": int(provided.get("window_chars")
                             or run.ai_chunking.window_chars),
         "max_chars": int(provided.get("max_chars") or run.ai_chunking.max_chars),

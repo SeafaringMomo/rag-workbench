@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from rag_workbench.apps import split_app
+import rag_split.app as split_app
 from rag_core import ledger
-from rag_workbench.split_plane import jobs as split_jobs
+from rag_split import jobs as split_jobs
 
 
 @pytest.fixture()
@@ -27,7 +27,7 @@ def client(tmp_path, monkeypatch):
 
     import os
     os.makedirs(FakeSettings.upload_dir, exist_ok=True)
-    from rag_workbench.split_plane import routes as split_routes
+    from rag_split import routes as split_routes
 
     monkeypatch.setattr(staging, "settings", FakeSettings)
     monkeypatch.setattr(split_routes, "settings", FakeSettings)
@@ -93,6 +93,37 @@ def test_a_job_id_carries_the_split_prefix(client, monkeypatch) -> None:
     assert created.json()["job_id"].startswith("sp_")
 
 
+def test_a_document_id_is_minted_when_the_caller_sends_none(client) -> None:
+    """The split page calls this service directly, so it need not create an id."""
+    created = client.post("/v1/jobs", files={"file": ("a.md", b"# title\nbody")})
+
+    assert created.status_code == 200
+    assert created.json()["document_id"]
+
+
+def test_the_route_forwards_inline_overrides_into_the_job(
+        client, monkeypatch) -> None:
+    """The form fields must reach the pool body, not be dropped at the route."""
+    captured: dict = {}
+
+    def fake_run(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(split_jobs, "run_split_job", fake_run)
+
+    response = client.post("/v1/jobs", files={"file": ("a.md", b"body", "text/markdown")},
+                           data={"chunker": "ai", "use_mineru": "true",
+                                 "ai_fallback_fixed": "false",
+                                 "mineru_backend": "vlm",
+                                 "mineru_fallback": "false"})
+
+    assert response.status_code == 200
+    assert captured["ai_options"]["fallback_fixed"] is False
+    assert captured["mineru_options"]["backend"] == "vlm"
+    assert captured["mineru_options"]["fallback"] is False
+    assert captured["use_mineru"] is True
+
+
 def settings_staging_dir() -> str:
     """The staging root `config.settings` names, read without importing a patch."""
     from rag_core.config import settings
@@ -117,7 +148,7 @@ def test_a_submitted_job_writes_only_under_the_root_it_was_submitted_with() -> N
 
     import pytest as _pytest
 
-    from rag_workbench.apps import split_app as app_module
+    import rag_split.app as app_module
     from rag_core import ledger
     from rag_core.shared import staging
 
@@ -131,7 +162,7 @@ def test_a_submitted_job_writes_only_under_the_root_it_was_submitted_with() -> N
         split_ledger_path = str(tmp / "split.sqlite3")
 
     (tmp / "uploads").mkdir(parents=True, exist_ok=True)
-    from rag_workbench.split_plane import routes as split_routes
+    from rag_split import routes as split_routes
     holder.setattr(staging, "settings", FakeSettings)
     holder.setattr(split_routes, "settings", FakeSettings)
     holder.setattr(app_module, "settings", FakeSettings)

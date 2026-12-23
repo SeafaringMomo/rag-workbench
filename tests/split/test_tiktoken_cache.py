@@ -15,7 +15,7 @@ import sys
 import pytest
 
 from rag_core import paths
-from rag_workbench.split_plane import chunking
+from rag_split import chunking
 
 ENCODINGS = {
     "o200k_base": (
@@ -99,7 +99,7 @@ def test_a_fresh_process_can_chunk_with_no_network(clean_env) -> None:
         "    raise OSError('network disabled for this test')\n"
         "socket.getaddrinfo = refuse\n"
         "import tiktoken\n"
-        "from rag_workbench.split_plane import chunking\n"
+        "from rag_split import chunking\n"
         "chunking.use_vendored_tokenizer_cache()\n"
         "print(tiktoken.get_encoding('o200k_base').n_vocab)\n"
     )

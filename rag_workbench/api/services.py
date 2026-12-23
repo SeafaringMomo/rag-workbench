@@ -10,7 +10,7 @@ Three states matter to the UI, and they are deliberately distinct:
 
 - `running`  — a child of this process, alive right now.
 - `external` — something answers on the port that this process did not start
-  (a manual `python -m rag_workbench.apps.split_app`, a systemd unit, or a
+  (a manual `python -m rag_split`, a systemd unit, or a
   child left behind by a previous control plane). It is observed, never
   adopted and never stopped.
 - `stopped`  — nothing answers.
@@ -61,7 +61,7 @@ class ServiceProcess:
 SERVICES: dict[str, ServiceProcess] = {
     "split": ServiceProcess(name="split", label="切分服务",
                             url=settings.split_service_url,
-                            module="rag_workbench.apps.split_app"),
+                            module="rag_split.app"),
     "ingest": ServiceProcess(name="ingest", label="入库服务",
                              url=settings.ingest_service_url,
                              module="rag_workbench.apps.ingest_app"),

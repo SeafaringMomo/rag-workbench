@@ -18,9 +18,9 @@ from fastapi.staticfiles import StaticFiles
 
 from rag_workbench.api import runtime
 from rag_workbench.api.routes import (chat, conversions, documents, graph,
-                                      ingest, internal,
+                                      ingest, internal, jobs,
                                       services, settings as settings_routes,
-                                      split, system, usage)
+                                      system, usage)
 from rag_core.paths import WEBUI_DIST
 
 logger = logging.getLogger("rag-workbench")
@@ -90,7 +90,7 @@ app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(graph.router)
 app.include_router(conversions.router)
-app.include_router(split.router)
+app.include_router(jobs.router)
 app.include_router(ingest.router)
 app.include_router(settings_routes.router)
 app.include_router(usage.router)

@@ -85,7 +85,7 @@ def fake_registry(monkeypatch):
 
 @pytest.fixture()
 def qa_env(tmp_path, monkeypatch):
-    from rag_workbench.split_plane import qa
+    from rag_split import qa
     from rag_core.shared import staging
 
     class FakeSettings:
@@ -97,13 +97,12 @@ def qa_env(tmp_path, monkeypatch):
         chat_model = "chat-x"
 
     monkeypatch.setattr(staging, "settings", FakeSettings)
-    monkeypatch.setattr(qa, "settings", FakeSettings)
     monkeypatch.setattr(qa, "_write", lambda *a, **k: None)
     return qa
 
 
 def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
-    from rag_workbench.split_plane.chunking import Chunk
+    from rag_split.chunking import Chunk
 
     chunks = [Chunk(index=i, content=f"内容{i}" * 60) for i in range(4)]
 
@@ -116,7 +115,7 @@ def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
 
 def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> None:
     """The window pool inside the semantic splitter, same requirement."""
-    from rag_workbench.split_plane import ai_chunking
+    from rag_split import ai_chunking
 
     document = {
         "source": {"converter": "test"},
@@ -156,8 +155,8 @@ def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
 
     The runner lives in `rag-split` now; the scope must still wrap the work.
     """
-    from rag_workbench.split_plane import jobs as split_jobs
-    from rag_workbench.split_plane import split as split_service
+    from rag_split import jobs as split_jobs
+    from rag_split import split as split_service
 
     seen: list[tuple[str, str]] = []
     monkeypatch.setattr(split_service, "split_document", lambda **kw: seen.append(

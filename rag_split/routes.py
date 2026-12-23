@@ -1,15 +1,13 @@
 """The split service's `/v1` surface.
 
-These handlers are the split page's own work, exposed where `rag-split` can
-serve them. The control plane's `/api/split/*` routes call the same functions
-when it runs everything in one process and proxy to these when it does not, so
-the two deployments cannot drift: there is one implementation and one set of
-field names.
+These handlers are the split page's own work: an upload answers with a job id
+and the split runs on this process's pool, the slices are read back from
+staging, and the settings the page edits live in this process's ledger. Nothing
+here reaches the control plane -- the split page calls this service directly.
 
-The only differences from the control plane's routes are the job id prefixes
-(`sp_` for a split, `qa_` for a question/answer run) and that a job's document id
-is supplied by the caller: the control plane created the row and computed its
-sha256, and this process must not invent a second identity for the same file.
+A job's document id may be supplied by the caller; when it is absent this
+service mints one. The job id prefixes (`sp_` for a split, `qa_` for a
+question/answer run) are what route a detail request to this ledger.
 """
 from __future__ import annotations
 
@@ -19,7 +17,6 @@ import uuid
 
 from fastapi import (APIRouter, BackgroundTasks, File, Form, HTTPException,
                      UploadFile)
-from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from rag_core.config import settings
@@ -27,8 +24,10 @@ from rag_core.usage_store import (add_job_item, create_job, get_job,
                                            list_jobs, update_job)
 from rag_core.shared import staging
 from rag_core.shared.settings import RunSettings
-from rag_workbench.split_plane import jobs as split_jobs
-from rag_workbench.split_plane import qa, split as split_service
+from rag_split import jobs as split_jobs
+from rag_split import qa, split as split_service
+from rag_split import settings as settings_module
+from rag_split.http import _zip
 
 router = APIRouter()
 
@@ -40,12 +39,6 @@ ALLOWED_EXTENSIONS = {".docx", ".txt", ".md", ".markdown", ".xlsx", ".xls",
 class QARequest(BaseModel):
     pairs_per_chunk: int | None = Field(default=None, ge=0, le=20)
     model: str | None = None
-
-
-def _zip(payload: bytes, filename: str) -> Response:
-    from rag_workbench.api.routes.conversions import zip_headers
-    return Response(payload, media_type="application/zip",
-                    headers=zip_headers(filename))
 
 
 def _limits(chunker: str, size: int | None, overlap: int | None):
@@ -81,7 +74,7 @@ async def job(job_id: str):
 @router.post("/v1/jobs")
 async def create_job_endpoint(
     file: UploadFile = File(...),
-    doc_id: str = Form(...),
+    doc_id: str = Form(""),
     chunker: str = Form("fixed"),
     chunk_size: int | None = Form(None),
     chunk_overlap: int | None = Form(None),
@@ -105,6 +98,9 @@ async def create_job_endpoint(
         raise HTTPException(415, f"Unsupported file type: {ext}")
     if chunker not in split_service.SPLITTERS:
         raise HTTPException(422, f"unknown chunker {chunker!r}")
+    # A caller that has already created a document row passes its id; one that
+    # has not (the split page calls this service directly) gets one here.
+    doc_id = doc_id or split_service.new_doc_id()
 
     payload = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
     if len(payload) > settings.max_upload_mb * 1024 * 1024:
@@ -271,3 +267,46 @@ async def staging_usage():
 async def usage_summary():
     from rag_core.usage_store import usage_summary as summary
     return summary()
+
+
+# ----------------------------------------------------------------- settings
+@router.get("/v1/settings/groups")
+async def settings_groups():
+    """Every group with its resolved values, for the split page's gear icons."""
+    return {group: settings_module.current(group) for group in settings_module.GROUPS}
+
+
+@router.get("/v1/settings/effective/ai-chunking")
+async def effective_ai_chunking():
+    """The AI chunker's resolved options, including derived bounds."""
+    return settings_module.effective_ai_chunking()
+
+
+@router.get("/v1/settings/{group}")
+async def group_settings(group: str):
+    return {"group": group, "values": settings_module.current(group)}
+
+
+@router.put("/v1/settings/{group}")
+async def save_group(group: str, patch: settings_module.SettingsPatch):
+    return {"group": group, "values": settings_module.save(group, patch)}
+
+
+@router.delete("/v1/settings/{group}")
+async def reset_group(group: str):
+    return {"group": group, "values": settings_module.reset(group)}
+
+
+# ------------------------------------------------------------------- config
+@router.get("/v1/config")
+async def api_config():
+    """What the split page needs to render before it uploads anything."""
+    from rag_core.parsing import mineru_client
+
+    models = [{"name": model.name, "category": model.category,
+               "api_style": model.api_style} for model in settings.models]
+    return {"models": models,
+            "upload_max_mb": settings.max_upload_mb,
+            "mineru_configured": bool(settings.mineru_url),
+            "mineru_extensions": sorted(mineru_client.mineru_supported_extensions()),
+            "split_chat_model": settings_module.split_chat_model()}

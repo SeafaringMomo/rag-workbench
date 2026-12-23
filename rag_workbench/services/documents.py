@@ -15,65 +15,16 @@ from rag_workbench.services.embedding import content_hash, delete_document_vecto
 from rag_core.object_keys import document_key
 from rag_storage.object_store import put_file, remove_file
 from rag_core.usage_store import connection, update_ingest_task
+from rag_core.chunkers.document import chunk_document
+from rag_core.chunkers.token import lightrag_text
+from rag_core.chunkers.units import MIN_LIGHTRAG_CHUNK_TOKENS, chunk_unit
+# Plain text handled locally; no network service and no MarkItDown dependency.
+# The routing decision moved to `rag_core.parsing.convert` so the split service
+# can parse without importing this module; it is re-exported here for the
+# legacy conversion path that still calls it by this name.
+from rag_core.parsing.convert import TEXT_EXTENSIONS, parse_document  # noqa: F401
 
 logger = logging.getLogger(__name__)
-
-# Plain text handled locally; no network service and no MarkItDown dependency.
-TEXT_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".json", ".log"}
-
-
-def parse_document(path: str, filename: str, raw: bytes | None = None,
-                   progress=None, force_mineru: bool = False,
-                   mineru_options: dict | None = None,
-                   snapshot: RunSettings | None = None) -> dict:
-    """Convert any supported file into the unified document JSON.
-
-    Routing order: plain text → MinerU (when configured for the extension) →
-    MarkItDown → plain text fallback. MinerU failures fall back to a local
-    converter only when `MINERU_FALLBACK_TO_MARKITDOWN` is enabled; the
-    resulting `source.converter` records which path was actually used.
-    `progress(task)` is forwarded to the MinerU client for queue reporting.
-
-    `force_mineru=True` makes the split page's explicit checkbox authoritative:
-    MinerU is tried for every extension it supports, regardless of the
-    extension-routing setting. Extensions it does not support (Markdown, plain
-    text) still use the local parser, because sending them upstream can only
-    fail. `mineru_options` carries the split page's inline choices (backend,
-    parse method) and wins over the settings page for this one document.
-    """
-    from rag_core.parsing import document_parser, mineru_client
-    snapshot = resolve(snapshot)
-    ext = os.path.splitext(filename)[1].lower()
-
-    if ext in TEXT_EXTENSIONS and not (force_mineru
-                                       and ext in mineru_client.mineru_supported_extensions()):
-        return document_parser.parse_text_file(path, filename, raw)
-
-    wants_mineru = (mineru_client.should_use_mineru(filename)
-                    or (force_mineru
-                        and ext in mineru_client.mineru_supported_extensions()
-                        and mineru_client.mineru_available()))
-    if wants_mineru:
-        try:
-            return mineru_client.parse_with_mineru(path, filename, raw,
-                                                    progress=progress,
-                                                    overrides=mineru_options,
-                                                    run=snapshot)
-        except mineru_client.MinerUError as exc:
-            fallback = ((mineru_options or {}).get("fallback")
-                        if (mineru_options or {}).get("fallback") is not None
-                        else snapshot.mineru.fallback)
-            if not fallback:
-                raise
-            logger.warning("MinerU unavailable, falling back to MarkItDown filename=%s error=%s",
-                           filename, exc)
-    try:
-        return document_parser.parse_with_markitdown(path, filename, raw)
-    except Exception as exc:
-        logger.warning("MarkItDown failed filename=%s error=%s", filename, exc)
-        if ext in {".txt", ".md", ".markdown", ".csv"}:
-            return document_parser.parse_text_file(path, filename, raw)
-        raise
 
 
 def convert_document(path: str, filename: str, raw: bytes | None = None) -> str:
@@ -198,11 +149,11 @@ def build_chunk_set(*, doc_id: str, filename: str, path: str | None,
     """
     from rag_core.parsing import document_parser
     from rag_core import engines
-    from rag_workbench.split_plane import chunking, chunksets
+    from rag_workbench.services import chunksets
 
     engine = engines.normalize_engine(engine or settings.default_engine)
     chunk_size, chunk_overlap = _engine_chunk_defaults(engine, chunk_size, chunk_overlap)
-    unit = chunking.chunk_unit(engine)
+    unit = chunk_unit(engine)
     bucket = engines.minio_bucket(engine)
     embedding_model = embedding_model or settings.embedding_model
 
@@ -229,7 +180,7 @@ def build_chunk_set(*, doc_id: str, filename: str, path: str | None,
     text = document_parser.document_text(document)
     if not text.strip():
         raise ValueError("No text was extracted from the uploaded document")
-    chunks = chunking.chunk_document(engine, document, chunk_size, chunk_overlap)
+    chunks = chunk_document(engine, document, chunk_size, chunk_overlap)
     if not chunks:
         raise ValueError("No text was extracted from the uploaded document")
     step("split", "completed",
@@ -248,7 +199,7 @@ def build_chunk_set(*, doc_id: str, filename: str, path: str | None,
         chunk_size=chunk_size, chunk_overlap=chunk_overlap, chunks=chunks,
         chars=len(text), embedding_model=embedding_model, bucket=bucket,
         object_key=object_key)
-    stored_text = (chunking.lightrag_text(text)
+    stored_text = (lightrag_text(text)
                    if engine == engines.ENGINE_LIGHTRAG else text)
     prefix = chunksets.save_chunkset(doc_id=doc_id, chunks=chunks,
                                      manifest=manifest, bucket=bucket,
@@ -285,7 +236,7 @@ def materialize_document(*, doc_id: str, skip_kg: bool = False,
     with `skip_kg=True` when the caller chose vectors-only.
     """
     from rag_core import engines
-    from rag_workbench.split_plane import chunking, chunksets
+    from rag_workbench.services import chunksets
     with connection() as db:
         row = db.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
     if not row:
@@ -572,11 +523,10 @@ def ingest(path: str, filename: str, raw: bytes, content_type: str,
     else:
         # LightRAG's own bound (MIN_CHUNK_TOKEN_SIZE) applies before anything is
         # parsed; a misconfigured token limit should fail on upload, not after.
-        from rag_workbench.split_plane import chunking
-        if chunk_size < chunking.MIN_LIGHTRAG_CHUNK_TOKENS or chunk_overlap < 0 \
+        if chunk_size < MIN_LIGHTRAG_CHUNK_TOKENS or chunk_overlap < 0 \
                 or chunk_overlap >= chunk_size:
             raise ValueError(
-                f"chunk_size must be at least {chunking.MIN_LIGHTRAG_CHUNK_TOKENS} "
+                f"chunk_size must be at least {MIN_LIGHTRAG_CHUNK_TOKENS} "
                 "tokens and chunk_overlap smaller than chunk_size")
     doc_id = uuid.uuid4().hex
     def step(key: str, status: str, message: str):
@@ -840,7 +790,7 @@ def delete_document(doc_id: str) -> None:
     engine = engines.document_engine(row)
     bucket = row["bucket"] or engines.minio_bucket(engine)
     if row["chunkset_key"]:
-        from rag_workbench.split_plane import chunksets
+        from rag_workbench.services import chunksets
         chunksets.remove_chunkset(doc_id, bucket)
     if engine == engines.ENGINE_LIGHTRAG:
         from rag_core.proxy.client import ServiceError, ingest_client

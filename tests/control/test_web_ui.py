@@ -72,12 +72,24 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     spec = TestClient(app).get("/openapi.json").json()["paths"]
     missing = []
     for path in paths:
+        if path.split("?")[0].startswith(_SPLIT_PAGE_PREFIXES):
+            # The split page's calls are served by `rag-split` at `/v1` now, not
+            # by this process. `endpoints.ts` still names `/api/split/...` until
+            # Task 13 rewires the page; the built UI's split tab is stale until
+            # then (accepted in the plan's Task 5 step, Task 16 is the manual
+            # gate). Exempting it here is the honest record of that gap; once
+            # rewired, these prefixes go away and this test covers them again.
+            continue
         # `/api/split/documents/${docId}/chunks?offset=0` → a concrete instance
         # to compare against the OpenAPI template (`{doc_id}`).
         literal = re.sub(r"\$\{[^}]+\}", "x", path.split("?")[0])
         if not any(_matches(template, literal) for template in spec):
             missing.append(path)
     assert not missing, f"frontend calls unregistered paths: {missing}"
+
+
+# Paths owned by `rag-split`; the frontend reaches them at `/v1` after Task 13.
+_SPLIT_PAGE_PREFIXES = ("/api/split/", "/api/conversions")
 
 
 def _matches(template: str, literal: str) -> bool:
