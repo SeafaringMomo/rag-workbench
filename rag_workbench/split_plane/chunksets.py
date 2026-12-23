@@ -24,7 +24,7 @@ import os
 import zipfile
 from datetime import datetime, timezone
 
-from rag_workbench.core.object_store import get_bytes, put_bytes, remove_file
+from rag_storage.object_store import get_bytes, put_bytes, remove_file
 from rag_workbench.split_plane.chunking import Chunk, render_jsonl, render_markdown
 
 logger = logging.getLogger(__name__)

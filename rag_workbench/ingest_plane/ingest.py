@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 
 from rag_core.config import settings
 from rag_core.object_keys import chunkset_key, document_key
-from rag_workbench.core.object_store import put_bytes
+from rag_storage.object_store import put_bytes
 from rag_core.usage_store import connection, record_job_step, update_job_item
 from rag_core.shared import staging
 from rag_core.shared.settings import RunSettings, resolve

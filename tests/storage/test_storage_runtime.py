@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench import runtime
+from rag_storage import runtime
 
 
 @pytest.fixture(autouse=True)
@@ -79,8 +79,8 @@ def test_direct_runtime_exposes_all_four_ports(monkeypatch) -> None:
 
 def test_the_ports_are_the_direct_adapters(monkeypatch) -> None:
     monkeypatch.setenv("STORAGE_BACKEND", "direct")
-    from rag_workbench.adapters.direct.objects import DirectObjectAdapter
-    from rag_workbench.adapters.direct.vectors import DirectVectorAdapter
+    from rag_storage.adapters.direct.objects import DirectObjectAdapter
+    from rag_storage.adapters.direct.vectors import DirectVectorAdapter
 
     rt = runtime.runtime()
 
@@ -90,8 +90,8 @@ def test_the_ports_are_the_direct_adapters(monkeypatch) -> None:
 
 def test_the_store_ports_are_the_store_adapters(monkeypatch) -> None:
     monkeypatch.setenv("STORAGE_BACKEND", "store")
-    from rag_workbench.adapters.store.objects import StoreObjectAdapter
-    from rag_workbench.adapters.store.vectors import StoreVectorAdapter
+    from rag_storage.adapters.store.objects import StoreObjectAdapter
+    from rag_storage.adapters.store.vectors import StoreVectorAdapter
 
     rt = runtime.runtime()
 

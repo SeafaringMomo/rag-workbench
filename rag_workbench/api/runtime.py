@@ -12,7 +12,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from rag_workbench import runtime
+from rag_storage import runtime
 from rag_core.config import settings
 from rag_core.usage_store import init_db, list_conversions, update_conversion
 from rag_core.logging_config import configure_logging

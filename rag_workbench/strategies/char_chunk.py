@@ -31,7 +31,7 @@ class CharChunkStrategy:
     def index(self, request: IndexRequest,
               progress: Callable[[str, str], None] | None = None) -> IndexResult:
         from rag_core.model_registry import registry
-        from rag_workbench.core.settings_store import milvus_client
+        from rag_storage.settings_store import milvus_client
         from rag_core import engines
         from rag_workbench.services import embedding
 

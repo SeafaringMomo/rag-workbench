@@ -47,7 +47,7 @@ def test_the_split_service_serves_its_health_probe_without_storage(
     Any construction of a storage runtime in this process would be a defect: the
     whole point is that a split works while every store is down.
     """
-    import rag_workbench.runtime as storage_runtime
+    import rag_storage.runtime as storage_runtime
 
     def boom(*_a, **_k):
         raise AssertionError("the split service must not reach storage")

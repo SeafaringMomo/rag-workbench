@@ -232,8 +232,8 @@ def test_the_target_report_surfaces_a_bucket_not_created_yet(client, monkeypatch
     """A first write creates the bucket, so the report says so instead of failing."""
     from types import SimpleNamespace
 
-    from rag_workbench import runtime as runtime_module
-    from rag_workbench.ports.errors import UpstreamError
+    from rag_storage import runtime as runtime_module
+    from rag_storage.ports.errors import UpstreamError
 
     monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
 
@@ -255,7 +255,7 @@ def test_the_target_report_marks_an_unreachable_backend(client, monkeypatch) -> 
     """A backend that refuses the probe is unavailable, not merely unready."""
     from types import SimpleNamespace
 
-    from rag_workbench import runtime as runtime_module
+    from rag_storage import runtime as runtime_module
 
     monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
 

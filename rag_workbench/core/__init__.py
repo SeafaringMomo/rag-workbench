@@ -1,1 +1,1 @@
-"""Cross-cutting state: configuration facing stores, token ledger, model registry."""
+"""Leftover control-plane helpers; `reconcile.py` is the last module here."""

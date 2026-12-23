@@ -109,7 +109,7 @@ class RecordingVectors:
 
 @pytest.fixture()
 def vectors(monkeypatch) -> RecordingVectors:
-    from rag_workbench import runtime
+    from rag_storage import runtime
 
     recorder = RecordingVectors()
     monkeypatch.setattr(runtime, "runtime",
@@ -166,8 +166,8 @@ def test_insert_chunks_without_provenance_still_writes(vectors) -> None:
 
 def test_carry_over_provenance_matches_reindexed_chunks_by_text(monkeypatch) -> None:
     """Re-indexing keeps the page of an unchanged chunk and blanks a changed one."""
-    from rag_workbench import runtime
-    from rag_workbench.ports.vectors import VectorHit
+    from rag_storage import runtime
+    from rag_storage.ports.vectors import VectorHit
     from rag_workbench.services import documents
 
     class Previous:
@@ -191,7 +191,7 @@ def test_carry_over_provenance_matches_reindexed_chunks_by_text(monkeypatch) -> 
 
 def test_carry_over_provenance_survives_a_read_failure(monkeypatch) -> None:
     """A failed lookup leaves provenance unset rather than failing the reindex."""
-    from rag_workbench import runtime
+    from rag_storage import runtime
     from rag_workbench.services import documents
 
     class Broken:

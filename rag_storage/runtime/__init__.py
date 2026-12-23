@@ -90,8 +90,8 @@ _lock = threading.Lock()
 
 def _store_client():
     """A `/v1` client, with a refreshing token store when the gateway is oauth."""
-    from rag_workbench.adapters.store.client import client_from_settings
-    from rag_workbench.adapters.store.token_store import TokenStore
+    from rag_storage.adapters.store.client import client_from_settings
+    from rag_storage.adapters.store.token_store import TokenStore
     from rag_core.config import settings
 
     if (settings.gateway_auth_mode or "").strip().lower() != "oauth":
@@ -105,7 +105,7 @@ def _refresh_token(settings):
     """Exchange a refresh token at the gateway's `/token` endpoint."""
     import httpx
 
-    from rag_workbench.adapters.store.client import ssl_verify
+    from rag_storage.adapters.store.client import ssl_verify
 
     def refresh(token: str) -> dict:
         response = httpx.post(
@@ -122,13 +122,13 @@ def _refresh_token(settings):
 
 def _build() -> _BoundRuntime:
     from rag_core.config import settings
-    from rag_workbench.adapters.direct import graphs as direct_graphs
-    from rag_workbench.adapters.direct import kv as direct_kv
-    from rag_workbench.adapters.direct import objects as direct_objects
-    from rag_workbench.adapters.direct import vectors as direct_vectors
-    from rag_workbench.adapters.store import graphs as store_graphs
-    from rag_workbench.adapters.store import objects as store_objects
-    from rag_workbench.adapters.store import vectors as store_vectors
+    from rag_storage.adapters.direct import graphs as direct_graphs
+    from rag_storage.adapters.direct import kv as direct_kv
+    from rag_storage.adapters.direct import objects as direct_objects
+    from rag_storage.adapters.direct import vectors as direct_vectors
+    from rag_storage.adapters.store import graphs as store_graphs
+    from rag_storage.adapters.store import objects as store_objects
+    from rag_storage.adapters.store import vectors as store_vectors
 
     object_backend = backend_for("objects")
     vector_backend = backend_for("vectors")

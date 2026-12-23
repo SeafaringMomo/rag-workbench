@@ -7,9 +7,9 @@ import threading
 import httpx
 import pytest
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.token_store import TokenStore
-from rag_workbench.ports.errors import UpstreamError
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.token_store import TokenStore
+from rag_storage.ports.errors import UpstreamError
 
 
 class FakeTokens:
@@ -206,7 +206,7 @@ def test_a_ca_path_becomes_an_ssl_context(tmp_path) -> None:
     """Passing the path straight to httpx is deprecated and warns per client."""
     import ssl
 
-    from rag_workbench.adapters.store.client import ssl_verify
+    from rag_storage.adapters.store.client import ssl_verify
 
     context = ssl_verify(str(_write_ca(tmp_path)))
 
@@ -216,20 +216,20 @@ def test_a_ca_path_becomes_an_ssl_context(tmp_path) -> None:
 
 def test_a_missing_ca_path_fails_loudly() -> None:
     """A typo in RAG_STORE_CA_CERT must not silently fall back to no CA."""
-    from rag_workbench.adapters.store.client import ssl_verify
+    from rag_storage.adapters.store.client import ssl_verify
 
     with pytest.raises(FileNotFoundError):
         ssl_verify("/nonexistent/ca.crt")
 
 
 def test_verify_false_disables_verification() -> None:
-    from rag_workbench.adapters.store.client import ssl_verify
+    from rag_storage.adapters.store.client import ssl_verify
 
     assert ssl_verify(False) is False
 
 
 def test_verify_true_keeps_the_system_store() -> None:
-    from rag_workbench.adapters.store.client import ssl_verify
+    from rag_storage.adapters.store.client import ssl_verify
 
     assert ssl_verify(True) is True
 
@@ -256,7 +256,7 @@ def test_the_token_store_persists_with_0600(tmp_path) -> None:
 
 
 def test_a_first_read_without_a_stored_token_asks_for_a_reconnect(tmp_path) -> None:
-    from rag_workbench.adapters.store.token_store import StoreReconnectNeeded
+    from rag_storage.adapters.store.token_store import StoreReconnectNeeded
 
     store, _ = _store(tmp_path, refresh=lambda old: {})
 
@@ -329,7 +329,7 @@ def test_invalidate_forces_the_next_read_to_refresh(tmp_path) -> None:
 
 
 def test_a_missing_refresh_token_asks_for_a_reconnect(tmp_path) -> None:
-    from rag_workbench.adapters.store.token_store import StoreReconnectNeeded
+    from rag_storage.adapters.store.token_store import StoreReconnectNeeded
 
     store, _ = _store(tmp_path, refresh=lambda old: {}, seed={})
 

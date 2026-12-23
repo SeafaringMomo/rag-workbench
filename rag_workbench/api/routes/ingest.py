@@ -75,8 +75,8 @@ async def targets():
         # A probe through the port, which is the same path a write takes. A
         # missing bucket is a first-write fact, not an outage: the write
         # establishes it, so the page says so rather than disabling the target.
-        from rag_workbench.ports.errors import UpstreamError
-        from rag_workbench.runtime import runtime
+        from rag_storage.ports.errors import UpstreamError
+        from rag_storage.runtime import runtime
         try:
             runtime().objects().list(engines.lightrag_bucket(), limit=1)
         except UpstreamError as exc:
@@ -201,5 +201,5 @@ async def delete_document(doc_id: str):
 
 
 def _milvus_client():
-    from rag_workbench.core.settings_store import milvus_client
+    from rag_storage.settings_store import milvus_client
     return milvus_client()

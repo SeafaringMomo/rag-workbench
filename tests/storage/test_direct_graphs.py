@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.adapters.direct.graphs import DirectGraphAdapter, canonical_pair
-from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode
+from rag_storage.adapters.direct.graphs import DirectGraphAdapter, canonical_pair
+from rag_storage.ports.errors import ValidationError
+from rag_storage.ports.graphs import GraphEdge, GraphNode
 
 
 class FakeResult:
@@ -186,7 +186,7 @@ def test_an_empty_entity_id_is_rejected(adapter) -> None:
 
 
 def test_direction_reports_the_side_the_edge_was_written_from() -> None:
-    from rag_workbench.adapters.direct.graphs import _direction
+    from rag_storage.adapters.direct.graphs import _direction
 
     assert _direction({"source": "A", "target": "B"}, "A") == "out"
     assert _direction({"source": "A", "target": "B"}, "B") == "in"

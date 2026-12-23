@@ -13,7 +13,7 @@ from rag_core import runtime_settings
 from rag_core.shared.settings import RunSettings, resolve
 from rag_workbench.services.embedding import content_hash, delete_document_vectors, ensure_collection, insert_chunks, split_text
 from rag_core.object_keys import document_key
-from rag_workbench.core.object_store import put_file, remove_file
+from rag_storage.object_store import put_file, remove_file
 from rag_core.usage_store import connection, update_ingest_task
 
 logger = logging.getLogger(__name__)
@@ -105,19 +105,19 @@ def save_conversion_artifacts(doc_id: str, filename: str, document: dict) -> tup
 
 
 def put_file_bytes(payload: bytes, object_name: str, content_type: str) -> str:
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     return object_store.put_bytes(payload, object_name, content_type)
 
 
 def load_conversion_json(conversion: dict) -> dict:
     """Read a stored unified document JSON back from object storage."""
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     return json.loads(object_store.get_bytes(conversion["json_key"]).decode("utf-8"))
 
 
 def build_conversion_zip(conversions: list[dict]) -> bytes:
     """Bundle stored Markdown/JSON (and extracted images) into one ZIP."""
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     buffer = io.BytesIO()
     used_names: set[str] = set()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -492,7 +492,7 @@ def ingest_document(*, doc_id: str, filename: str, path: str | None, raw: bytes 
         raise ValueError(f"Configured dimension {settings.embedding_dimension} differs from embedding output {dim}")
     step("embedding", "completed", f"已生成 {len(vectors)} 个向量，维度 {dim}")
 
-    from rag_workbench.core.settings_store import milvus_client
+    from rag_storage.settings_store import milvus_client
     client = milvus_client()
     step("collection", "processing", f"正在检查 collection：{target_collection}")
     index_created = ensure_collection(client, dim, target_collection)
@@ -659,7 +659,7 @@ def _carry_over_provenance(doc_id: str, collection_name: str,
     `None` when nothing can be recovered, which leaves provenance unset.
     """
     try:
-        from rag_workbench.runtime import runtime
+        from rag_storage.runtime import runtime
         previous = [hit for hit in
                     runtime().vectors().document_chunks(collection_name, doc_id)]
     except Exception as exc:
@@ -688,7 +688,7 @@ def reindex_document(doc_id: str, chunk_size: int, chunk_overlap: int) -> dict:
     engine = engines.document_engine(row)
     bucket = row["bucket"] or engines.minio_bucket(engine)
     # 原件下载到临时文件后重新解析，保证原始文件始终作为事实来源。
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     os.makedirs(settings.upload_dir, exist_ok=True)
     temp_path = os.path.join(settings.upload_dir, f"reindex-{doc_id}-{os.path.basename(row['name'])}")
     try:

@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.ports import validate
-from rag_workbench.ports.errors import ValidationError
+from rag_storage.ports import validate
+from rag_storage.ports.errors import ValidationError
 
 
 # --------------------------------------------------------------- collection

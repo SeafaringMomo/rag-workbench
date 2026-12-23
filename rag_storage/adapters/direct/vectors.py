@@ -14,10 +14,10 @@ import logging
 import time
 from typing import Callable
 
-from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.validate import (validate_collection, validate_dimension,
+from rag_storage.ports.errors import ValidationError
+from rag_storage.ports.validate import (validate_collection, validate_dimension,
                                           validate_document_id, validate_top_k)
-from rag_workbench.ports.vectors import VectorHit, VectorRow
+from rag_storage.ports.vectors import VectorHit, VectorRow
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ class DirectVectorAdapter:
     def _audit(self, operation: str, target: str, bytes_in: int,
                started: float, error: Exception | None = None) -> None:
         """One row per operation; the port is where a caller cannot forget it."""
-        from rag_workbench.audit.storage_ops import record_storage_op
+        from rag_storage.audit.storage_ops import record_storage_op
 
         record_storage_op(
             backend="direct", operation=operation, target=target,
@@ -245,7 +245,7 @@ def _filter_by_radius(hits: list[VectorHit], radius: float | None) -> list[Vecto
 def vectors(collection_default: str = "") -> DirectVectorAdapter:
     """The adapter wired to the configured Milvus endpoint."""
     from rag_core.config import settings
-    from rag_workbench.core.settings_store import milvus_client
+    from rag_storage.settings_store import milvus_client
 
     return DirectVectorAdapter(
         collection_default=collection_default or settings.collection,

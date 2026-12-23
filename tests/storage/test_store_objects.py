@@ -8,10 +8,10 @@ from urllib.parse import quote
 import httpx
 import pytest
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.objects import StoreObjectAdapter
-from rag_workbench.ports.errors import UpstreamError, ValidationError
-from rag_workbench.ports.objects import ObjectRef
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.objects import StoreObjectAdapter
+from rag_storage.ports.errors import UpstreamError, ValidationError
+from rag_storage.ports.objects import ObjectRef
 
 
 @pytest.fixture()

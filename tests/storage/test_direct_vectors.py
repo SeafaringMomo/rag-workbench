@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.adapters.direct.vectors import ROW_FIELDS, DirectVectorAdapter
-from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.vectors import VectorHit, VectorRow
+from rag_storage.adapters.direct.vectors import ROW_FIELDS, DirectVectorAdapter
+from rag_storage.ports.errors import ValidationError
+from rag_storage.ports.vectors import VectorHit, VectorRow
 
 
 class FakeMilvus:

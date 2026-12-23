@@ -19,11 +19,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from rag_workbench.adapters.direct.objects import DirectObjectAdapter
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.objects import StoreObjectAdapter
+from rag_storage.adapters.direct.objects import DirectObjectAdapter
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.objects import StoreObjectAdapter
 from rag_workbench.ingest_plane import ingest
-from rag_workbench.ports.objects import ObjectRef
+from rag_storage.ports.objects import ObjectRef
 
 
 # ---------------------------------------------------------------- backends

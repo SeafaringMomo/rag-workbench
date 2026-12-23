@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.audit import storage_ops
+from rag_storage.audit import storage_ops
 from rag_core import usage_store
 
 
@@ -70,8 +70,8 @@ def test_the_newest_row_comes_first(ledger) -> None:
 
 # ---------------------------------------------- the adapters write the rows
 def test_a_direct_vector_write_is_audited(ledger) -> None:
-    from rag_workbench.adapters.direct.vectors import DirectVectorAdapter
-    from rag_workbench.ports.vectors import VectorRow
+    from rag_storage.adapters.direct.vectors import DirectVectorAdapter
+    from rag_storage.ports.vectors import VectorRow
 
     class FakeMilvus:
         def has_collection(self, name): return True
@@ -91,8 +91,8 @@ def test_a_direct_vector_write_is_audited(ledger) -> None:
 
 
 def test_a_failed_write_is_audited_with_an_error(ledger) -> None:
-    from rag_workbench.adapters.direct.vectors import DirectVectorAdapter
-    from rag_workbench.ports.vectors import VectorRow
+    from rag_storage.adapters.direct.vectors import DirectVectorAdapter
+    from rag_storage.ports.vectors import VectorRow
 
     class BrokenMilvus:
         def has_collection(self, name): return True
@@ -113,8 +113,8 @@ def test_a_failed_write_is_audited_with_an_error(ledger) -> None:
 
 
 def test_a_direct_object_write_is_audited(ledger) -> None:
-    from rag_workbench.adapters.direct.objects import DirectObjectAdapter
-    from rag_workbench.ports.objects import ObjectRef
+    from rag_storage.adapters.direct.objects import DirectObjectAdapter
+    from rag_storage.ports.objects import ObjectRef
 
     class FakeMinio:
         def bucket_exists(self, name): return True

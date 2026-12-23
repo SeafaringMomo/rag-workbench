@@ -22,7 +22,7 @@ def retrieve(query: str, top_k: int = 5, embedding_model: str | None = None,
             f"{', '.join(sorted(stored))}; selected model is {selected_embedding_model}. "
             "Rebuild the knowledge base with the selected model or choose the model used to index it."
         )
-    from rag_workbench.runtime import runtime
+    from rag_storage.runtime import runtime
     hits = runtime().vectors().search(collection_name, vectors[0], top_k=top_k)
     return [{
         "id": hit.chunk_id,

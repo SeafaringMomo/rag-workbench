@@ -5,20 +5,20 @@ The call signatures predate the port layer and are positional
 wrappers over `ObjectPort`. New code calls the port directly.
 
 There is one backend decision in the codebase and it lives in
-`rag_workbench.runtime`; this module no longer makes it.
+`rag_storage.runtime`; this module no longer makes it.
 """
 from __future__ import annotations
 
 import logging
 
 from rag_core.config import settings
-from rag_workbench.ports.objects import ObjectRef
+from rag_storage.ports.objects import ObjectRef
 
 logger = logging.getLogger(__name__)
 
 
 def _objects():
-    from rag_workbench.runtime import runtime
+    from rag_storage.runtime import runtime
     return runtime().objects()
 
 
@@ -57,10 +57,10 @@ def remove_file(object_name: str, bucket: str | None = None) -> None:
 
 def client():
     """Only meaningful on the direct backend; kept for the notebook scripts."""
-    from rag_workbench.runtime import backend_for
+    from rag_storage.runtime import backend_for
     if backend_for("objects") != "direct":
         raise RuntimeError(
             "object_store.client() is only available when the object port is "
             "bound to the direct backend; use the port methods instead")
-    from rag_workbench.core.settings_store import minio_client
+    from rag_storage.settings_store import minio_client
     return minio_client()

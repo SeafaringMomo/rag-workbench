@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import logging
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.ports.errors import UpstreamError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.ports.errors import UpstreamError
+from rag_storage.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
 
 logger = logging.getLogger(__name__)
 

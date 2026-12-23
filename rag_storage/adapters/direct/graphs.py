@@ -14,8 +14,8 @@ import asyncio
 import logging
 from typing import Callable
 
-from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
+from rag_storage.ports.errors import ValidationError
+from rag_storage.ports.graphs import GraphEdge, GraphNode, GraphSearchResult
 
 logger = logging.getLogger(__name__)
 

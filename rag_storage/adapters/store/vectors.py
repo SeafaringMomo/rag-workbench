@@ -13,12 +13,12 @@ from __future__ import annotations
 import base64
 import logging
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.audit.storage_ops import record_storage_op
-from rag_workbench.ports.errors import UpstreamError
-from rag_workbench.ports.validate import (validate_collection, validate_dimension,
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.audit.storage_ops import record_storage_op
+from rag_storage.ports.errors import UpstreamError
+from rag_storage.ports.validate import (validate_collection, validate_dimension,
                                           validate_document_id, validate_top_k)
-from rag_workbench.ports.vectors import VectorHit, VectorRow
+from rag_storage.ports.vectors import VectorHit, VectorRow
 
 logger = logging.getLogger(__name__)
 

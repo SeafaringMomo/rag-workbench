@@ -26,7 +26,7 @@ from rag_core.usage_store import (
     get_conversion,
     update_conversion,
 )
-from rag_workbench.core.object_store import ensure_bucket
+from rag_storage.object_store import ensure_bucket
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def retry_conversion(conversion_id: str, *, already_claimed: bool = False) -> di
                                                     message="重新解析中"):
         raise ValueError("Conversion is already running")
     key = conversion.get("object_key") or original_object_key(conversion_id, conversion["filename"])
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     os.makedirs(settings.upload_dir, exist_ok=True)
     suffix = os.path.splitext(conversion["filename"])[1]
     temp_path = os.path.join(settings.upload_dir, f"retry-{conversion_id}{suffix}")
@@ -151,7 +151,7 @@ def mirror_conversion_artifacts(conversion: dict, bucket: str) -> None:
     Copies keep the original keys, so the document row's `object_key` remains
     valid in the new bucket.
     """
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     if bucket == settings.minio_bucket:
         return
     keys = [key for key in (conversion.get("object_key"), conversion.get("json_key"),
@@ -224,7 +224,7 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
                 logger.warning("Old conversion vectors not removed doc_id=%s error=%s", old_id, exc)
             old_key = old["object_key"] or ""
             if old_key and old_key != object_key:
-                from rag_workbench.core.object_store import remove_file
+                from rag_storage.object_store import remove_file
                 try:
                     remove_file(old_key, old["bucket"] or engines.minio_bucket(
                         engines.document_engine(old)))
@@ -278,7 +278,7 @@ def delete_conversion(conversion_id: str) -> None:
     conversion = get_conversion(conversion_id)
     if not conversion:
         raise KeyError(conversion_id)
-    from rag_workbench.core import object_store
+    from rag_storage import object_store
     buckets = [settings.minio_bucket, engines.lightrag_bucket()]
     for key in (conversion.get("object_key"), conversion.get("json_key"),
                 conversion.get("md_key")):

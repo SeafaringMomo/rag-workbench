@@ -54,7 +54,7 @@ def native_stubs(monkeypatch):
     import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: calls["embed"].append(texts) or [[0.1, 0.2] for _ in texts])
-    import rag_workbench.core.settings_store as store_module
+    import rag_storage.settings_store as store_module
     monkeypatch.setattr(store_module, "milvus_client",
                         lambda: SimpleNamespace(load_collection=lambda *a, **k: None))
     return calls
@@ -333,8 +333,8 @@ def test_lightrag_chunker_override_is_restored_after_a_failure() -> None:
 # ------------------------------------------------------------- object store
 def test_object_facade_forwards_the_bucket(monkeypatch) -> None:
     """The bucket argument must reach the port, not be dropped on the floor."""
-    import rag_workbench.core.object_store as facade
-    from rag_workbench import runtime
+    import rag_storage.object_store as facade
+    from rag_storage import runtime
 
     seen: dict[str, object] = {}
 
@@ -364,8 +364,8 @@ def test_object_facade_forwards_the_bucket(monkeypatch) -> None:
 
 def test_the_object_facade_defaults_to_the_configured_bucket(monkeypatch) -> None:
     """A caller that omits the bucket writes to MINIO_BUCKET, not nowhere."""
-    import rag_workbench.core.object_store as facade
-    from rag_workbench import runtime
+    import rag_storage.object_store as facade
+    from rag_storage import runtime
     from rag_core.config import settings
 
     seen: dict[str, object] = {}

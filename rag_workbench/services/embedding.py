@@ -66,8 +66,8 @@ def insert_chunks(doc_id: str, doc_name: str, chunks: list[str], replace: bool =
     if settings.embedding_dimension and settings.embedding_dimension != dim:
         raise ValueError(f"Configured dimension {settings.embedding_dimension} differs from model dimension {dim}")
     document_title = title or _first_section(chunks, provenance) or doc_name
-    from rag_workbench.ports.vectors import VectorRow
-    from rag_workbench.runtime import runtime
+    from rag_storage.ports.vectors import VectorRow
+    from rag_storage.runtime import runtime
 
     rows = []
     for index, (chunk, vector) in enumerate(zip(chunks, vectors)):
@@ -95,6 +95,6 @@ def _first_section(chunks: list[str], provenance: list[dict] | None) -> str:
 
 def delete_document_vectors(doc_id: str, collection_name: str | None = None) -> None:
     collection_name = collection_name or settings.collection
-    from rag_workbench.runtime import runtime
+    from rag_storage.runtime import runtime
     runtime().vectors().delete_document(collection_name, doc_id)
     logger.info("Vectors deleted collection=%s doc_id=%s", collection_name, doc_id)

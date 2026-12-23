@@ -16,11 +16,11 @@ import base64
 import logging
 from urllib.parse import quote
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.audit.storage_ops import record_storage_op
-from rag_workbench.ports.errors import UpstreamError
-from rag_workbench.ports.objects import ObjectInfo, ObjectRef, ObjectStat
-from rag_workbench.ports.validate import validate_object_key
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.audit.storage_ops import record_storage_op
+from rag_storage.ports.errors import UpstreamError
+from rag_storage.ports.objects import ObjectInfo, ObjectRef, ObjectStat
+from rag_storage.ports.validate import validate_object_key
 
 logger = logging.getLogger(__name__)
 

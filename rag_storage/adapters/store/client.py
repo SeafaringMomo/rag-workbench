@@ -20,8 +20,8 @@ from typing import Callable
 
 import httpx
 
-from rag_workbench.adapters.store.token_store import StoreReconnectNeeded
-from rag_workbench.ports.errors import UpstreamError
+from rag_storage.adapters.store.token_store import StoreReconnectNeeded
+from rag_storage.ports.errors import UpstreamError
 
 logger = logging.getLogger(__name__)
 

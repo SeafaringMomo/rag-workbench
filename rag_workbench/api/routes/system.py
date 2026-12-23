@@ -75,21 +75,21 @@ async def save_model_selection(selection: ModelSelection):
 @router.get("/api/storage")
 async def storage_settings():
     """Current MinIO/Milvus endpoints (runtime overrides + .env defaults)."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     return {**storage.current(), "version": runtime.APP_VERSION}
 
 
 @router.put("/api/storage")
 async def save_storage_settings(req: StorageSettings):
     """Persist new endpoints to app_settings; .env itself is never modified."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     return storage.save(req.milvus_host, req.milvus_port, req.minio_host, req.minio_port)
 
 
 @router.post("/api/storage/probe")
 async def probe_storage():
     """Connect to both services and create the bucket/database when missing."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     try:
         return await asyncio.wait_for(asyncio.to_thread(storage.probe), timeout=25)
     except asyncio.TimeoutError:
@@ -99,7 +99,7 @@ async def probe_storage():
 @router.post("/api/storage/reset")
 async def reset_storage_settings():
     """Drop runtime overrides so the .env endpoints are used again."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     from rag_core.usage_store import delete_settings
     delete_settings([storage.MILVUS_HOST_KEY, storage.MILVUS_PORT_KEY,
                      storage.MINIO_HOST_KEY, storage.MINIO_PORT_KEY])
@@ -137,7 +137,7 @@ async def _health(*, use_cache: bool) -> dict:
 async def service_health():
     services = []
     try:
-        from rag_workbench.core import settings_store as storage
+        from rag_storage import settings_store as storage
         result = await asyncio.wait_for(asyncio.to_thread(storage.probe), timeout=25)
         services.extend([
             {"name": "Milvus", "status": "connected" if result["milvus"]["status"] == "connected" else "error",

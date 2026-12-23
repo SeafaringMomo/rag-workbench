@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 
-from rag_workbench.ports.errors import ValidationError
+from rag_storage.ports.errors import ValidationError
 
 # rag-store's per-segment ceiling, counted in UTF-8 bytes (MinIO's own limit).
 SEGMENT_MAX_BYTES = 255

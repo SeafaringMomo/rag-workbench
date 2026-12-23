@@ -12,11 +12,11 @@ import json
 import httpx
 import pytest
 
-from rag_workbench.adapters.direct.vectors import DirectVectorAdapter
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.vectors import StoreVectorAdapter
-from rag_workbench.ports.errors import ValidationError
-from rag_workbench.ports.vectors import VectorRow
+from rag_storage.adapters.direct.vectors import DirectVectorAdapter
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.vectors import StoreVectorAdapter
+from rag_storage.ports.errors import ValidationError
+from rag_storage.ports.vectors import VectorRow
 
 ROWS = [VectorRow(content="甲", vector=[0.1] * 8, page=0, section="一",
                   title="t", url="minio://b/k", doc_name="a.md",

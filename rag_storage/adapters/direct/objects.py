@@ -17,9 +17,9 @@ import logging
 import time
 from typing import Callable
 
-from rag_workbench.ports.errors import NotSupported
-from rag_workbench.ports.objects import ObjectInfo, ObjectRef, ObjectStat
-from rag_workbench.ports.validate import validate_object_key
+from rag_storage.ports.errors import NotSupported
+from rag_storage.ports.objects import ObjectInfo, ObjectRef, ObjectStat
+from rag_storage.ports.validate import validate_object_key
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class DirectObjectAdapter:
 
     def _audit(self, operation: str, target: str, bytes_in: int,
                started: float, error: Exception | None = None) -> None:
-        from rag_workbench.audit.storage_ops import record_storage_op
+        from rag_storage.audit.storage_ops import record_storage_op
 
         record_storage_op(
             backend="direct", operation=operation, target=target,
@@ -150,7 +150,7 @@ def _file_size(path: str) -> int:
 def objects(bucket_default: str = "") -> DirectObjectAdapter:
     """The adapter wired to the configured MinIO endpoint."""
     from rag_core.config import settings
-    from rag_workbench.core.settings_store import minio_client
+    from rag_storage.settings_store import minio_client
 
     return DirectObjectAdapter(bucket_default=bucket_default or settings.minio_bucket,
                                client_factory=minio_client)

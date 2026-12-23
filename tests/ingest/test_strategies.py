@@ -85,7 +85,7 @@ def test_the_native_strategy_builds_a_real_object_key(monkeypatch) -> None:
     monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
     monkeypatch.setattr(embedding, "insert_chunks",
                         lambda *a, **k: captured.update(k) or 1)
-    import rag_workbench.core.settings_store as store
+    import rag_storage.settings_store as store
     monkeypatch.setattr(store, "milvus_client", lambda: Client())
     import rag_core.model_registry as models
     monkeypatch.setattr(models.registry, "embed", lambda texts, model=None: [[0.1]] * len(texts))

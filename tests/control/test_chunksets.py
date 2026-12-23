@@ -215,7 +215,7 @@ def test_materialize_indexes_the_stored_slices(monkeypatch, fake_store, fake_set
     import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
-    import rag_workbench.core.settings_store as store_module
+    import rag_storage.settings_store as store_module
     monkeypatch.setattr(store_module, "milvus_client",
                         lambda: SimpleNamespace(load_collection=lambda *a, **k: None))
 
@@ -242,7 +242,7 @@ def test_materialize_does_not_reparse_the_original(monkeypatch, fake_store, fake
     import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
-    import rag_workbench.core.settings_store as store_module
+    import rag_storage.settings_store as store_module
     monkeypatch.setattr(store_module, "milvus_client",
                         lambda: SimpleNamespace(load_collection=lambda *a, **k: None))
 
@@ -411,7 +411,7 @@ def test_materialize_writes_to_the_documents_collection(monkeypatch, fake_store,
     import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
-    import rag_workbench.core.settings_store as store_module
+    import rag_storage.settings_store as store_module
     monkeypatch.setattr(store_module, "milvus_client",
                         lambda: SimpleNamespace(load_collection=lambda *a, **k: None))
 
