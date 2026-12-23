@@ -110,3 +110,10 @@ def test_the_shared_layer_imports_neither_plane_nor_an_adapter() -> None:
             or m.startswith("rag_workbench.strategies")]
 
     assert hits == []
+
+
+# ---------------------------------------------------------------- workspace packages
+def test_every_package_is_importable() -> None:
+    import rag_core, rag_ingest, rag_split, rag_storage  # noqa: F401
+    assert rag_split.APP_NAME == "rag-split"
+    assert rag_ingest.APP_NAME == "rag-ingest"

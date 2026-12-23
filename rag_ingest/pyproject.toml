@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rag-ingest"
+version = "0.1.0"
+description = "The ingest service: staged chunk set to index and answers."
+requires-python = ">=3.12"
+dependencies = [
+    "rag-core",
+    "rag-storage",
+    "fastapi",
+    "uvicorn[standard]",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rag_ingest"]

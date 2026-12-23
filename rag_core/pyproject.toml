@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rag-core"
+version = "0.1.0"
+description = "Shared contracts for the rag-workbench packages."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "python-dotenv",
+    "httpx",
+    "openai",
+    "pymilvus",
+    "minio",
+    "mcp",
+    "neo4j",
+    "markitdown",
+    "openpyxl",
+    "xlrd",
+    "pymupdf",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rag_core"]

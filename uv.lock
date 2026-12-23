@@ -19,6 +19,15 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[manifest]
+members = [
+    "rag-core",
+    "rag-ingest",
+    "rag-split",
+    "rag-storage",
+    "rag-workbench",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.7"
@@ -1702,6 +1711,102 @@ wheels = [
 ]
 
 [[package]]
+name = "rag-core"
+version = "0.1.0"
+source = { editable = "rag_core" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "markitdown" },
+    { name = "mcp" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "openai" },
+    { name = "openpyxl" },
+    { name = "pymilvus" },
+    { name = "pymupdf" },
+    { name = "python-dotenv" },
+    { name = "xlrd" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "markitdown" },
+    { name = "mcp" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "openai" },
+    { name = "openpyxl" },
+    { name = "pymilvus" },
+    { name = "pymupdf" },
+    { name = "python-dotenv" },
+    { name = "xlrd" },
+]
+
+[[package]]
+name = "rag-ingest"
+version = "0.1.0"
+source = { editable = "rag_ingest" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rag-core" },
+    { name = "rag-storage" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi" },
+    { name = "rag-core", editable = "rag_core" },
+    { name = "rag-storage", editable = "rag_storage" },
+    { name = "uvicorn", extras = ["standard"] },
+]
+
+[[package]]
+name = "rag-split"
+version = "0.1.0"
+source = { editable = "rag_split" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "python-multipart" },
+    { name = "rag-core" },
+    { name = "rag-storage" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi" },
+    { name = "python-multipart" },
+    { name = "rag-core", editable = "rag_core" },
+    { name = "rag-storage", editable = "rag_storage" },
+    { name = "uvicorn", extras = ["standard"] },
+]
+
+[[package]]
+name = "rag-storage"
+version = "0.1.0"
+source = { editable = "rag_storage" }
+dependencies = [
+    { name = "mcp" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "pymilvus" },
+    { name = "rag-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mcp" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "pymilvus" },
+    { name = "rag-core", editable = "rag_core" },
+]
+
+[[package]]
 name = "rag-workbench"
 version = "0.2.0"
 source = { editable = "." }
@@ -1718,6 +1823,8 @@ dependencies = [
     { name = "pymupdf" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
+    { name = "rag-core" },
+    { name = "rag-storage" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "xlrd" },
 ]
@@ -1744,6 +1851,8 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
     { name = "python-dotenv", specifier = ">=1,<2" },
     { name = "python-multipart", specifier = ">=0.0.9,<1" },
+    { name = "rag-core", editable = "rag_core" },
+    { name = "rag-storage", editable = "rag_storage" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30,<1" },
     { name = "xlrd", specifier = ">=2.0" },
 ]

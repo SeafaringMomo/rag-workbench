@@ -30,6 +30,11 @@ dependencies = [
     # ingest profile writes the graph (`full` / `graph`). It is not pulled in by
     # LightRAG itself, so the workbench declares it.
     "neo4j>=5,<7",
+    # Workspace members. The control plane shares the run/chunk contracts
+    # (`rag-core`) and speaks the storage ports (`rag-storage`); it never
+    # imports the two planes, which it reaches only over HTTP.
+    "rag-core",
+    "rag-storage",
 ]
 
 [project.optional-dependencies]
@@ -55,8 +60,15 @@ packages = ["rag_workbench"]
 
 [project.scripts]
 rag-workbench = "rag_workbench.api.app:main"
-rag-split = "rag_workbench.apps.split_app:main"
-rag-ingest = "rag_workbench.apps.ingest_app:main"
+rag-split = "rag_split.app:main"
+rag-ingest = "rag_ingest.app:main"
+
+[tool.uv.workspace]
+members = ["rag_core", "rag_storage", "rag_split", "rag_ingest"]
+
+[tool.uv.sources]
+rag-core = { workspace = true }
+rag-storage = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

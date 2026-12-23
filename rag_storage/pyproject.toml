@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rag-storage"
+version = "0.1.0"
+description = "Storage ports and adapters for the rag-workbench packages."
+requires-python = ">=3.12"
+dependencies = [
+    "rag-core",
+    "pymilvus",
+    "minio",
+    "neo4j",
+    "mcp",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rag_storage"]
