@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_workbench.audit import storage_ops
-from rag_workbench.core import usage_store
+from rag_core import usage_store
 
 
 @pytest.fixture()

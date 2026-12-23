@@ -4,7 +4,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from rag_workbench.proxy.client import ServiceClient, ServiceError
+from rag_core.proxy.client import ServiceClient, ServiceError
 
 
 def make(handler, *, name: str = "rag-split") -> ServiceClient:
@@ -106,7 +106,7 @@ def test_a_whole_timeout_is_honoured_including_connect() -> None:
     """
     import httpx
 
-    from rag_workbench.proxy.client import ServiceClient
+    from rag_core.proxy.client import ServiceClient
 
     client = ServiceClient(base_url="http://127.0.0.1:1", name="probe")
     client.timeout = httpx.Timeout(3.0)
@@ -126,7 +126,7 @@ def test_a_whole_timeout_can_be_passed_to_the_constructor() -> None:
     """
     import httpx
 
-    from rag_workbench.proxy.client import ServiceClient
+    from rag_core.proxy.client import ServiceClient
 
     client = ServiceClient(base_url="http://127.0.0.1:1",
                            timeout=httpx.Timeout(2.0), name="probe")
@@ -146,7 +146,7 @@ def test_a_timeout_raises_service_error_even_with_a_whole_timeout() -> None:
     """
     import httpx
 
-    from rag_workbench.proxy.client import ServiceClient, ServiceError
+    from rag_core.proxy.client import ServiceClient, ServiceError
 
     client = ServiceClient(base_url="http://127.0.0.1:1",
                            timeout=httpx.Timeout(0.01), name="probe")

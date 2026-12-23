@@ -14,6 +14,6 @@ from __future__ import annotations
 
 from rag_workbench.split_plane import (ai_chunking, chunking, chunksets, qa,
                                        split)
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 __all__ = ["ai_chunking", "chunking", "chunksets", "qa", "split", "staging"]

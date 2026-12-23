@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 from rag_workbench.services import lightrag_engine
 
 

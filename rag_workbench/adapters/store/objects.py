@@ -161,7 +161,7 @@ class StoreObjectAdapter:
 
 
 def objects(client: StoreClient, bucket_default: str = "") -> StoreObjectAdapter:
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     return StoreObjectAdapter(client=client,
                               bucket_default=bucket_default or settings.minio_bucket)

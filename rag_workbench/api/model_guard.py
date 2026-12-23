@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 
 
 def validate_model_selection(chat_model: str, embedding_model: str) -> None:

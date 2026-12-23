@@ -35,9 +35,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from rag_workbench.config import settings
-from rag_workbench.paths import DATA_DIR, LOGS_DIR, PROJECT_ROOT
-from rag_workbench.proxy.client import ServiceClient, ServiceError
+from rag_core.config import settings
+from rag_core.paths import DATA_DIR, LOGS_DIR, PROJECT_ROOT
+from rag_core.proxy.client import ServiceClient, ServiceError
 
 logger = logging.getLogger(__name__)
 

@@ -1,14 +1,14 @@
 """Layout smoke tests: packages import and paths do not depend on the cwd."""
 from __future__ import annotations
 
-from rag_workbench import paths
-from rag_workbench.config import settings
+from rag_core import paths
+from rag_core.config import settings
 
 
 def test_packages_import() -> None:
     import rag_workbench.api.app as api
-    import rag_workbench.core.usage_store  # noqa: F401
-    import rag_workbench.parsing.document_parser  # noqa: F401
+    import rag_core.usage_store  # noqa: F401
+    import rag_core.parsing.document_parser  # noqa: F401
     import rag_workbench.runtime  # noqa: F401 - the storage selection point
     import rag_workbench.services.documents  # noqa: F401
 
@@ -33,13 +33,14 @@ def test_default_runtime_paths_live_under_project_root() -> None:
 import pathlib
 import re
 
-_ROOT = pathlib.Path(__file__).resolve().parents[2] / "rag_workbench"
+_REPO = pathlib.Path(__file__).resolve().parents[2]
+_ROOT = _REPO / "rag_workbench"
 
 
-def _imports(package: str) -> list[tuple[pathlib.Path, str]]:
+def _imports(package: str, *, root: pathlib.Path | None = None) -> list[tuple[pathlib.Path, str]]:
     """Every `rag_workbench...` module string named in a package's files."""
     found = []
-    for path in (_ROOT / package).rglob("*.py"):
+    for path in ((root or _ROOT) / package).rglob("*.py"):
         text = path.read_text()
         for match in re.finditer(r"rag_workbench(?:\.\w+)+", text):
             found.append((path, match.group(0)))
@@ -103,7 +104,9 @@ def test_the_strategies_layer_imports_neither_plane() -> None:
 
 
 def test_the_shared_layer_imports_neither_plane_nor_an_adapter() -> None:
-    hits = [f"{p}: {m}" for p, m in _imports("shared")
+    # The shared contract layer lives in `rag_core`; it may name neither plane,
+    # an adapter nor a strategy.
+    hits = [f"{p}: {m}" for p, m in _imports("shared", root=_REPO / "rag_core")
             if m.startswith("rag_workbench.split_plane")
             or m.startswith("rag_workbench.ingest_plane")
             or ".adapters." in m

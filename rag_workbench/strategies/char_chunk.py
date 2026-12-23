@@ -15,8 +15,8 @@ import logging
 import os
 from typing import Callable
 
-from rag_workbench.config import settings
-from rag_workbench.core.object_keys import document_key
+from rag_core.config import settings
+from rag_core.object_keys import document_key
 from rag_workbench.strategies.base import IndexRequest, IndexResult
 
 logger = logging.getLogger(__name__)
@@ -30,9 +30,10 @@ class CharChunkStrategy:
 
     def index(self, request: IndexRequest,
               progress: Callable[[str, str], None] | None = None) -> IndexResult:
-        from rag_workbench.core.model_registry import registry
+        from rag_core.model_registry import registry
         from rag_workbench.core.settings_store import milvus_client
-        from rag_workbench.services import embedding, engines
+        from rag_core import engines
+        from rag_workbench.services import embedding
 
         def step(key: str, message: str) -> None:
             if progress:

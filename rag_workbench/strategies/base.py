@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, runtime_checkable
 
-from rag_workbench.shared.settings import RunSettings
+from rag_core.shared.settings import RunSettings
 
 
 @dataclass(frozen=True)

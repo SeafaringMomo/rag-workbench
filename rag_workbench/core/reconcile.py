@@ -15,9 +15,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import connection
-from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_core.config import settings
+from rag_core.usage_store import connection
+from rag_core.proxy.client import ServiceError, ingest_client, split_client
 
 logger = logging.getLogger(__name__)
 

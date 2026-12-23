@@ -1,9 +1,9 @@
 """RAG retrieval and answer generation."""
 from __future__ import annotations
 
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
-from rag_workbench.core.usage_store import connection
+from rag_core.config import settings
+from rag_core.model_registry import registry
+from rag_core.usage_store import connection
 
 
 def retrieve(query: str, top_k: int = 5, embedding_model: str | None = None,

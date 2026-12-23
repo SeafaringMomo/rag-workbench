@@ -312,5 +312,5 @@ MinerU 批量转换，产出统一 JSON（`schema: rag.document`）与 Markdown�
 | 入库后问答检索不到 | 该文档的 profile 可能为 `graph` 或 `archive`，二者不可向量检索 |
 | 图谱为空 | 入库时未勾选 Neo4j，或实体抽取失败；检查任务步骤 |
 | 更换 embedding 模型后查询报错 | 索引与模型不匹配；需重建索引 |
-| 首次切分长时间无响应 | tiktoken 词表缺失，正在尝试联网下载；见 `rag_workbench/vendor/tiktoken/README.md` |
+| 首次切分长时间无响应 | tiktoken 词表缺失，正在尝试联网下载；见 `rag_core/vendor/tiktoken/README.md` |
 | 整体迁移后启动失败 | `.venv` 含绝对路径；以 `uv venv --relocatable` 重建 |

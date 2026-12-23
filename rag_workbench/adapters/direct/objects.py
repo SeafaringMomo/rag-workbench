@@ -149,7 +149,7 @@ def _file_size(path: str) -> int:
 
 def objects(bucket_default: str = "") -> DirectObjectAdapter:
     """The adapter wired to the configured MinIO endpoint."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
     from rag_workbench.core.settings_store import minio_client
 
     return DirectObjectAdapter(bucket_default=bucket_default or settings.minio_bucket,

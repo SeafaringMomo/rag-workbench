@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.api.model_guard import validate_model_selection
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
-from rag_workbench.core.usage_store import get_setting, set_settings
-from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_core.config import settings
+from rag_core.model_registry import registry
+from rag_core.usage_store import get_setting, set_settings
+from rag_core.proxy.client import ServiceError, ingest_client, split_client
 
 # A liveness probe must not inherit `SERVICE_CALL_TIMEOUT` (30 minutes for an
 # ingest). It is a loopback `healthz` call; three seconds is already generous.
@@ -46,8 +46,8 @@ class StorageSettings(BaseModel):
 async def api_config():
     models = [{"name": m.name, "category": m.category, "api_style": m.api_style}
               for m in settings.models]
-    from rag_workbench.parsing import mineru_client
-    from rag_workbench.services import engines
+    from rag_core.parsing import mineru_client
+    from rag_core import engines
     return {"chat_model": get_setting("chat_model", settings.chat_model),
             "embedding_model": get_setting("embedding_model", settings.embedding_model),
             "collection_name": settings.collection,
@@ -100,7 +100,7 @@ async def probe_storage():
 async def reset_storage_settings():
     """Drop runtime overrides so the .env endpoints are used again."""
     from rag_workbench.core import settings_store as storage
-    from rag_workbench.core.usage_store import delete_settings
+    from rag_core.usage_store import delete_settings
     delete_settings([storage.MILVUS_HOST_KEY, storage.MILVUS_PORT_KEY,
                      storage.MINIO_HOST_KEY, storage.MINIO_PORT_KEY])
     return storage.current()
@@ -149,7 +149,7 @@ async def service_health():
         services.extend([{"name": "Milvus", "status": "error", "error": str(exc)[:300]},
                          {"name": "MinIO", "status": "error", "error": str(exc)[:300]}])
     try:
-        from rag_workbench.parsing import mineru_client
+        from rag_core.parsing import mineru_client
         services.append(mineru_client.health())
     except Exception as exc:
         services.append({"name": "MinerU", "status": "error", "error": str(exc)[:300]})

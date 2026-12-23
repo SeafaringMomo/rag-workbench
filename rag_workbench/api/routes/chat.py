@@ -13,10 +13,10 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.api.model_guard import validate_model_selection
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
-from rag_workbench.core import usage_scope
-from rag_workbench.core.usage_store import get_setting
+from rag_core.config import settings
+from rag_core.model_registry import registry
+from rag_core import usage_scope
+from rag_core.usage_store import get_setting
 from rag_workbench.ingest_plane.chat import answer
 
 router = APIRouter()
@@ -86,7 +86,7 @@ async def _lightrag_chat(req: ChatRequest, history: list[dict[str, str]]) -> dic
     It runs in a worker thread and is bounded: extraction or a long retrieval
     must not hold the request loop.
     """
-    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_core.proxy.client import ServiceError, ingest_client
 
     chat_model = req.chat_model or get_setting("chat_model", settings.chat_model)
     embedding_model = req.embedding_model or get_setting("embedding_model", settings.embedding_model)
@@ -134,7 +134,7 @@ async def lightrag_status():
     `rag-ingest` owns the engine, so the report comes from there; asking here
     would start a second instance just to describe it.
     """
-    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_core.proxy.client import ServiceError, ingest_client
 
     try:
         return await asyncio.to_thread(

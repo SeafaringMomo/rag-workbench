@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rag_workbench.api.app import app
-from rag_workbench.core import usage_store
+from rag_core import usage_store
 
 
 @pytest.fixture()

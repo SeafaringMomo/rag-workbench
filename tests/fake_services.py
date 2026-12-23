@@ -45,7 +45,7 @@ class FakeService:
         if path.startswith("/v1/jobs/") and method == "GET":
             found = self._job(path.rsplit("/", 1)[-1])
             if found is None:
-                from rag_workbench.proxy.client import ServiceError
+                from rag_core.proxy.client import ServiceError
                 raise ServiceError("not found", status=404, service=self.name)
             return found
         if path == "/v1/jobs" and method == "POST":
@@ -59,12 +59,12 @@ class FakeService:
 
     # --------------------------------------------------------------- ledger
     def _jobs(self, params: dict) -> list[dict]:
-        from rag_workbench.core.usage_store import list_jobs
+        from rag_core.usage_store import list_jobs
         limit = int(params.get("limit") or 30)
         return list_jobs(kind=params.get("kind"), limit=limit)
 
     def _job(self, job_id: str) -> dict | None:
-        from rag_workbench.core.usage_store import get_job
+        from rag_core.usage_store import get_job
         return get_job(job_id)
 
     # ---------------------------------------------------------------- helper
@@ -82,7 +82,7 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
     ingest = FakeService("rag-ingest")
 
     modules = (
-        "rag_workbench.proxy.client",
+        "rag_core.proxy.client",
         "rag_workbench.proxy.jobs",
         "rag_workbench.api.routes.split",
         "rag_workbench.api.routes.ingest",

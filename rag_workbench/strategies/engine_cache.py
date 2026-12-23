@@ -19,7 +19,7 @@ import os
 import threading
 from contextlib import contextmanager
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 
 logger = logging.getLogger(__name__)
 

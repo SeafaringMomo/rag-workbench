@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from rag_workbench.core.usage_store import get_job, list_jobs
-from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_core.usage_store import get_job, list_jobs
+from rag_core.proxy.client import ServiceError, ingest_client, split_client
 
 logger = logging.getLogger(__name__)
 

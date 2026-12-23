@@ -21,9 +21,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from rag_workbench.config import settings
-from rag_workbench.shared.settings import RunSettings, resolve
-from rag_workbench.shared import staging
+from rag_core.config import settings
+from rag_core.shared.settings import RunSettings, resolve
+from rag_core.shared import staging
 from rag_workbench.split_plane.chunking import Chunk
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ def generate_for_document(doc_id: str, *, pairs_per_chunk: int | None = None,
                for chunk in slices}
 
     def ask(chunk: Chunk) -> tuple[int, list[dict]]:
-        from rag_workbench.core.model_registry import registry
+        from rag_core.model_registry import registry
         response = registry.chat(model or None, prompts[chunk.index], task="qa",
                                  response_format={"type": "json_object"})
         content = response.choices[0].message.content or ""

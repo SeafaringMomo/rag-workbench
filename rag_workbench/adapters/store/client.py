@@ -151,7 +151,7 @@ class StoreClient:
 
 def client_from_settings(token_store=None) -> StoreClient:
     """The client wired to the configured gateway and CA."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     provider = token_store if token_store is not None else _dev_token_provider()
     return StoreClient(base_url=settings.gateway_base_url, token_provider=provider,
@@ -159,7 +159,7 @@ def client_from_settings(token_store=None) -> StoreClient:
 
 
 def _dev_token_provider():
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     def provide() -> str:
         return settings.gateway_dev_token

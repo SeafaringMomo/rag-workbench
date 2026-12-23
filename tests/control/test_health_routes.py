@@ -74,7 +74,7 @@ def test_service_health_names_both_planes(monkeypatch) -> None:
         def request(self, method, path, **kwargs):
             self.paths.append(path)
             if self.down:
-                from rag_workbench.proxy.client import ServiceError
+                from rag_core.proxy.client import ServiceError
                 raise ServiceError("rag-split unreachable", service="rag-split")
             return {"status": "ok"}
 

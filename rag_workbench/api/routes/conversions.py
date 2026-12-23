@@ -18,8 +18,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import (claim_conversion, create_conversion,
+from rag_core.config import settings
+from rag_core.usage_store import (claim_conversion, create_conversion,
                                         create_ingest_task, get_conversion,
                                         get_setting, list_conversions)
 from rag_workbench.services.conversions import (conversion_preview, delete_conversion,
@@ -62,7 +62,7 @@ def guarded_retry(conversion_id: str) -> None:
 
 @router.get("/api/conversions")
 async def conversions(batch_id: str | None = None, limit: int = 50):
-    from rag_workbench.parsing import mineru_client
+    from rag_core.parsing import mineru_client
     return {"mineru_configured": bool(settings.mineru_url),
             "mineru_async": settings.mineru_async,
             "mineru_extensions": sorted(mineru_client.mineru_supported_extensions()),
@@ -162,7 +162,7 @@ async def conversion_retry(conversion_id: str):
 async def conversion_index(conversion_id: str, req: ConversionIndexRequest,
                            background_tasks: BackgroundTasks = None):
     """Chunk + embed an already-converted document (no re-parse)."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     conversion = get_conversion(conversion_id)
     if not conversion:
         raise HTTPException(404, "Conversion not found")

@@ -28,9 +28,9 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
-from rag_workbench.config import settings
-from rag_workbench.shared.settings import RunSettings, resolve
-from rag_workbench.parsing.document_parser import chunk_provenance, document_text
+from rag_core.config import settings
+from rag_core.shared.settings import RunSettings, resolve
+from rag_core.parsing.document_parser import chunk_provenance, document_text
 from rag_workbench.split_plane.chunking import Chunk
 
 logger = logging.getLogger(__name__)
@@ -231,7 +231,7 @@ def _paragraphs(text: str) -> list[tuple[int, int]]:
 def _collect_boundaries(body: str, windows: list[dict], document: dict,
                         opts: dict) -> tuple[list[int], dict]:
     """Ask the model about each window; return absolute offsets and counters."""
-    from rag_workbench.core.model_registry import registry
+    from rag_core.model_registry import registry
 
     filename = (document.get("source") or {}).get("filename") \
         or document.get("filename") or "document"

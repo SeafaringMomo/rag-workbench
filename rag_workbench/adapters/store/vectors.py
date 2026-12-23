@@ -179,7 +179,7 @@ def check_radius(radius: float | None) -> None:
 
 
 def vectors(client: StoreClient, collection_default: str = "") -> StoreVectorAdapter:
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     return StoreVectorAdapter(client=client,
                               collection_default=collection_default or settings.collection)

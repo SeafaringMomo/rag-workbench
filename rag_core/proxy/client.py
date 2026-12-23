@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 
 logger = logging.getLogger(__name__)
 

@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from rag_workbench import paths
+from rag_core import paths
 from rag_workbench.split_plane import chunking
 
 ENCODINGS = {
@@ -55,7 +55,7 @@ def test_the_vendored_encodings_are_present_and_intact() -> None:
     assert missing == [], (
         "vendored tiktoken encodings are missing or corrupt:\n  "
         + "\n  ".join(missing)
-        + "\nsee rag_workbench/vendor/tiktoken/README.md for how to restore them")
+        + "\nsee rag_core/vendor/tiktoken/README.md for how to restore them")
 
 
 # --------------------------------------------------------------- adoption

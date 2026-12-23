@@ -21,7 +21,7 @@ from rag_workbench.api.routes import (chat, conversions, documents, graph,
                                       ingest, internal,
                                       services, settings as settings_routes,
                                       split, system, usage)
-from rag_workbench.paths import WEBUI_DIST
+from rag_core.paths import WEBUI_DIST
 
 logger = logging.getLogger("rag-workbench")
 
@@ -32,7 +32,7 @@ APP_VERSION = runtime.APP_VERSION
 async def lifespan(_app: FastAPI):
     from rag_workbench import strategies
     from rag_workbench.api.services import service_control
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     strategies.register_builtin()
     runtime.startup()

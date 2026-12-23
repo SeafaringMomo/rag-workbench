@@ -1,8 +1,8 @@
 """Filesystem anchors so nothing depends on the current working directory.
 
-The project root is the directory that contains the `rag_workbench` package, so
-running from the repository root, from a copy elsewhere, or through an
-installed console script all resolve `webui/`, `data/` and `logs/` identically.
+The project root is the directory that contains this package, so running from
+the repository root, from a copy elsewhere, or through an installed console
+script all resolve `webui/`, `data/` and `logs/` identically.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ ENV_FILE = PROJECT_ROOT / ".env"
 # The tiktoken BPE files LightRAG's tokenizer needs, checked in so a copy of
 # this folder works offline. Filenames are tiktoken's cache keys (sha1 of the
 # download URL), not the upstream names -- see `vendor/README.md`.
-TIKTOKEN_CACHE_DIR = PROJECT_ROOT / "rag_workbench" / "vendor" / "tiktoken"
+TIKTOKEN_CACHE_DIR = PROJECT_ROOT / "rag_core" / "vendor" / "tiktoken"
 
 
 def ensure_dirs() -> None:

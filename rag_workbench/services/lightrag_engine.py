@@ -21,9 +21,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Coroutine
 
-from rag_workbench.config import settings
-from rag_workbench.paths import DATA_DIR
-from rag_workbench.services import lightrag_runtime
+from rag_core.config import settings
+from rag_core.paths import DATA_DIR
+from rag_core import lightrag_runtime
 from rag_workbench.services.lightrag_bridge import LightRAGModelBinding, build_binding
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ class LightRAGEngine:
                  vector_storage_kwargs: dict[str, Any] | None = None,
                  graph_storage: str | None = None,
                  graph_storage_kwargs: dict[str, Any] | None = None):
-        from rag_workbench.services import engines
+        from rag_core import engines
         self.working_dir = Path(working_dir or lightrag_working_dir())
         # `None` means "use LIGHTRAG_WORKSPACE"; an explicit "" still means
         # LightRAG's shared namespace, so an override is distinguishable from
@@ -308,7 +308,7 @@ class LightRAGEngine:
 
     def collection_names(self) -> dict[str, str]:
         """The Milvus collections this workspace writes, when Milvus is used."""
-        from rag_workbench.services import engines
+        from rag_core import engines
         if "Milvus" not in (self.vector_storage or ""):
             return {}
         binding = self.binding

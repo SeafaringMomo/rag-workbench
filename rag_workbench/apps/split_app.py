@@ -15,10 +15,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from rag_workbench.logging_config import configure_logging
-from rag_workbench.config import settings
-from rag_workbench.core import ledger
-from rag_workbench.proxy.client import ServiceError
+from rag_core.logging_config import configure_logging
+from rag_core.config import settings
+from rag_core import ledger
+from rag_core.proxy.client import ServiceError
 from rag_workbench.split_plane import jobs
 from rag_workbench.split_plane.routes import router
 

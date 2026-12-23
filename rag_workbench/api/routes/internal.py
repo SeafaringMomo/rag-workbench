@@ -19,8 +19,8 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Response
 
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import connection
+from rag_core.config import settings
+from rag_core.usage_store import connection
 
 logger = logging.getLogger(__name__)
 

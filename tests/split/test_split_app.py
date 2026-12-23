@@ -9,14 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rag_workbench.apps import split_app
-from rag_workbench.core import ledger
+from rag_core import ledger
 from rag_workbench.split_plane import jobs as split_jobs
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     """The split app against a temp ledger and staging root."""
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -73,7 +73,7 @@ def test_the_service_mounts_only_its_own_surface(client) -> None:
 
 
 def test_a_restart_fails_orphaned_running_jobs(client) -> None:
-    from rag_workbench.core.usage_store import create_job, get_job, update_job
+    from rag_core.usage_store import create_job, get_job, update_job
 
     create_job("sp_orphan", "split", {"filename": "a.md"})
     update_job("sp_orphan", status="running")
@@ -95,7 +95,7 @@ def test_a_job_id_carries_the_split_prefix(client, monkeypatch) -> None:
 
 def settings_staging_dir() -> str:
     """The staging root `config.settings` names, read without importing a patch."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
     return settings.staging_dir
 
 
@@ -118,8 +118,8 @@ def test_a_submitted_job_writes_only_under_the_root_it_was_submitted_with() -> N
     import pytest as _pytest
 
     from rag_workbench.apps import split_app as app_module
-    from rag_workbench.core import ledger
-    from rag_workbench.shared import staging
+    from rag_core import ledger
+    from rag_core.shared import staging
 
     holder = _pytest.MonkeyPatch()
     tmp = pathlib.Path(tempfile.mkdtemp())

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.core import usage_store
+from rag_core import usage_store
 
 
 @pytest.fixture()
@@ -141,7 +141,7 @@ def test_an_explicit_domain_survives_a_later_init(ledger) -> None:
 
 # --------------------------------------------------------------- the scope
 def test_scoped_sets_the_domain_for_nested_calls(ledger) -> None:
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     with usage_scope.scoped("split", "sp_9"):
         usage_store.record_usage("m", "chunking")
@@ -151,7 +151,7 @@ def test_scoped_sets_the_domain_for_nested_calls(ledger) -> None:
 
 
 def test_scope_is_restored_after_the_block(ledger) -> None:
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     with usage_scope.scoped("split", "sp_9"):
         pass
@@ -161,7 +161,7 @@ def test_scope_is_restored_after_the_block(ledger) -> None:
 
 
 def test_an_explicit_domain_wins_over_the_scope(ledger) -> None:
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     with usage_scope.scoped("split", "sp_9"):
         usage_store.record_usage("m", "lightrag", domain="ingest")
@@ -170,7 +170,7 @@ def test_an_explicit_domain_wins_over_the_scope(ledger) -> None:
 
 
 def test_scopes_do_not_leak_into_each_other(ledger) -> None:
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     with usage_scope.scoped("split", "sp_1"):
         with usage_scope.scoped("ingest", "in_2"):
@@ -182,7 +182,7 @@ def test_scopes_do_not_leak_into_each_other(ledger) -> None:
 
 
 def test_a_domain_defaults_to_other_when_empty(ledger) -> None:
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     with usage_scope.scoped("", ""):
         usage_store.record_usage("m", "chunking")
@@ -192,7 +192,7 @@ def test_a_domain_defaults_to_other_when_empty(ledger) -> None:
 
 def test_two_ledgers_do_not_share_tables(tmp_path) -> None:
     """The split service's jobs must not appear in the control plane's list."""
-    from rag_workbench.core import ledger
+    from rag_core import ledger
 
     a = str(tmp_path / "a.sqlite3")
     b = str(tmp_path / "b.sqlite3")
@@ -207,7 +207,7 @@ def test_two_ledgers_do_not_share_tables(tmp_path) -> None:
 
 def test_an_explicit_path_wins_over_configure(tmp_path) -> None:
     """A service configures one file; a test may still open another."""
-    from rag_workbench.core import ledger
+    from rag_core import ledger
 
     configured = str(tmp_path / "configured.sqlite3")
     ledger.configure(configured)
@@ -220,7 +220,7 @@ def test_an_explicit_path_wins_over_configure(tmp_path) -> None:
 
 def test_a_ledger_path_is_required() -> None:
     """Silently opening `""` would create a file where the process runs."""
-    from rag_workbench.core import ledger
+    from rag_core import ledger
 
     ledger._configured = None
     try:

@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import os
 from logging.handlers import RotatingFileHandler
-from rag_workbench.config import settings
+from rag_core.config import settings
 
 # 主要作用：1 控制台和日志文件输出，2 日志文件按大小轮转，3 日志格式化，4 日志级别设置为 INFO
 #          2 使用根日志记录器，所有模块的日志都会被捕获并写入日志文件和控制台

@@ -20,7 +20,7 @@ import re
 from fastapi.testclient import TestClient
 
 from rag_workbench.api.app import app
-from rag_workbench.paths import WEBUI_DIR, WEBUI_DIST
+from rag_core.paths import WEBUI_DIR, WEBUI_DIST
 
 ENDPOINT_RE = re.compile(r"""['"`](/api/[^'"`?\s]*)""")
 

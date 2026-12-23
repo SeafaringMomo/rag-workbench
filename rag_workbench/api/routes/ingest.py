@@ -13,11 +13,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import connection
-from rag_workbench.services import engines
+from rag_core.config import settings
+from rag_core.usage_store import connection
+from rag_core import engines
 from rag_workbench.ingest_plane import ingest
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 router = APIRouter()
 
@@ -159,7 +159,7 @@ def _submit_ingest(doc_ids: list[str], targets: ingest.Targets,
     back to `chunked` rather than leaving the document stuck.
 
     """
-    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_core.proxy.client import ServiceError, ingest_client
     with connection() as db:
         for doc_id in doc_ids:
             db.execute("UPDATE documents SET status='ingesting' WHERE id=?", (doc_id,))

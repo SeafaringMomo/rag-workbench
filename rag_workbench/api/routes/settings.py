@@ -9,9 +9,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
-from rag_workbench.core.usage_store import delete_settings, get_setting, set_settings
+from rag_core.config import settings
+from rag_core import runtime_settings
+from rag_core.usage_store import delete_settings, get_setting, set_settings
 from rag_workbench.split_plane import ai_chunking, chunking
 
 router = APIRouter()

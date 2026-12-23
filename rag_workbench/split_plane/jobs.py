@@ -19,12 +19,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 from datetime import datetime, timezone
 
-from rag_workbench.config import settings
-from rag_workbench.core import usage_scope
-from rag_workbench.core.usage_store import get_job, update_job
-from rag_workbench.proxy.client import ServiceError, control_client
-from rag_workbench.shared import staging
-from rag_workbench.shared.settings import RunSettings
+from rag_core.config import settings
+from rag_core import usage_scope
+from rag_core.usage_store import get_job, update_job
+from rag_core.proxy.client import ServiceError, control_client
+from rag_core.shared import staging
+from rag_core.shared.settings import RunSettings
 from rag_workbench.split_plane import split as split_service
 
 logger = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ def recover_orphans() -> list[str]:
     doing. Marking them failed here is the only place that can know: the job is
     in this process's ledger, so no one else will notice it stopped.
     """
-    from rag_workbench.core.usage_store import connection
+    from rag_core.usage_store import connection
     with connection() as db:
         rows = db.execute(
             "SELECT id FROM jobs WHERE status IN ('running','queued')").fetchall()

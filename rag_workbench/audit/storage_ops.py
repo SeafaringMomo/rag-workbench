@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from rag_workbench.core import usage_store
+from rag_core import usage_store
 
 logger = logging.getLogger(__name__)
 

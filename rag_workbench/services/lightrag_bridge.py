@@ -19,9 +19,9 @@ from typing import Any, Callable
 
 import numpy as np
 
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
-from rag_workbench.core.usage_store import record_usage
+from rag_core.config import settings
+from rag_core.model_registry import registry
+from rag_core.usage_store import record_usage
 
 logger = logging.getLogger(__name__)
 

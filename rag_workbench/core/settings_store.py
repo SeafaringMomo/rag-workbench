@@ -11,9 +11,9 @@ import logging
 import re
 from urllib.parse import urlparse
 
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import get_setting, set_settings
-from rag_workbench.services.engines import lightrag_bucket
+from rag_core.config import settings
+from rag_core.usage_store import get_setting, set_settings
+from rag_core.engines import lightrag_bucket
 
 logger = logging.getLogger(__name__)
 

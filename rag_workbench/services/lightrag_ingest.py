@@ -15,10 +15,11 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
-from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
-from rag_workbench.parsing.document_parser import document_text
-from rag_workbench.services import lightrag_engine, lightrag_runtime
+from rag_core.config import settings
+from rag_core import runtime_settings
+from rag_core.parsing.document_parser import document_text
+from rag_core import lightrag_runtime
+from rag_workbench.services import lightrag_engine
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ def is_lightrag_available() -> bool:
 
 def engine_settings() -> dict:
     """What the UI needs to describe the LightRAG index."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     return {
         "available": is_lightrag_available(),
         "vector_storage": settings.lightrag_vector_storage or "default",

@@ -1,12 +1,12 @@
 # Vendored tiktoken encodings
 
-LightRAG's `TiktokenTokenizer` (which `services/chunking.py` uses for the token
-chunker) loads a BPE file from `openaipublic.blob.core.windows.net` the first
+LightRAG's `TiktokenTokenizer` (which `rag_core/chunkers/token.py` uses for the
+token chunker) loads a BPE file from `openaipublic.blob.core.windows.net` the first
 time it is built. On a machine without egress to that host, chunking fails with
 `NameResolutionError` — the tests hang for minutes instead of failing fast.
 
 The two files here are that download, checked in so a copy of this repository
-works offline. `services/chunking.py:use_vendored_tokenizer_cache()` points
+works offline. `rag_core/chunkers/token.py:use_vendored_tokenizer_cache()` points
 `TIKTOKEN_CACHE_DIR` here when nothing else is configured.
 
 ## Why the filenames look like hashes
@@ -23,7 +23,7 @@ cache and go to the network.
 Verify an updated copy with:
 
 ```bash
-sha256sum rag_workbench/vendor/tiktoken/*
+sha256sum rag_core/vendor/tiktoken/*
 # fb374d… 446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d
 # 9b5ad7… 223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7
 ```

@@ -299,7 +299,7 @@ def test_a_different_text_falls_back_to_lightrags_chunker() -> None:
 # ------------------------------------------------------------ job accounting
 def _stub_document(monkeypatch, tmp_path):
     """A staged document whose archive write fails at the MinIO step."""
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
 
     class FakeStaging:
         staging_dir = str(tmp_path / "staging")
@@ -598,7 +598,7 @@ def test_reconcile_settles_a_document_whose_callback_was_lost(monkeypatch) -> No
     monkeypatch.setattr(reconcile, "_stale", lambda updated: True)
 
     import sqlite3
-    from rag_workbench.core import ledger
+    from rag_core import ledger
     import tempfile, os
     directory = tempfile.mkdtemp(dir="data")
     path = os.path.join(directory, "r.sqlite3")

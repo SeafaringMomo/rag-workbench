@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 from rag_workbench.ports.objects import ObjectRef
 
 logger = logging.getLogger(__name__)

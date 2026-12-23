@@ -1,42 +1,12 @@
 """Chunking and vector persistence for BGE backed document embedding."""
 from __future__ import annotations
 
-import hashlib
-import re
 import logging
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
+from rag_core.chunkers.char import content_hash, split_text  # noqa: F401 - re-exported
+from rag_core.config import settings
+from rag_core.model_registry import registry
 
 logger = logging.getLogger(__name__)
-
-
-def split_text(text: str, chunk_size: int | None = None, chunk_overlap: int | None = None) -> list[str]:
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if not text:
-        return []
-    size = chunk_size if chunk_size is not None else settings.chunk_size
-    requested_overlap = chunk_overlap if chunk_overlap is not None else settings.chunk_overlap
-    if size < 100 or size > 20000:
-        raise ValueError("chunk_size must be between 100 and 20000 characters")
-    if requested_overlap < 0 or requested_overlap >= size:
-        raise ValueError("chunk_overlap must be non-negative and smaller than chunk_size")
-    overlap = min(requested_overlap, size // 2)
-    chunks, start = [], 0
-    while start < len(text):
-        end = min(len(text), start + size)
-        if end < len(text):
-            boundary = max(text.rfind("\n", start, end), text.rfind("。", start, end), text.rfind(" ", start, end))
-            if boundary > start + size // 2:
-                end = boundary + 1
-        chunks.append(text[start:end].strip())
-        if end >= len(text):
-            break
-        start = max(start + 1, end - overlap)
-    return [c for c in chunks if c]
-
-
-def content_hash(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def ensure_collection(client, dim: int, collection_name: str | None = None) -> bool:

@@ -3,11 +3,11 @@
 A chunk set is an agreed artifact: the split plane writes
 `chunks.jsonl` / `chunks.md`, the ingest plane reads them, and a user downloads
 them. The type and its two renderers are the contract, so they live below both
-planes rather than in either one -- a shared format imported from `split_plane`
+planes rather than in either one -- a shared format imported from the splitter
 would make the ingest side depend on the splitter.
 
 `Chunk` does not know which chunker made it. A character chunker and a token
-chunker both produce these fields; `chunking.chunk_unit(engine)` says which unit
+chunker both produce these fields; `chunkers.units.chunk_unit(engine)` says which unit
 `tokens` is in.
 """
 from __future__ import annotations

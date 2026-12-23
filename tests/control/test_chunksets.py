@@ -102,7 +102,7 @@ def fake_settings(monkeypatch):
         collection="native_coll")
     monkeypatch.setattr(documents, "settings", values)
 
-    from rag_workbench.services import engines
+    from rag_core import engines
     monkeypatch.setattr(engines, "settings", values)
     return values
 
@@ -212,7 +212,7 @@ def test_materialize_indexes_the_stored_slices(monkeypatch, fake_store, fake_set
     from rag_workbench.strategies import char_chunk
     monkeypatch.setattr(embedding, "insert_chunks", fake_insert)
     monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
     import rag_workbench.core.settings_store as store_module
@@ -239,7 +239,7 @@ def test_materialize_does_not_reparse_the_original(monkeypatch, fake_store, fake
     from rag_workbench.services import embedding
     monkeypatch.setattr(embedding, "insert_chunks", lambda *a, **k: 1)
     monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
     import rag_workbench.core.settings_store as store_module
@@ -272,7 +272,7 @@ def test_materialize_returns_the_row_to_chunked_on_failure(
     monkeypatch.setattr(documents, "connection", db)
     chunksets.save_chunkset(doc_id="d1", chunks=[chunking.Chunk(index=0, content="x")],
                             bucket="bucket1", text="x", manifest={})
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("embed down")))
 
@@ -408,7 +408,7 @@ def test_materialize_writes_to_the_documents_collection(monkeypatch, fake_store,
                         lambda *a, **k: seen.update(k) or 1)
     monkeypatch.setattr(embedding, "ensure_collection",
                         lambda *a, **k: seen.update(ensure=a) or False)
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: [[0.1, 0.2] for _ in texts])
     import rag_workbench.core.settings_store as store_module

@@ -17,9 +17,9 @@ import time
 
 import httpx
 
-from rag_workbench.config import settings
-from rag_workbench.shared.settings import RunSettings, resolve
-from rag_workbench.parsing.document_parser import build_mineru_document
+from rag_core.config import settings
+from rag_core.shared.settings import RunSettings, resolve
+from rag_core.parsing.document_parser import build_mineru_document
 
 logger = logging.getLogger(__name__)
 

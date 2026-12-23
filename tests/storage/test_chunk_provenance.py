@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.parsing.document_parser import (blocks_to_markdown, build_document,
+from rag_core.parsing.document_parser import (blocks_to_markdown, build_document,
                                                chunk_provenance)
 
 

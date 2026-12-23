@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 
 ENGINE_NATIVE = "native"
 ENGINE_LIGHTRAG = "lightrag"

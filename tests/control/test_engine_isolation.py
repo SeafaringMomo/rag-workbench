@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import documents, engines, lightrag_ingest
+from rag_core import engines
+from rag_workbench.services import documents, lightrag_ingest
 
 
 DOCUMENT = {"source": {"converter": "test"}, "metadata": {"page_count": 1},
@@ -50,7 +51,7 @@ def native_stubs(monkeypatch):
                         lambda *a, **k: calls["put_file"].append(a))
     monkeypatch.setattr(documents, "ensure_collection", lambda *a, **k: False)
     monkeypatch.setattr(documents, "insert_chunks", lambda *a, **k: calls["insert_chunks"].append(a) or 2)
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "embed",
                         lambda texts, model=None: calls["embed"].append(texts) or [[0.1, 0.2] for _ in texts])
     import rag_workbench.core.settings_store as store_module
@@ -68,7 +69,7 @@ def lightrag_stubs(monkeypatch, tmp_path):
     staging it leaves behind — the index write happens in the service, whose own
     suite pins it.
     """
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -88,7 +89,7 @@ def lightrag_stubs(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "rag_workbench.services.documents.ingest_client", lambda: FakeClient(),
         raising=False)
-    import rag_workbench.proxy.client as proxy_client
+    import rag_core.proxy.client as proxy_client
     monkeypatch.setattr(proxy_client, "ingest_client", lambda: FakeClient())
 
     def boom(*_a, **_k):
@@ -173,7 +174,7 @@ def test_lightrag_ingest_writes_only_lightrag_stores(native_stubs, lightrag_stub
     assert writes[0]["json"]["filename"] == "a.txt"
     # The chunk limits are token counts for this engine, not characters, and
     # they travel in the staged manifest the service reads them from.
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
     manifest = staging.load_manifest("doc1")
     assert manifest["chunk_size"] == 200
     assert manifest["chunk_overlap"] == 0
@@ -203,8 +204,8 @@ def test_a_lightrag_failure_marks_the_document_failed(native_stubs, monkeypatch,
     already durable in the LightRAG bucket, so the row records the failure
     instead of pretending the document is indexed.
     """
-    from rag_workbench.proxy.client import ServiceError
-    from rag_workbench.shared import staging
+    from rag_core.proxy.client import ServiceError
+    from rag_core.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -215,7 +216,7 @@ def test_a_lightrag_failure_marks_the_document_failed(native_stubs, monkeypatch,
         def request(self, method, path, **kw):
             raise ServiceError("LLM down", status=502, service="rag-ingest")
 
-    import rag_workbench.proxy.client as proxy_client
+    import rag_core.proxy.client as proxy_client
     monkeypatch.setattr(proxy_client, "ingest_client", lambda: Failing())
 
     with pytest.raises(ServiceError, match="LLM down"):
@@ -365,7 +366,7 @@ def test_the_object_facade_defaults_to_the_configured_bucket(monkeypatch) -> Non
     """A caller that omits the bucket writes to MINIO_BUCKET, not nowhere."""
     import rag_workbench.core.object_store as facade
     from rag_workbench import runtime
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     seen: dict[str, object] = {}
 
@@ -409,7 +410,7 @@ def test_reads_reach_the_engine_through_rag_ingest(monkeypatch) -> None:
     """
     from rag_workbench.api.routes import chat as chat_routes
     from rag_workbench.api.routes import graph as graph_routes
-    from rag_workbench.proxy import client as proxy_client
+    from rag_core.proxy import client as proxy_client
     from rag_workbench.services import lightrag_engine
 
     def boom(*_a, **_k):

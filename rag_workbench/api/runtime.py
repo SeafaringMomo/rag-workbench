@@ -13,9 +13,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from rag_workbench import runtime
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import init_db, list_conversions, update_conversion
-from rag_workbench.logging_config import configure_logging
+from rag_core.config import settings
+from rag_core.usage_store import init_db, list_conversions, update_conversion
+from rag_core.logging_config import configure_logging
 from rag_workbench.services.conversions import run_conversion
 
 configure_logging()

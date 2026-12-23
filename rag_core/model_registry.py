@@ -5,8 +5,8 @@ import time
 import logging
 import httpx
 from openai import OpenAI
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import record_usage
+from rag_core.config import settings
+from rag_core.usage_store import record_usage
 
 logger = logging.getLogger(__name__)
 

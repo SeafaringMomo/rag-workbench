@@ -11,15 +11,15 @@ import mimetypes
 import os
 import uuid
 
-from rag_workbench.config import settings
-from rag_workbench.parsing.document_parser import document_text
+from rag_core.config import settings
+from rag_core.parsing.document_parser import document_text
 from rag_workbench.services.documents import (
     parse_document,
     put_file_bytes,
     save_conversion_artifacts,
     load_conversion_json,
 )
-from rag_workbench.core.usage_store import (
+from rag_core.usage_store import (
     claim_conversion,
     connection,
     create_conversion,
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 def original_object_key(conversion_id: str, filename: str) -> str:
-    from rag_workbench.core.object_keys import conversion_original_key
+    from rag_core.object_keys import conversion_original_key
     return conversion_original_key(conversion_id, filename)
 
 
@@ -181,8 +181,8 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
     is the older spelling of `engine="lightrag"`).
     """
     from rag_workbench.services.documents import ingest_document
-    from rag_workbench.services import engines
-    from rag_workbench.core.usage_store import update_ingest_task
+    from rag_core import engines
+    from rag_core.usage_store import update_ingest_task
 
     engine = (engines.ENGINE_LIGHTRAG
               if lightrag else engines.normalize_engine(engine or settings.default_engine))
@@ -215,7 +215,7 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
             try:
                 if engines.document_engine(old) == engines.ENGINE_LIGHTRAG:
                     # LightRAG lives in `rag-ingest`; this process owns no engine.
-                    from rag_workbench.proxy.client import ingest_client
+                    from rag_core.proxy.client import ingest_client
                     ingest_client().request("DELETE", f"/v1/documents/{old_id}")
                 else:
                     from rag_workbench.services.embedding import delete_document_vectors
@@ -258,7 +258,7 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
         with connection() as db:
             db.execute("UPDATE documents SET status='error',error=? WHERE id=?",
                        (str(exc)[:2000], doc_id))
-        from rag_workbench.core.usage_store import get_ingest_task
+        from rag_core.usage_store import get_ingest_task
         task = get_ingest_task(task_id)
         failed_step = task["current_step"] if task else "persist"
         update_ingest_task(task_id, failed_step, "failed", str(exc)[:300],
@@ -274,7 +274,7 @@ def index_conversion(conversion_id: str, chunk_size: int, chunk_overlap: int,
 
 def delete_conversion(conversion_id: str) -> None:
     """Remove the conversion record and its stored artifacts (not indexed vectors)."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     conversion = get_conversion(conversion_id)
     if not conversion:
         raise KeyError(conversion_id)
@@ -292,5 +292,5 @@ def delete_conversion(conversion_id: str) -> None:
                 # a missing object in the other bucket is expected.
                 logger.debug("Conversion artifact removal skipped key=%s bucket=%s error=%s",
                              key, bucket, exc)
-    from rag_workbench.core.usage_store import delete_conversion as _delete
+    from rag_core.usage_store import delete_conversion as _delete
     _delete(conversion_id)

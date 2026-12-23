@@ -21,7 +21,7 @@ from rag_workbench.api.routes import ingest as ingest_routes
 from rag_workbench.api.routes import settings as settings_routes
 from rag_workbench.api.routes import split as split_routes
 from rag_workbench.split_plane import chunking
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 
 @pytest.fixture()
@@ -38,7 +38,7 @@ def client(tmp_path, monkeypatch, services):
     fabricated jobs in the developer's ledger and the running app would show a
     document that was never uploaded.
     """
-    from rag_workbench.core import usage_store
+    from rag_core import usage_store
     ledger = SimpleNamespace(database_path=str(tmp_path / "ledger.sqlite3"))
     monkeypatch.setattr(usage_store, "settings", ledger)
     usage_store.init_db()
@@ -62,7 +62,7 @@ def staged_doc(tmp_path, monkeypatch):
     FakeSettings.service_token = ""
     monkeypatch.setattr(staging, "settings", FakeSettings)
     monkeypatch.setattr(split_routes, "settings", FakeSettings)
-    monkeypatch.setattr("rag_workbench.proxy.client.settings", FakeSettings)
+    monkeypatch.setattr("rag_core.proxy.client.settings", FakeSettings)
     chunks = [chunking.Chunk(index=0, content="第一片", page=0, section="一"),
               chunking.Chunk(index=1, content="第二片", page=1)]
     staging.save_chunkset(doc_id="d1", chunks=chunks, text="第一片\n第二片",
@@ -91,7 +91,7 @@ def test_the_slice_archive_names_the_document(client, staged_doc) -> None:
 
 def test_a_missing_chunk_set_is_404(client, staged_doc, services) -> None:
     """The service's 404 is the page's 404: a missing set is an answer, not an outage."""
-    from rag_workbench.proxy.client import ServiceError
+    from rag_core.proxy.client import ServiceError
 
     services.split.overrides[("GET", f"/v1/documents/nope/chunks")] = ServiceError(
         "no chunk set", status=404, service="rag-split")
@@ -217,7 +217,7 @@ def test_ingest_answers_with_the_resolved_profile(client, staged_doc,
 
 def test_the_target_report_names_the_resolved_collection(client, monkeypatch) -> None:
     monkeypatch.setattr(ingest_routes, "_milvus_client", lambda: None)
-    from rag_workbench.services import engines
+    from rag_core import engines
     monkeypatch.setattr(engines, "lightrag_workspace", lambda: "ws")
     monkeypatch.setattr(engines, "lightrag_collection", lambda *a, **k: "ws_chunks")
 
@@ -371,7 +371,7 @@ def _row_context_many(rows):
 # ------------------------------------------------------------ usage by domain
 def test_usage_can_be_read_per_domain(client) -> None:
     """The split and ingest pages show their own cost, not the whole ledger."""
-    from rag_workbench.core import usage_scope, usage_store
+    from rag_core import usage_scope, usage_store
 
     with usage_scope.scoped("split"):
         usage_store.record_usage("m1", "chunking", input_tokens=10, output_tokens=5)
@@ -390,7 +390,7 @@ def test_usage_rejects_an_unknown_domain(client) -> None:
 
 
 def test_overall_usage_reports_every_domain(client) -> None:
-    from rag_workbench.core import usage_scope, usage_store
+    from rag_core import usage_scope, usage_store
 
     with usage_scope.scoped("chat"):
         usage_store.record_usage("m1", "chat", input_tokens=1, output_tokens=1)
@@ -402,7 +402,7 @@ def test_overall_usage_reports_every_domain(client) -> None:
 
 
 def test_a_jobs_usage_is_reported_by_job_id(client) -> None:
-    from rag_workbench.core import usage_scope, usage_store
+    from rag_core import usage_scope, usage_store
 
     with usage_scope.scoped("split", "job-42"):
         usage_store.record_usage("m1", "qa", input_tokens=7, output_tokens=3)
@@ -415,7 +415,7 @@ def test_a_jobs_usage_is_reported_by_job_id(client) -> None:
 
 def test_jobs_carry_usage_so_the_list_shows_this_runs_cost(client) -> None:
     """One grouped query, not one per row: the list already renders a table."""
-    from rag_workbench.core import usage_scope, usage_store
+    from rag_core import usage_scope, usage_store
 
     usage_store.create_job("job-u1", "split", {"chunker": "fixed"})
     usage_store.create_job("job-u2", "split", {"chunker": "fixed"})
@@ -429,7 +429,7 @@ def test_jobs_carry_usage_so_the_list_shows_this_runs_cost(client) -> None:
 
 
 def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
-    from rag_workbench.core import usage_scope, usage_store
+    from rag_core import usage_scope, usage_store
 
     usage_store.create_job("job-u3", "split", {})
     with usage_scope.scoped("split", "job-u3"):
@@ -444,7 +444,7 @@ def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
 def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> None:
     """A refused upload must say which service, not hang the request."""
     from rag_workbench.api.routes import split as split_routes
-    from rag_workbench.proxy.client import ServiceError
+    from rag_core.proxy.client import ServiceError
 
     class Down:
         def request(self, *_a, **_k):
@@ -461,7 +461,7 @@ def test_a_down_split_service_answers_502_not_a_timeout(client, monkeypatch) -> 
 def test_a_remote_split_creates_the_row_before_the_bytes_leave(client, monkeypatch) -> None:
     """The control plane owns `documents`; the service must not have to create it."""
     from rag_workbench.api.routes import split as split_routes
-    from rag_workbench.core.usage_store import connection
+    from rag_core.usage_store import connection
 
     seen: dict = {}
 
@@ -484,8 +484,8 @@ def test_a_remote_split_creates_the_row_before_the_bytes_leave(client, monkeypat
 
 def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monkeypatch) -> None:
     from rag_workbench.api.routes import ingest as ingest_routes
-    from rag_workbench.core.usage_store import connection
-    from rag_workbench.proxy.client import ServiceError
+    from rag_core.usage_store import connection
+    from rag_core.proxy.client import ServiceError
 
     monkeypatch.setattr(ingest_routes.staging, "has_chunkset", lambda doc_id: True)
     with connection() as db:
@@ -496,7 +496,7 @@ def test_a_remote_ingest_marks_ingesting_and_rolls_back_on_failure(client, monke
         def request(self, *_a, **_k):
             raise ServiceError("rag-ingest unreachable", service="rag-ingest")
 
-    monkeypatch.setattr("rag_workbench.proxy.client.ingest_client", lambda: Down())
+    monkeypatch.setattr("rag_core.proxy.client.ingest_client", lambda: Down())
 
     response = client.post("/api/ingest/jobs",
                            json={"doc_ids": ["d1"],
@@ -515,7 +515,7 @@ def test_the_callback_url_follows_the_bind_address(monkeypatch) -> None:
     nothing listened on, and the document stayed `splitting` with no error
     anywhere the user could see.
     """
-    from rag_workbench import config
+    from rag_core import config
 
     monkeypatch.delenv("CONTROL_SERVICE_URL", raising=False)
     monkeypatch.setenv("HOST", "192.168.137.96")

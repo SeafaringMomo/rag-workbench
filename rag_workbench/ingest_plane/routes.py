@@ -16,11 +16,11 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 
-from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
+from rag_core.usage_store import (add_job_item, create_job, get_job,
                                            list_jobs, update_job)
 from rag_workbench.ingest_plane import ingest
 from rag_workbench.ingest_plane import jobs as ingest_jobs
-from rag_workbench.shared.settings import RunSettings
+from rag_core.shared.settings import RunSettings
 from rag_workbench.strategies import engine_cache, register_builtin
 
 router = APIRouter()

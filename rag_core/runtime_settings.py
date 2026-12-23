@@ -23,8 +23,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from rag_workbench.config import settings
-from rag_workbench.core import usage_store
+from rag_core.config import settings
+from rag_core import usage_store
 
 # `app_settings` keys, one per knob. Exposed so the settings page's group table
 # and this module cannot drift apart.

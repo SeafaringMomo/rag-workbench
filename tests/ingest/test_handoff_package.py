@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from rag_workbench.shared import chunks, staging
+from rag_core.shared import chunks, staging
 
 
 @pytest.fixture()

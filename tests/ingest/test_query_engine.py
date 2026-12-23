@@ -49,7 +49,7 @@ def test_the_query_key_uses_the_resolved_ingest_targets(recording_pool) -> None:
     values would land on `data/lightrag/full/default/default/base` and read an
     empty index.
     """
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     ingest.query_engine()
 
@@ -80,7 +80,7 @@ def test_shutdown_engine_closes_the_pool(monkeypatch) -> None:
 
 def test_the_query_engine_uses_the_same_model_pair_as_the_write(recording_pool) -> None:
     """A different pair is a different cache entry, hence a different engine."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     ingest.query_engine()
 

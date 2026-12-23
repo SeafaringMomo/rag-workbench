@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from rag_workbench.core import object_keys
+from rag_core import object_keys
 
 # Mirrors `rag_store/sdk/validation.py` after `174c99a`: any UTF-8, these refused.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")

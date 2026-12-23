@@ -22,11 +22,11 @@ from fastapi import (APIRouter, BackgroundTasks, File, Form, HTTPException,
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import (add_job_item, create_job, get_job,
+from rag_core.config import settings
+from rag_core.usage_store import (add_job_item, create_job, get_job,
                                            list_jobs, update_job)
-from rag_workbench.shared import staging
-from rag_workbench.shared.settings import RunSettings
+from rag_core.shared import staging
+from rag_core.shared.settings import RunSettings
 from rag_workbench.split_plane import jobs as split_jobs
 from rag_workbench.split_plane import qa, split as split_service
 
@@ -269,5 +269,5 @@ async def staging_usage():
 
 @router.get("/v1/usage/summary")
 async def usage_summary():
-    from rag_workbench.core.usage_store import usage_summary as summary
+    from rag_core.usage_store import usage_summary as summary
     return summary()

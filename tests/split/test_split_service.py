@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_workbench.split_plane import chunking, qa, split
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 DOCUMENT = {
     "source": {"converter": "test"},

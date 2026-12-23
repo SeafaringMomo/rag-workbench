@@ -58,7 +58,7 @@ class FakeIngest:
 @pytest.fixture()
 def ingest_service(monkeypatch):
     fake = FakeIngest()
-    import rag_workbench.proxy.client as proxy_client
+    import rag_core.proxy.client as proxy_client
     monkeypatch.setattr(proxy_client, "ingest_client", lambda: fake)
     for module in (chat_routes, graph_routes):
         if hasattr(module, "ingest_client"):
@@ -99,7 +99,7 @@ def test_subgraph_is_normalized_for_the_canvas(client) -> None:
 
 
 def test_graph_failure_is_a_502_not_a_500(client, ingest_service, monkeypatch) -> None:
-    from rag_workbench.proxy.client import ServiceError
+    from rag_core.proxy.client import ServiceError
 
     ingest_service.overrides[("POST", "/v1/graph/labels/popular")] = ServiceError(
         "neo4j down", status=502, service="rag-ingest")
@@ -110,7 +110,7 @@ def test_graph_failure_is_a_502_not_a_500(client, ingest_service, monkeypatch) -
 
 def test_missing_lightrag_is_a_503(client, ingest_service) -> None:
     """The service says 503 when LightRAG is not installed; keep that meaning."""
-    from rag_workbench.proxy.client import ServiceError
+    from rag_core.proxy.client import ServiceError
 
     ingest_service.overrides[("POST", "/v1/graph/labels/popular")] = ServiceError(
         "install the extra", status=503, service="rag-ingest")

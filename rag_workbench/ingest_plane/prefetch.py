@@ -17,7 +17,7 @@ import logging
 import zipfile
 from pathlib import Path
 
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 logger = logging.getLogger(__name__)
 

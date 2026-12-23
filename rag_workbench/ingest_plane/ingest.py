@@ -32,12 +32,12 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
-from rag_workbench.config import settings
-from rag_workbench.core.object_keys import chunkset_key, document_key
+from rag_core.config import settings
+from rag_core.object_keys import chunkset_key, document_key
 from rag_workbench.core.object_store import put_bytes
-from rag_workbench.core.usage_store import connection, record_job_step, update_job_item
-from rag_workbench.shared import staging
-from rag_workbench.shared.settings import RunSettings, resolve
+from rag_core.usage_store import connection, record_job_step, update_job_item
+from rag_core.shared import staging
+from rag_core.shared.settings import RunSettings, resolve
 from rag_workbench.strategies.base import IndexRequest
 from rag_workbench.strategies.engine_cache import (
     PROFILE_ARCHIVE, PROFILE_FULL, PROFILE_GRAPH, PROFILE_VECTORS, PROFILES)

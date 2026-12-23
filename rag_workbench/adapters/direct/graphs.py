@@ -307,7 +307,7 @@ def graphs(database: str = "", workspace: str = "") -> DirectGraphAdapter:
     """The adapter wired to the configured Neo4j endpoint."""
     import os
 
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     def driver():
         from neo4j import AsyncGraphDatabase

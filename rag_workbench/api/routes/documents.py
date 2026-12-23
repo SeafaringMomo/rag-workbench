@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.api.routes.conversions import zip_headers
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import (connection, create_ingest_task,
+from rag_core.config import settings
+from rag_core.usage_store import (connection, create_ingest_task,
                                         get_ingest_task,
                                         get_setting, list_documents,
                                         recent_ingest_tasks, update_ingest_task)
@@ -52,7 +52,7 @@ async def documents():
 @router.get("/api/engines")
 async def engines_info():
     """The engine storage map shown by the settings page."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     return engines.describe()
 
 
@@ -127,8 +127,8 @@ async def materialize(doc_id: str, req: MaterializeRequest,
     task id. `mode=graph` asks LightRAG to extract entities/relations too,
     which is slow and costs one or more LLM calls per chunk.
     """
-    from rag_workbench.core.usage_store import get_setting
-    from rag_workbench.services import engines
+    from rag_core.usage_store import get_setting
+    from rag_core import engines
     with connection() as db:
         row = db.execute("SELECT name,engine,status FROM documents WHERE id=?",
                          (doc_id,)).fetchone()
@@ -168,7 +168,7 @@ def run_materialize_task(task_id: str, doc_id: str, skip_kg: bool,
 @router.get("/api/documents/{doc_id}/chunkset")
 async def chunkset_detail(doc_id: str, offset: int = 0, limit: int = 100):
     """Page through a chunk set for the in-browser preview."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     with connection() as db:
         row = db.execute("SELECT name,engine,bucket,chunkset_key,chunks FROM documents "
                          "WHERE id=?", (doc_id,)).fetchone()
@@ -193,7 +193,7 @@ async def chunkset_detail(doc_id: str, offset: int = 0, limit: int = 100):
 @router.get("/api/documents/{doc_id}/chunkset/download")
 async def chunkset_download(doc_id: str):
     """Download the readable slices as a ZIP (markdown + JSONL + manifest)."""
-    from rag_workbench.services import engines
+    from rag_core import engines
     with connection() as db:
         row = db.execute("SELECT name,engine,bucket,chunkset_key FROM documents "
                          "WHERE id=?", (doc_id,)).fetchone()
@@ -228,7 +228,7 @@ async def upload_document(
     mode: str = Form("index"),
     background_tasks: BackgroundTasks = None,
 ):
-    from rag_workbench.services import engines
+    from rag_core import engines
     filename = os.path.basename(file.filename or "upload")
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_UPLOAD_EXTENSIONS:

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.core import usage_scope
+from rag_core import usage_scope
 
 
 def test_submit_without_a_copy_loses_the_scope() -> None:
@@ -78,7 +78,7 @@ def fake_registry(monkeypatch):
             return SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content='{"pairs":[]}'))])
 
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module, "registry", FakeRegistry())
     return seen
 
@@ -86,7 +86,7 @@ def fake_registry(monkeypatch):
 @pytest.fixture()
 def qa_env(tmp_path, monkeypatch):
     from rag_workbench.split_plane import qa
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -200,7 +200,7 @@ def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
 
 def test_the_job_usage_rows_name_their_job() -> None:
     """`usage_for_job` is what the page reads; the rows must carry the id."""
-    from rag_workbench.core import usage_store
+    from rag_core import usage_store
     import tempfile, pathlib
 
     with tempfile.TemporaryDirectory() as tmp:

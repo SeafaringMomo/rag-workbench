@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings, usage_store
+from rag_core.config import settings
+from rag_core import runtime_settings, usage_store
 
 
 @pytest.fixture()
@@ -58,7 +58,7 @@ def test_a_false_boolean_is_not_folded_into_the_default(store) -> None:
 
 
 def test_mineru_values_saved_in_the_ui_reach_the_request_params(store) -> None:
-    from rag_workbench.parsing import mineru_client
+    from rag_core.parsing import mineru_client
 
     usage_store.set_settings({runtime_settings.MINERU_BACKEND: "vlm",
                               runtime_settings.MINERU_PARSE_METHOD: "ocr"})
@@ -70,7 +70,7 @@ def test_mineru_values_saved_in_the_ui_reach_the_request_params(store) -> None:
 
 
 def test_a_per_request_override_beats_the_stored_setting(store) -> None:
-    from rag_workbench.parsing import mineru_client
+    from rag_core.parsing import mineru_client
 
     usage_store.set_settings({runtime_settings.MINERU_BACKEND: "vlm"})
 
@@ -94,7 +94,7 @@ def test_the_split_route_forwards_inline_overrides(monkeypatch) -> None:
             return {"job_id": "sp_1", "status": "queued"}
 
     monkeypatch.setattr(
-        "rag_workbench.proxy.client.split_client", lambda: FakeClient()
+        "rag_core.proxy.client.split_client", lambda: FakeClient()
     )
     monkeypatch.setattr(split_routes, "split_client", lambda: FakeClient(),
                         raising=False)

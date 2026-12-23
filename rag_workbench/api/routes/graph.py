@@ -33,7 +33,7 @@ async def _call(method: str, path: str, **request) -> dict:
     The service call is blocking (`httpx` sync client), so it runs in a thread
     and is bounded: a graph read that hangs must not hold a request slot.
     """
-    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_core.proxy.client import ServiceError, ingest_client
 
     def invoke() -> dict:
         return ingest_client().request(method, path, **request)

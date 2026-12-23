@@ -244,7 +244,7 @@ def _filter_by_radius(hits: list[VectorHit], radius: float | None) -> list[Vecto
 
 def vectors(collection_default: str = "") -> DirectVectorAdapter:
     """The adapter wired to the configured Milvus endpoint."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
     from rag_workbench.core.settings_store import milvus_client
 
     return DirectVectorAdapter(

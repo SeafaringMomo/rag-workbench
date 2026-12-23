@@ -14,10 +14,10 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from rag_workbench.api.routes.conversions import zip_headers
-from rag_workbench.config import settings
+from rag_core.config import settings
 from rag_workbench.proxy import jobs as jobs_proxy
-from rag_workbench.proxy.client import ServiceError, split_client
-from rag_workbench.core.usage_store import list_jobs
+from rag_core.proxy.client import ServiceError, split_client
+from rag_core.usage_store import list_jobs
 from rag_workbench.split_plane import split as split_service
 
 router = APIRouter()
@@ -115,8 +115,8 @@ async def _submit_split(*, file, payload: bytes, filename: str, ext: str,
     import hashlib
     from datetime import datetime, timezone
 
-    from rag_workbench.core.object_keys import document_key
-    from rag_workbench.core.usage_store import connection
+    from rag_core.object_keys import document_key
+    from rag_core.usage_store import connection
 
     digest = hashlib.sha256(payload).hexdigest()
     now = datetime.now(timezone.utc).isoformat()
@@ -252,7 +252,7 @@ async def parse_zip(doc_id: str):
 @router.delete("/api/split/documents/{doc_id}")
 async def remove_document(doc_id: str):
     """Delete a staged document. An indexed one is refused (use ingest delete)."""
-    from rag_workbench.core.usage_store import connection
+    from rag_core.usage_store import connection
     with connection() as db:
         row = db.execute("SELECT status FROM documents WHERE id=?", (doc_id,)).fetchone()
     # The row is this process's, so the decision to refuse an indexed document

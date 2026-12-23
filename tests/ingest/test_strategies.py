@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.shared.settings import RunSettings
+from rag_core.shared.settings import RunSettings
 from rag_workbench.strategies import (IndexRequest, IndexResult, get, names,
                                       register, unregister)
 
@@ -87,7 +87,7 @@ def test_the_native_strategy_builds_a_real_object_key(monkeypatch) -> None:
                         lambda *a, **k: captured.update(k) or 1)
     import rag_workbench.core.settings_store as store
     monkeypatch.setattr(store, "milvus_client", lambda: Client())
-    import rag_workbench.core.model_registry as models
+    import rag_core.model_registry as models
     monkeypatch.setattr(models.registry, "embed", lambda texts, model=None: [[0.1]] * len(texts))
 
     CharChunkStrategy().index(IndexRequest(

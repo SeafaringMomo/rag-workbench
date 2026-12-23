@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from rag_core.chunkers import char, token, units
 from rag_workbench.split_plane import chunking
 
 DOCUMENT = {
@@ -101,7 +102,7 @@ def test_lightrag_rejects_limits_lightrag_itself_rejects() -> None:
 
 
 def test_lightrag_without_the_package_fails_loudly(monkeypatch) -> None:
-    from rag_workbench.services import lightrag_runtime
+    from rag_core import lightrag_runtime
 
     def refuse():
         raise lightrag_runtime.LightRAGRuntimeError("no lightrag")
@@ -115,6 +116,19 @@ def test_chunk_unit_names_the_engines_unit() -> None:
     assert chunking.chunk_unit("native") == "char"
     assert chunking.chunk_unit("lightrag") == "token"
     assert chunking.chunk_unit("") == "char"
+
+
+def test_both_chunkers_live_below_both_planes() -> None:
+    """Both chunkers sit in the contract layer, not in either plane.
+
+    The character chunker's documented floor is 100 characters (the same
+    validation the native embedder has always applied), so the smoke call uses
+    a legal size rather than an arbitrary small one.
+    """
+    assert units.chunk_unit("lightrag") == "token"
+    assert units.chunk_unit("native") == "char"
+    assert char.split_text("a b c", 100, 0) == ["a b c"]
+    assert token.MIN_LIGHTRAG_CHUNK_TOKENS == 64
 
 
 # ---------------------------------------------------------------- rendering

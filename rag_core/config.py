@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 
-from rag_workbench.paths import DATA_DIR, ENV_FILE, LOGS_DIR, PROJECT_ROOT
+from rag_core.paths import DATA_DIR, ENV_FILE, LOGS_DIR, PROJECT_ROOT
 
 # Explicit .env location: the project root, not the directory the process was
 # started from, so the app behaves the same however it is launched or relocated.
@@ -113,7 +113,8 @@ class Settings:
         os.getenv("LIGHTRAG_CHUNK_OVERLAP_SIZE", "100"))
     # ------------------------------------------------------- storage gateway
     # Which backend serves each storage port is decided in
-    # `rag_workbench/runtime` from `STORAGE_BACKEND` / `PORT_BACKENDS`; it is
+    # the control plane's `runtime` package from `STORAGE_BACKEND` /
+    # `PORT_BACKENDS`; it is
     # deliberately not a field here, so nothing can read a second copy of it.
     # The gateway runs as its own service (its own repository), so the
     # workbench reads the handful of values it needs to *reach* it here rather

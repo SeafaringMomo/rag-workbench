@@ -16,12 +16,12 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from rag_workbench.config import settings
-from rag_workbench.shared.settings import RunSettings, resolve
-from rag_workbench.core.usage_store import (add_job_item, connection, record_job_step,
+from rag_core.config import settings
+from rag_core.shared.settings import RunSettings, resolve
+from rag_core.usage_store import (add_job_item, connection, record_job_step,
                                         update_job, update_job_item)
 from rag_workbench.split_plane import ai_chunking, chunking, qa
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
         update_job_item(job_id, doc_id, status="failed", error=str(exc)[:2000])
         raise
 
-    from rag_workbench.parsing import document_parser
+    from rag_core.parsing import document_parser
     text = document_parser.document_text(document)
     if not text.strip():
         error = "No text was extracted from the uploaded document"

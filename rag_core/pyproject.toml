@@ -24,3 +24,8 @@ dependencies = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["rag_core"]
+# The vendored tiktoken encodings have no file extension, so hatch's default
+# inclusion rules would skip them; the wheel must carry them or an offline
+# install cannot chunk. See vendor/tiktoken/README.md.
+[tool.hatch.build.targets.wheel.force-include]
+"vendor/tiktoken" = "rag_core/vendor/tiktoken"

@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rag_workbench.apps import ingest_app
-from rag_workbench.core import ledger
+from rag_core import ledger
 
 
 @pytest.fixture()
@@ -41,7 +41,7 @@ def test_the_service_mounts_only_its_own_surface(client) -> None:
 
 
 def test_a_restart_fails_orphaned_running_jobs(client) -> None:
-    from rag_workbench.core.usage_store import create_job, get_job, update_job
+    from rag_core.usage_store import create_job, get_job, update_job
 
     create_job("in_orphan", "ingest", {"profile": "full"})
     update_job("in_orphan", status="running")

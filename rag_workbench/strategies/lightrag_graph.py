@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
-from rag_workbench.config import settings
+from rag_core.config import settings
 from rag_workbench.strategies.base import IndexRequest, IndexResult
 from rag_workbench.strategies.engine_cache import engine_cache
 

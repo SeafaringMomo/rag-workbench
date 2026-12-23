@@ -25,7 +25,7 @@ import sys
 import threading
 from pathlib import Path
 
-from rag_workbench.paths import PROJECT_ROOT
+from rag_core.paths import PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 

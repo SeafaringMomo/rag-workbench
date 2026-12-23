@@ -5,8 +5,8 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from rag_workbench.config import settings
-from rag_workbench.core import ledger
+from rag_core.config import settings
+from rag_core import ledger
 
 
 def _path() -> str:
@@ -42,7 +42,7 @@ def record_usage(model: str, task: str, input_tokens: int = 0, output_tokens: in
     call site is what keeps the four `registry` call paths from each having to
     remember it.
     """
-    from rag_workbench.core import usage_scope
+    from rag_core import usage_scope
 
     resolved_domain = domain or usage_scope.current_domain()
     resolved_job = job_id or usage_scope.current_job_id()
@@ -106,14 +106,14 @@ def set_settings(values: dict[str, str]) -> None:
                        [(key, value, now) for key, value in values.items()])
     # `runtime_settings` caches its reads; without this a saved value would not
     # take effect until the process restarted, which is the bug it fixed.
-    from rag_workbench.core import runtime_settings
+    from rag_core import runtime_settings
     runtime_settings.invalidate()
 
 
 def delete_settings(keys: list[str]) -> None:
     with connection() as db:
         db.executemany("DELETE FROM app_settings WHERE key=?", [(key,) for key in keys])
-    from rag_workbench.core import runtime_settings
+    from rag_core import runtime_settings
     runtime_settings.invalidate()
 
 

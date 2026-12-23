@@ -92,7 +92,7 @@ def _store_client():
     """A `/v1` client, with a refreshing token store when the gateway is oauth."""
     from rag_workbench.adapters.store.client import client_from_settings
     from rag_workbench.adapters.store.token_store import TokenStore
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
     if (settings.gateway_auth_mode or "").strip().lower() != "oauth":
         return client_from_settings()
@@ -121,7 +121,7 @@ def _refresh_token(settings):
 
 
 def _build() -> _BoundRuntime:
-    from rag_workbench.config import settings
+    from rag_core.config import settings
     from rag_workbench.adapters.direct import graphs as direct_graphs
     from rag_workbench.adapters.direct import kv as direct_kv
     from rag_workbench.adapters.direct import objects as direct_objects

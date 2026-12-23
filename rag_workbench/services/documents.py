@@ -8,13 +8,13 @@ import json
 import logging
 import zipfile
 from datetime import datetime, timezone
-from rag_workbench.config import settings
-from rag_workbench.core import runtime_settings
-from rag_workbench.shared.settings import RunSettings, resolve
+from rag_core.config import settings
+from rag_core import runtime_settings
+from rag_core.shared.settings import RunSettings, resolve
 from rag_workbench.services.embedding import content_hash, delete_document_vectors, ensure_collection, insert_chunks, split_text
-from rag_workbench.core.object_keys import document_key
+from rag_core.object_keys import document_key
 from rag_workbench.core.object_store import put_file, remove_file
-from rag_workbench.core.usage_store import connection, update_ingest_task
+from rag_core.usage_store import connection, update_ingest_task
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def parse_document(path: str, filename: str, raw: bytes | None = None,
     fail. `mineru_options` carries the split page's inline choices (backend,
     parse method) and wins over the settings page for this one document.
     """
-    from rag_workbench.parsing import document_parser, mineru_client
+    from rag_core.parsing import document_parser, mineru_client
     snapshot = resolve(snapshot)
     ext = os.path.splitext(filename)[1].lower()
 
@@ -78,7 +78,7 @@ def parse_document(path: str, filename: str, raw: bytes | None = None,
 
 def convert_document(path: str, filename: str, raw: bytes | None = None) -> str:
     """Backwards-compatible helper returning only the flattened text."""
-    from rag_workbench.parsing import document_parser
+    from rag_core.parsing import document_parser
     document = parse_document(path, filename, raw)
     text = document_parser.document_text(document)
     if not text:
@@ -88,14 +88,14 @@ def convert_document(path: str, filename: str, raw: bytes | None = None) -> str:
 
 def conversion_object_keys(doc_id: str, filename: str) -> tuple[str, str]:
     """Object keys for the unified JSON and the flattened Markdown."""
-    from rag_workbench.core.object_keys import artifact_key
+    from rag_core.object_keys import artifact_key
     return (artifact_key(doc_id, filename, ".json"),
             artifact_key(doc_id, filename, ".md"))
 
 
 def save_conversion_artifacts(doc_id: str, filename: str, document: dict) -> tuple[str, str, int]:
     """Persist unified JSON + Markdown to MinIO. Returns (json_key, md_key, bytes)."""
-    from rag_workbench.parsing import document_parser
+    from rag_core.parsing import document_parser
     json_key, md_key = conversion_object_keys(doc_id, filename)
     payload = document_parser.dump_json(document)
     put_file_bytes(payload, json_key, "application/json")
@@ -169,7 +169,7 @@ def _engine_chunk_defaults(engine: str, chunk_size: int | None,
     `lightrag`. Falling back to `settings.chunk_size` for a LightRAG document
     would record a character count as a token count.
     """
-    from rag_workbench.services import engines
+    from rag_core import engines
     if engines.normalize_engine(engine) == engines.ENGINE_LIGHTRAG:
         size = (runtime_settings.chunk_token_size()
                 if chunk_size is None else chunk_size)
@@ -196,8 +196,8 @@ def build_chunk_set(*, doc_id: str, filename: str, path: str | None,
     while the chunk set is downloadable. Both engines use their own chunker, so
     the stored slices are the ones `materialize_document` would index.
     """
-    from rag_workbench.parsing import document_parser
-    from rag_workbench.services import engines
+    from rag_core.parsing import document_parser
+    from rag_core import engines
     from rag_workbench.split_plane import chunking, chunksets
 
     engine = engines.normalize_engine(engine or settings.default_engine)
@@ -284,7 +284,7 @@ def materialize_document(*, doc_id: str, skip_kg: bool = False,
     the text back to LightRAG's own chunker (so its index matches the download)
     with `skip_kg=True` when the caller chose vectors-only.
     """
-    from rag_workbench.services import engines
+    from rag_core import engines
     from rag_workbench.split_plane import chunking, chunksets
     with connection() as db:
         row = db.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
@@ -427,8 +427,8 @@ def ingest_document(*, doc_id: str, filename: str, path: str | None, raw: bytes 
     is already durable in the LightRAG bucket, so the index can be rebuilt,
     but silently reporting `ready` would claim an index that does not exist.
     """
-    from rag_workbench.parsing import document_parser
-    from rag_workbench.services import engines
+    from rag_core.parsing import document_parser
+    from rag_core import engines
     engine = (engines.ENGINE_LIGHTRAG
               if lightrag else engines.normalize_engine(engine or settings.default_engine))
     target_bucket = engines.minio_bucket(engine)
@@ -482,7 +482,7 @@ def ingest_document(*, doc_id: str, filename: str, path: str | None, raw: bytes 
          f"提取 {len(text)} 个字符，切分为 {len(chunks)} 段")
 
     step("embedding", "processing", f"正在使用 {target_embedding} 生成向量")
-    from rag_workbench.core.model_registry import registry
+    from rag_core.model_registry import registry
     vectors = registry.embed(chunks, embedding_model)
     dims = {len(v) for v in vectors}
     if len(dims) != 1:
@@ -560,7 +560,7 @@ def ingest(path: str, filename: str, raw: bytes, content_type: str,
     `chunk_only=True` stops after splitting (`build_chunk_set`), leaving the
     row `chunked` for a later `materialize_document` call.
     """
-    from rag_workbench.services import engines
+    from rag_core import engines
     engine = (engines.ENGINE_LIGHTRAG
               if lightrag else engines.normalize_engine(engine or settings.default_engine))
     chunk_size, chunk_overlap = _engine_chunk_defaults(
@@ -642,7 +642,7 @@ def ingest(path: str, filename: str, raw: bytes, content_type: str,
         logger.exception("Document %s failed doc_id=%s name=%s",
                          "chunking" if chunk_only else "indexing", doc_id, filename)
         if task_id:
-            from rag_workbench.core.usage_store import get_ingest_task
+            from rag_core.usage_store import get_ingest_task
             task = get_ingest_task(task_id)
             failed_step = task["current_step"] if task else "persist"
             update_ingest_task(task_id, failed_step, "failed", str(exc)[:300],
@@ -680,7 +680,7 @@ def reindex_document(doc_id: str, chunk_size: int, chunk_overlap: int) -> dict:
     LightRAG row they are **token** limits and are handed to LightRAG's chunker
     for this rebuild (and recorded as such on the row).
     """
-    from rag_workbench.services import engines
+    from rag_core import engines
     with connection() as db:
         row = db.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
     if not row:
@@ -747,8 +747,8 @@ def _ingest_lightrag_remote(*, doc_id: str, filename: str, text: str,
     it does for the split page, so there is one definition of what a document to
     index looks like rather than a second one shaped for this path.
     """
-    from rag_workbench.proxy.client import ServiceError, ingest_client
-    from rag_workbench.shared import staging
+    from rag_core.proxy.client import ServiceError, ingest_client
+    from rag_core.shared import staging
 
     step("split", "completed", "文本已提取；切分与向量化交给 LightRAG 处理")
     for key, message in (("embedding", "由 LightRAG 内部调用同一 Embedding 模型"),
@@ -807,7 +807,7 @@ def _ingest_lightrag_remote(*, doc_id: str, filename: str, text: str,
 def _reindex_lightrag(row, document: dict, bucket: str,
                       chunk_token_size: int, chunk_overlap_token_size: int) -> dict:
     """Delete the old graph contributions, then index the document again."""
-    from rag_workbench.proxy.client import ServiceError, ingest_client
+    from rag_core.proxy.client import ServiceError, ingest_client
     doc_id = row["id"]
     try:
         try:
@@ -830,7 +830,7 @@ def _reindex_lightrag(row, document: dict, bucket: str,
 
 
 def delete_document(doc_id: str) -> None:
-    from rag_workbench.services import engines
+    from rag_core import engines
     with connection() as db:
         row = db.execute("SELECT object_key,collection_name,engine,bucket,chunkset_key "
                          "FROM documents WHERE id=?",
@@ -843,7 +843,7 @@ def delete_document(doc_id: str) -> None:
         from rag_workbench.split_plane import chunksets
         chunksets.remove_chunkset(doc_id, bucket)
     if engine == engines.ENGINE_LIGHTRAG:
-        from rag_workbench.proxy.client import ServiceError, ingest_client
+        from rag_core.proxy.client import ServiceError, ingest_client
         try:
             try:
                 ingest_client().request("DELETE", f"/v1/documents/{doc_id}")

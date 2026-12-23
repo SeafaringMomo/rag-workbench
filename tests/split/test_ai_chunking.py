@@ -30,7 +30,7 @@ def document(text: str = BODY) -> dict:
 
 def body_of(text: str = BODY) -> str:
     """The text the splitter actually sees (the same target the chunker uses)."""
-    from rag_workbench.parsing.document_parser import document_text
+    from rag_core.parsing.document_parser import document_text
     return document_text(document(text))
 
 
@@ -45,7 +45,7 @@ def fake_model(monkeypatch, payload_by_call):
         return SimpleNamespace(choices=[SimpleNamespace(
             message=SimpleNamespace(content=content))])
 
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "chat", chat)
     return calls
 
@@ -165,7 +165,7 @@ def test_short_slices_are_merged_into_a_neighbour(monkeypatch) -> None:
 
 # ----------------------------------------------------------------- fallback
 def test_a_total_model_failure_falls_back_to_fixed_chunking(monkeypatch) -> None:
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
 
     def broken(*args, **kwargs):
         raise RuntimeError("model down")
@@ -185,7 +185,7 @@ def test_a_total_model_failure_falls_back_to_fixed_chunking(monkeypatch) -> None
 
 
 def test_failure_without_fallback_raises(monkeypatch) -> None:
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
 
     def broken(*args, **kwargs):
         raise RuntimeError("model down")

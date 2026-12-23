@@ -9,7 +9,7 @@ task sets one here and every `record_usage` call inside picks it up.
 
 * `ThreadPoolExecutor.submit()` does **not** copy the caller's context, so a
   task body must `set()` its own scope rather than rely on the submitting
-  thread (see `split_plane`'s pool);
+  thread (see the split plane's pool);
 * `run_coroutine_threadsafe` **does** copy it, which is what carries the scope
   into LightRAG's dedicated loop thread;
 * a nested pool needs `contextvars.copy_context()` explicitly, which the chunk

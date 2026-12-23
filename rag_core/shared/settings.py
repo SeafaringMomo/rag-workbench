@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from rag_workbench.core import runtime_settings
+from rag_core import runtime_settings
 
 
 @dataclass(frozen=True)

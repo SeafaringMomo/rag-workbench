@@ -10,8 +10,8 @@ import re
 
 from fastapi import APIRouter, HTTPException
 
-from rag_workbench.config import settings
-from rag_workbench.core.usage_store import usage_for_job, usage_summary
+from rag_core.config import settings
+from rag_core.usage_store import usage_for_job, usage_summary
 
 router = APIRouter()
 

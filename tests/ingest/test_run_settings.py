@@ -5,8 +5,8 @@ import dataclasses
 
 import pytest
 
-from rag_workbench.core import runtime_settings
-from rag_workbench.shared.settings import RunSettings, resolve
+from rag_core import runtime_settings
+from rag_core.shared.settings import RunSettings, resolve
 
 _KNOBS = {
     "chunk_token_size": 200, "chunk_overlap_token_size": 20,
@@ -145,7 +145,7 @@ def test_the_ingest_job_runner_freezes_a_snapshot(monkeypatch) -> None:
     """
     from rag_workbench.ingest_plane import ingest
     from rag_workbench.ingest_plane import jobs as ingest_jobs
-    from rag_workbench.shared.settings import RunSettings as Frozen
+    from rag_core.shared.settings import RunSettings as Frozen
 
     frozen = Frozen.snapshot()
     seen: list = []

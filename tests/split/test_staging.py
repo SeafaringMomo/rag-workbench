@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from rag_workbench.split_plane import chunking
-from rag_workbench.shared import staging
+from rag_core.shared import staging
 
 
 @pytest.fixture()
