@@ -66,3 +66,19 @@ def test_the_split_chat_model_is_the_models_group(client) -> None:
     client.put("/v1/settings/split-model", json={"values": {"chat_model": "m-x"}})
 
     assert split_chat_model() == "m-x"
+
+
+def test_an_empty_saved_chat_model_falls_back_to_the_env_default(client) -> None:
+    """A stored empty string is 'unset', not a model named ''.
+
+    `current("split-model")` already treats `""` as unset; the fallback an AI
+    split / QA run uses must agree, or a blank save would silently send an empty
+    model name to the provider.
+    """
+    from rag_core.config import settings
+    from rag_split.settings import split_chat_model
+
+    client.put("/v1/settings/split-model", json={"values": {"chat_model": ""}})
+
+    assert split_chat_model() == settings.chat_model
+

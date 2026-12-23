@@ -69,8 +69,12 @@ GROUPS: dict[str, dict[str, tuple[str, object, type]]] = {
 
 
 def split_chat_model() -> str:
-    """The model an AI split / QA run falls back to when none was supplied."""
-    return get_setting("split.chat_model", settings.chat_model)
+    """The model an AI split / QA run falls back to when none was supplied.
+
+    A stored empty string means "unset", exactly as `current("split-model")`
+    treats it; without that, a blank save would send an empty model name.
+    """
+    return get_setting("split.chat_model", "") or settings.chat_model
 
 
 def current(group: str) -> dict:
