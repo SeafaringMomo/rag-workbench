@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes.conversions import zip_headers
+from rag_core.zip_headers import zip_headers
 from rag_core.config import settings
 from rag_core.usage_store import (connection, create_ingest_task,
                                         get_ingest_task,

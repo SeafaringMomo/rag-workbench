@@ -171,6 +171,12 @@ class Settings:
     # Chunk sets are written to a local staging area first. Splitting therefore
     # needs no database and no MCP gateway, and indexing later only reads it.
     staging_dir: str = _path("STAGING_DIR", str(DATA_DIR / "staging"))
+    # Whether the split service's conversion artifacts are mirrored to MinIO.
+    # Off by default: a conversion writes `data/conversions/<id>/...` on local
+    # disk and the process never imports a storage client, so converting works
+    # while the gateway, MinIO and Milvus are all down. `rag_split.artifacts`
+    # reads the environment at call time and uses this only as the fallback.
+    split_minio_enabled: bool = _bool("SPLIT_MINIO_ENABLED", False)
     # AI chunking: the model sees a window of text and returns boundary anchors
     # (never rewrite the body). `window_chars` is context size, not a slice
     # size; the limits below are enforced on the produced slices.

@@ -22,7 +22,8 @@ from rag_core.logging_config import configure_logging
 from rag_core.config import settings
 from rag_core import ledger
 from rag_core.proxy.client import ServiceError
-from rag_split import jobs
+from rag_split import conversions, jobs
+from rag_split.conversions_routes import router as conversions_router
 from rag_split.routes import router
 
 logger = logging.getLogger(__name__)
@@ -38,8 +39,10 @@ async def lifespan(_app: FastAPI):
     # A previous process may have been killed mid-split; its rows would otherwise
     # claim work is in progress for the life of this one.
     jobs.recover_orphans()
+    conversions.recover_stale_conversions()
     yield
     jobs.shutdown()
+    conversions.shutdown()
 
 
 app = FastAPI(title="rag-split", version=APP_VERSION, lifespan=lifespan)
@@ -52,6 +55,9 @@ async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
 
 
 app.include_router(router)
+# Conversions are parsing work, so they belong to the plane that parses; the
+# split page already calls this service directly.
+app.include_router(conversions_router)
 
 
 def recover_orphans() -> list[str]:

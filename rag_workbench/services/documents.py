@@ -1,12 +1,14 @@
-"""Document conversion and indexing pipeline."""
+"""Document indexing pipeline (the legacy upload/materialize path).
+
+Conversions live in `rag_split.conversions` now; this module keeps only what
+the legacy upload path in `api/routes/documents.py` still calls, which Task 8
+deletes whole.
+"""
 from __future__ import annotations
 
-import io
+import logging
 import os
 import uuid
-import json
-import logging
-import zipfile
 from datetime import datetime, timezone
 from rag_core.config import settings
 from rag_core import runtime_settings
@@ -35,80 +37,6 @@ def convert_document(path: str, filename: str, raw: bytes | None = None) -> str:
     if not text:
         raise ValueError("No text was extracted from the uploaded document")
     return text
-
-
-def conversion_object_keys(doc_id: str, filename: str) -> tuple[str, str]:
-    """Object keys for the unified JSON and the flattened Markdown."""
-    from rag_core.object_keys import artifact_key
-    return (artifact_key(doc_id, filename, ".json"),
-            artifact_key(doc_id, filename, ".md"))
-
-
-def save_conversion_artifacts(doc_id: str, filename: str, document: dict) -> tuple[str, str, int]:
-    """Persist unified JSON + Markdown to MinIO. Returns (json_key, md_key, bytes)."""
-    from rag_core.parsing import document_parser
-    json_key, md_key = conversion_object_keys(doc_id, filename)
-    payload = document_parser.dump_json(document)
-    put_file_bytes(payload, json_key, "application/json")
-    put_file_bytes((document.get("markdown") or "").encode("utf-8"), md_key, "text/markdown")
-    logger.info("Conversion artifacts saved doc_id=%s json_key=%s bytes=%d", doc_id, json_key, len(payload))
-    return json_key, md_key, len(payload)
-
-
-def put_file_bytes(payload: bytes, object_name: str, content_type: str) -> str:
-    from rag_storage import object_store
-    return object_store.put_bytes(payload, object_name, content_type)
-
-
-def load_conversion_json(conversion: dict) -> dict:
-    """Read a stored unified document JSON back from object storage."""
-    from rag_storage import object_store
-    return json.loads(object_store.get_bytes(conversion["json_key"]).decode("utf-8"))
-
-
-def build_conversion_zip(conversions: list[dict]) -> bytes:
-    """Bundle stored Markdown/JSON (and extracted images) into one ZIP."""
-    from rag_storage import object_store
-    buffer = io.BytesIO()
-    used_names: set[str] = set()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for conversion in conversions:
-            base = os.path.splitext(os.path.basename(conversion["filename"]))[0] or conversion["id"]
-            folder = base
-            suffix = 2
-            while folder in used_names:
-                folder = f"{base}-{suffix}"
-                suffix += 1
-            used_names.add(folder)
-            for key, member in ((conversion.get("md_key"), f"{base}.md"),
-                                (conversion.get("json_key"), f"{base}.json")):
-                if not key:
-                    continue
-                try:
-                    archive.writestr(f"{folder}/{member}",
-                                     object_store.get_bytes(key))
-                except Exception as exc:
-                    logger.warning("Conversion artifact missing key=%s error=%s", key, exc)
-            # Images are embedded in the JSON as data URIs; export them as files too.
-            try:
-                document = load_conversion_json(conversion)
-            except Exception:
-                continue
-            for image in document.get("images") or []:
-                data_uri = image.get("data_uri") or ""
-                if ";base64," not in data_uri:
-                    continue
-                import base64
-                header, encoded = data_uri.split(";base64,", 1)
-                ext = ".jpg" if "jpeg" in header or "jpg" in header else ".png"
-                name = os.path.basename(image.get("name") or f"image{ext}")
-                if not os.path.splitext(name)[1]:
-                    name += ext
-                try:
-                    archive.writestr(f"{folder}/images/{name}", base64.b64decode(encoded))
-                except Exception:
-                    continue
-    return buffer.getvalue()
 
 
 def _engine_chunk_defaults(engine: str, chunk_size: int | None,

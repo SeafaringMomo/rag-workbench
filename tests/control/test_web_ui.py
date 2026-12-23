@@ -89,6 +89,9 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
 
 
 # Paths owned by `rag-split`; the frontend reaches them at `/v1` after Task 13.
+# `/api/conversions*` is now `/v1/conversions*` on `rag-split` (Task 6 moved the
+# routes); `endpoints.ts` still names the old path until Task 13 rewires it, so
+# the exemption stays — stale, but honest about what the page does today.
 _SPLIT_PAGE_PREFIXES = ("/api/split/", "/api/conversions")
 
 

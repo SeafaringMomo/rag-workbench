@@ -37,18 +37,19 @@ def test_document_surface() -> None:
     } <= endpoint_pairs()
 
 
-def test_conversion_surface() -> None:
-    assert {
-        ("GET", "/api/conversions"),
-        ("POST", "/api/conversions"),
-        ("GET", "/api/conversions/{conversion_id}"),
-        ("DELETE", "/api/conversions/{conversion_id}"),
-        ("GET", "/api/conversions/{conversion_id}/preview"),
-        ("POST", "/api/conversions/{conversion_id}/retry"),
-        ("POST", "/api/conversions/{conversion_id}/index"),
-        ("GET", "/api/conversions/{conversion_id}/download"),
-        ("POST", "/api/conversions/download"),
-    } <= endpoint_pairs()
+def test_conversions_are_served_by_the_split_service() -> None:
+    """Conversion routes are not this process's surface any more.
+
+    They moved to `rag-split` at `/v1/conversions` (and `POST .../index` was
+    retired), so the control plane must not answer them and the split app must.
+    The split side's own contract test lives in
+    `tests/split/test_conversions_local.py`; this half pins the removal.
+    """
+    control = endpoint_pairs()
+    assert not {(method, path) for method, path in control
+                if path.startswith("/api/conversions")}
+    assert not {(method, path) for method, path in control
+                if path.startswith("/v1/conversions")}
 
 
 def test_chat_system_and_usage_surface() -> None:

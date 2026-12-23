@@ -88,7 +88,7 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
         "rag_workbench.api.routes.system",
         "rag_workbench.core.reconcile",
         "rag_workbench.services.documents",
-        "rag_workbench.services.conversions",
+        "rag_split.conversions",
     )
     import importlib
 

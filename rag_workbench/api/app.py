@@ -1,8 +1,11 @@
 """FastAPI application: assembly only.
 
 Route behaviour lives in `rag_workbench.api.routes.*`; shared singletons (the
-conversion pool, health cache, logger) in `rag_workbench.api.runtime`. This module
-mounts them, installs the request-id middleware and serves the static UI.
+health cache, the logger) in `rag_workbench.api.runtime`. This module mounts
+them, installs the request-id middleware and serves the static UI.
+
+Conversions and splitting are `rag-split`'s now, and their routes are at `/v1`
+on that service; this process no longer mounts them.
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes import (chat, conversions, documents, graph,
+from rag_workbench.api.routes import (chat, documents, graph,
                                       ingest, internal, jobs,
                                       services, settings as settings_routes,
                                       system, usage)
@@ -89,7 +92,6 @@ app.include_router(internal.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(graph.router)
-app.include_router(conversions.router)
 app.include_router(jobs.router)
 app.include_router(ingest.router)
 app.include_router(settings_routes.router)

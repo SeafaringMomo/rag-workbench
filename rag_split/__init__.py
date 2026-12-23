@@ -12,8 +12,8 @@ to all five packages.
 """
 from __future__ import annotations
 
-from rag_split import ai_chunking, chunking, jobs, qa, settings, split
+from rag_split import ai_chunking, artifacts, chunking, jobs, qa, settings, split
 
 APP_NAME = "rag-split"
 
-__all__ = ["ai_chunking", "chunking", "jobs", "qa", "settings", "split"]
+__all__ = ["ai_chunking", "artifacts", "chunking", "jobs", "qa", "settings", "split"]
