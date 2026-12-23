@@ -575,7 +575,7 @@ id 的便捷方法。
 无剩余阻塞项。P16 可与其他计划同时排期。
 
 > 修复记录见 store 侧 `rag-store-document/RAG-WORKBENCH-DOCUMENT.md`；
-> 本仓库的原始反馈存档在 `docs/RAG-STORE-API-FEEDBACK.md`。
+> 反馈记录见 rag-store 仓库的 `RAG-WORKBENCH-API-FEEDBACK.md`。
 
 ### 10.5 LightRAG 接入方式：自包含适配层（甲方案）
 
@@ -971,7 +971,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 ### P6–P8 — 策略化、分层与设置快照
 
 这三项合并为一组，详细任务拆分见
-[`docs/plans/2026-12-21-p6-p8-strategies-and-layers.md`](plans/2026-12-21-p6-p8-strategies-and-layers.md)。
+`docs/plans/2026-12-21-p6-p8-strategies-and-layers.md`。
 **状态：已完成。** 本节记录范围、与初版设计不同的决定，以及执行中才暴露的两点。
 
 **范围**
@@ -1032,7 +1032,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 ### P9 — 中台代理与回调
 
 > 详细任务拆分见
-> [`docs/plans/2026-12-21-p9-p13-three-processes.md`](plans/2026-12-21-p9-p13-three-processes.md)
+> `docs/plans/2026-12-21-p9-p13-three-processes.md`
 > （P9–P13 合并为一份计划，共 9 个任务）。
 
 **修改点**
@@ -1121,7 +1121,7 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 ### P14 — 前端
 
 > 详细任务拆分见
-> [`docs/plans/2026-12-21-p14-p17-adapter-and-finish.md`](plans/2026-12-21-p14-p17-adapter-and-finish.md)
+> `docs/plans/2026-12-21-p14-p17-adapter-and-finish.md`
 > （P14–P17 合并为一份计划；其中侧栏、设置页、本域 Token 卡片已于 2026-12-20 完成）。
 
 **修改点**
@@ -1234,7 +1234,8 @@ STRATEGIES = {"char_chunk": CharChunkStrategy(),
 `id_mode` 均 422）、没有按条件删除向量行的路由、读回与检索都不返回向量、没有
 按 id 批量读节点/边。此外还有两条既有缺陷：`GET /v1/graph/edges` 与
 `GET /v1/graph/nodes` 静默忽略查询参数，以及 REST 写入无法写入 Milvus 直接
-创建的集合。完整复现见 `docs/RAG-STORE-API-FEEDBACK.md`（V1、V2、V3、G3、D1–D4）。
+创建的集合。完整复现见 rag-store 仓库的
+`RAG-WORKBENCH-API-FEEDBACK.md`（V1、V2、V3、G3、D1–D4）。
 
 按 `AGENTS.md` 的「rag-store 的问题只上报、不在 workbench 里绕开」，P16 在存储侧
 补齐前不实施：
@@ -1362,7 +1363,7 @@ Neo4j / rag-store。真实环境验证按仓库惯例人工执行一次：三进
 | D11 | 删除 `scripts/slim_lightrag.sh`；重新同步上游改为手工保留清单 |
 | D12 | LightRAG 路径审计由四个落点构成（§10.6），不做逐请求拦截 |
 | D13 | `rag-store` 修复未完成前，图与 LightRAG 向量经 `PORT_BACKENDS` 指向 `direct` |
-| D14 | P16 的自定义列/按条件删/批量读在 rag-store 补齐前不实施；workbench 不实现网关的能力（2026-12-21 实测，见 `docs/RAG-STORE-API-FEEDBACK.md`） |
+| D14 | P16 的自定义列/按条件删/批量读在 rag-store 补齐前不实施；workbench 不实现网关的能力（2026-12-21 实测，见 rag-store 仓库的 `RAG-WORKBENCH-API-FEEDBACK.md`） |
 | D15 | `/api/jobs` 的缺失服务名继续走 `X-Unavailable-Services` 响应头，不改响应体（计划三已发布并固定） |
 
 仍待确认：

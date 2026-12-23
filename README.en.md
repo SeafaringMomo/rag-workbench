@@ -211,8 +211,8 @@ its own rather than the 30-minute ingest call timeout.
 (`LIGHTRAG_VECTOR_STORAGE` / `LIGHTRAG_GRAPH_STORAGE`). The gateway capabilities
 needed to move them behind rag-store's `/v1` — per-collection custom columns,
 delete-rows-by-filter, vectors on read-back, batch node/edge reads — do not exist
-yet; the live record is in
-[`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md).
+yet; the live record is in the rag-store repository's
+RAG-WORKBENCH-API-FEEDBACK.md.
 
 **With rag-store in oauth mode**, authorize once (device code, approved in a
 browser — no callback server needed). The script is not part of this repository:
@@ -368,7 +368,7 @@ Style: Python 3.12, type annotations, absolute `from rag_workbench...` imports,
   host, and cannot pause a service's internal queue.
 - LightRAG's vectors and graph still go straight to Milvus / Neo4j: the gateway
   has no custom columns, delete-rows-by-filter, vectors on read-back or batch
-  node/edge reads yet (see `docs/RAG-STORE-API-FEEDBACK.md`).
+  node/edge reads yet (see the rag-store repository's RAG-WORKBENCH-API-FEEDBACK.md).
 
 ## 11. Further reading
 
@@ -376,6 +376,5 @@ Style: Python 3.12, type annotations, absolute `from rag_workbench...` imports,
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — outbound data interfaces (Chinese)
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — end-to-end data path, docx as the example
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — the split/ingest and storage-framework design
-- [`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md) — issues and requests filed against the gateway
 - [`AGENTS.md`](AGENTS.md) — architecture rules and repository conventions
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — what was trimmed from LightRAG

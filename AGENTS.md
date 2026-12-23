@@ -140,7 +140,8 @@ never reads or writes the workbench's own collection.
 LightRAG's vectors and graph do not pass through the store port layer. Backing
 them with rag-store's `/v1` needs collection-level custom columns, delete-rows-by-
 filter, vectors on read-back and batch node/edge reads; the gateway has none of
-them (2026-12-21, `docs/RAG-STORE-API-FEEDBACK.md`). The self-contained client
+them (2026-12-21; 记录见 rag-store 仓库的
+`RAG-WORKBENCH-API-FEEDBACK.md`). The self-contained client
 that will talk to it — `LightRAG/lightrag/kg/rest_store_client.py`, inside the
 vendored tree so it never imports this package — is written and tested; the
 storages above it wait on the store.
@@ -273,8 +274,8 @@ the pool. The pool key uses `Targets.resolved_*`, so an unsanitised
 
 **rag-store's API problems are reported, never adapted around.** If a store
 call returns the wrong shape, a capability is missing, a field is undocumented,
-or the contract forces an awkward client, write it into
-`docs/RAG-STORE-API-FEEDBACK.md` (symptom, reproduction, expected behaviour,
+or the contract forces an awkward client, write it into the `rag-store`
+repository's `RAG-WORKBENCH-API-FEEDBACK.md` (symptom, reproduction, expected behaviour,
 options with trade-offs) and tell the maintainer. Do not add a layer here that
 compensates for the store's behaviour: the store is the one that should become
 correct, and a private workaround leaves it broken for every other client. This

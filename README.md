@@ -190,8 +190,8 @@ LightRAG 引擎只有一个所有者（`rag-ingest`），中台不再持有引�
 
 **LightRAG 的向量与图谱目前仍直连 Milvus / Neo4j**（`LIGHTRAG_VECTOR_STORAGE` /
 `LIGHTRAG_GRAPH_STORAGE`）。改由 rag-store `/v1` 承载所需的能力（集合自定义列、
-按条件删向量、读回向量、批量读节点/边）网关尚未提供，实测记录见
-[`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md)。
+按条件删向量、读回向量、批量读节点/边）网关尚未提供，实测记录见 rag-store 仓库的
+RAG-WORKBENCH-API-FEEDBACK.md。
 
 **rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
 回调服务）。该脚本不属于本仓库：授权是对网关自身的操作，放在同级的 `create-oauth/` 目录：
@@ -324,7 +324,7 @@ uv sync
   （下次启动时识别为外部启动）。外部启动的进程不受影响。按钮不跨主机，也不能暂停
   服务内部的队列。
 - LightRAG 的向量与图谱仍直连 Milvus / Neo4j：rag-store 尚未提供自定义列、按条件
-  删向量、读回向量与批量读节点/边（见 `docs/RAG-STORE-API-FEEDBACK.md`）。
+  删向量、读回向量与批量读节点/边（见 rag-store 仓库的 RAG-WORKBENCH-API-FEEDBACK.md）。
 - 请求日志仅记录路径、状态码与耗时，不记录密钥、提示词正文或文档内容。
 - `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片仍可经图谱访问。
 
@@ -334,6 +334,5 @@ uv sync
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — 数据外发接口：各端点接收的数据内容与控制方式
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — 以 docx 为例的完整数据链路
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — 切分/入库拆分与存储框架的技术方案
-- [`docs/RAG-STORE-API-FEEDBACK.md`](docs/RAG-STORE-API-FEEDBACK.md) — 给存储网关的问题与需求记录
 - [`AGENTS.md`](AGENTS.md) — 架构约定与仓库规则
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — 裁剪版 LightRAG 的保留清单
