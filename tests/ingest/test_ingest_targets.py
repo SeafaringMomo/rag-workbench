@@ -590,36 +590,6 @@ def test_a_non_archive_profile_without_a_strategy_is_refused(monkeypatch, tmp_pa
                               lambda *a, **k: None)
 
 
-def test_reconcile_settles_a_document_whose_callback_was_lost(monkeypatch) -> None:
-    """A killed service leaves a row in flight with nothing working on it."""
-    from rag_workbench.core import reconcile
-
-    monkeypatch.setattr(reconcile, "_service_job_state", lambda service, job_id: None)
-    monkeypatch.setattr(reconcile, "_stale", lambda updated: True)
-
-    import sqlite3
-    from rag_core import ledger
-    import tempfile, os
-    directory = tempfile.mkdtemp(dir="data")
-    path = os.path.join(directory, "r.sqlite3")
-    ledger.configure(path)
-    ledger.init_db()
-    try:
-        with ledger.connection(path) as db:
-            db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
-                       "state_updated_at) VALUES('d1','a.md','splitting','x','t','2020')")
-        changed = reconcile.reconcile()
-        with ledger.connection(path) as db:
-            status = db.execute("SELECT status FROM documents WHERE id='d1'").fetchone()[0]
-    finally:
-        import shutil
-        ledger._configured = None
-        shutil.rmtree(directory)
-
-    assert changed == ["d1"]
-    assert status == "unconfirmed"
-
-
 def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> None:
     """The row must name the engine that indexed it.
 

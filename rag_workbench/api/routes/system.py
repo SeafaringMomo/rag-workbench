@@ -44,22 +44,19 @@ class StorageSettings(BaseModel):
 
 @router.get("/api/config")
 async def api_config():
+    """What the control plane's own pages render before any work is submitted.
+
+    Only the base UI's knobs live here now. The strategy list (`engines`) and the
+    MinerU/conversion keys moved to the split service's `/v1/config`: the split
+    page asks that service directly, and a second copy here would drift. Task 15
+    adds `microapps` once the base shell loads the two apps.
+    """
     models = [{"name": m.name, "category": m.category, "api_style": m.api_style}
               for m in settings.models]
-    from rag_core.parsing import mineru_client
-    from rag_core import engines
     return {"chat_model": get_setting("chat_model", settings.chat_model),
             "embedding_model": get_setting("embedding_model", settings.embedding_model),
-            "collection_name": settings.collection,
-            "default_engine": settings.default_engine,
-            "engines": engines.describe()["engines"],
             "models": models,
-            "version": runtime.APP_VERSION,
-            "upload_max_mb": settings.max_upload_mb,
-            "mineru_configured": bool(settings.mineru_url),
-            "mineru_extensions": sorted(mineru_client.mineru_supported_extensions()),
-            "mineru_async": settings.mineru_async,
-            "conversion_workers": settings.conversion_workers}
+            "version": runtime.APP_VERSION}
 
 
 @router.put("/api/settings/models")

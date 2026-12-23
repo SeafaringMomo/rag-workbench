@@ -34,10 +34,10 @@ def startup() -> None:
     init_db()
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.staging_dir, exist_ok=True)
-    # A callback can be lost; settle documents this process believes are in
-    # flight before serving the page that shows them.
-    from rag_workbench.core import reconcile
-    reconcile.reconcile()
+    # No reconciliation here: the services report a document's outcome and the
+    # `/internal` callback is retired, so there is no in-flight row this process
+    # could settle. A document's state is read back from the service's own job,
+    # not repaired from a callback that may have been lost.
 
 
 def shutdown() -> None:

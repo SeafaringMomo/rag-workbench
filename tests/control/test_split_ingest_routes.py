@@ -146,3 +146,78 @@ def test_the_env_template_does_not_pin_the_callback_to_the_loopback() -> None:
     lines = [line.strip() for line in template.splitlines()
              if line.strip().startswith("CONTROL_SERVICE_URL")]
     assert lines == ["CONTROL_SERVICE_URL="], lines
+
+
+# ---------------------------------------------------- cross-service usage merge
+def test_usage_sums_all_three_ledgers(client, services) -> None:
+    """`/api/usage` adds this process's ledger to each service's summary.
+
+    The split and ingest work happens in their own processes now, so the page
+    that shows "all model calls" must sum three ledgers, not one.
+    """
+    from rag_core import usage_scope, usage_store
+
+    with usage_scope.scoped("other"):
+        usage_store.record_usage("m1", "health", input_tokens=1, output_tokens=1)
+    services.split.overrides[("GET", "/v1/usage/summary")] = {
+        "calls": 2, "successes": 2, "input_tokens": 20, "output_tokens": 10,
+        "total_tokens": 30, "models": [{"model": "m2", "calls": 2,
+                                         "total_tokens": 30, "successes": 2}],
+        "domains": {"split": {"domain": "split", "calls": 2,
+                              "input_tokens": 20, "output_tokens": 10,
+                              "total_tokens": 30}},
+        "recent": [{"created_at": "2026-12-21T10:00", "model": "m2"}]}
+    services.ingest.overrides[("GET", "/v1/usage/summary")] = {
+        "calls": 1, "successes": 1, "input_tokens": 5, "output_tokens": 5,
+        "total_tokens": 10, "models": [{"model": "m3", "calls": 1,
+                                         "total_tokens": 10, "successes": 1}],
+        "domains": {"ingest": {"domain": "ingest", "calls": 1,
+                               "input_tokens": 5, "output_tokens": 5,
+                               "total_tokens": 10}},
+        "recent": [{"created_at": "2026-12-21T12:00", "model": "m3"}]}
+
+    body = client.get("/api/usage").json()
+
+    assert body["calls"] == 4
+    assert body["total_tokens"] == 42
+    assert body["domains"]["split"]["calls"] == 2
+    assert body["domains"]["ingest"]["calls"] == 1
+    assert {row["model"] for row in body["models"]} == {"m1", "m2", "m3"}
+    # Newest first across ledgers (the local row carries today's real clock).
+    models = [row["model"] for row in body["recent"]]
+    assert models.index("m3") < models.index("m2")
+
+
+def test_usage_names_a_service_that_did_not_answer(client, services) -> None:
+    """A down service is a header, not an error: the other ledgers still show."""
+    from rag_core.proxy.client import ServiceError
+
+    services.split.overrides[("GET", "/v1/usage/summary")] = ServiceError(
+        "rag-split unreachable", service="rag-split")
+    services.ingest.overrides[("GET", "/v1/usage/summary")] = {
+        "calls": 1, "successes": 1, "input_tokens": 1, "output_tokens": 1,
+        "total_tokens": 2, "models": [], "domains": {}, "recent": []}
+
+    response = client.get("/api/usage")
+
+    assert response.status_code == 200
+    assert response.json()["calls"] == 1
+    assert response.headers["X-Unavailable-Services"] == "split"
+
+
+def test_usage_by_domain_still_narrows(client, services) -> None:
+    services.split.overrides[("GET", "/v1/usage/summary")] = {
+        "calls": 2, "successes": 2, "input_tokens": 20, "output_tokens": 10,
+        "total_tokens": 30, "models": [],
+        "domains": {"split": {"domain": "split", "calls": 2,
+                              "input_tokens": 20, "output_tokens": 10,
+                              "total_tokens": 30}},
+        "recent": []}
+    services.ingest.overrides[("GET", "/v1/usage/summary")] = {
+        "calls": 0, "successes": 0, "input_tokens": 0, "output_tokens": 0,
+        "total_tokens": 0, "models": [], "domains": {}, "recent": []}
+
+    body = client.get("/api/usage?domain=split").json()
+
+    assert body["domain"] == "split"
+    assert body["totals"]["total_tokens"] == 30

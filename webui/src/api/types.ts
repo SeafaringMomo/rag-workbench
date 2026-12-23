@@ -248,19 +248,30 @@ export interface EngineInfo {
   graph: string | null
 }
 
+/**
+ * `GET /api/config` on the control plane.
+ *
+ * It carries only what the base shell and the shared pages render. The strategy
+ * list, the MinerU flags and the conversion-worker count moved to `rag-split`'s
+ * `/v1/config` (the split page calls that service directly), so they are no
+ * longer part of this body. Task 13/15 rewires the pages that still read the old
+ * keys; they are declared optional here so those reads keep compiling until then
+ * rather than the type claiming a field the server no longer sends.
+ */
 export interface AppConfig {
   chat_model: string
   embedding_model: string
-  collection_name: string
-  default_engine: string
-  engines: EngineInfo[]
   models: { name: string; category: string; api_style: string }[]
   version: string
-  upload_max_mb: number
-  mineru_configured: boolean
-  mineru_extensions: string[]
-  mineru_async: boolean
-  conversion_workers: number
+  /** Retired with Task 8; served by `rag-split` until Task 13 rewires the page. */
+  collection_name?: string
+  default_engine?: string
+  engines?: EngineInfo[]
+  upload_max_mb?: number
+  mineru_configured?: boolean
+  mineru_extensions?: string[]
+  mineru_async?: boolean
+  conversion_workers?: number
 }
 
 /** One MinerU conversion row; `GET /api/conversions` returns these in `items`. */

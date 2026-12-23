@@ -73,12 +73,13 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     missing = []
     for path in paths:
         if path.split("?")[0].startswith(_RETIRED_PREFIXES):
-            # The split page's calls are served by `rag-split` at `/v1` now, not
-            # by this process. `endpoints.ts` still names `/api/split/...` until
-            # Task 13 rewires the page; the built UI's split tab is stale until
-            # then (accepted in the plan's Task 5 step, Task 16 is the manual
-            # gate). Exempting it here is the honest record of that gap; once
-            # rewired, these prefixes go away and this test covers them again.
+            # Those calls are served by `rag-split` / `rag-ingest` at `/v1` now,
+            # not by this process. `endpoints.ts` still names the old `/api/...`
+            # paths until Task 13 rewires the pages; the built UI's split and
+            # ingest tabs are stale until then (accepted in the plan; Task 16 is
+            # the manual gate). Exempting them here is the honest record of that
+            # gap; once rewired, these prefixes go away and this test covers
+            # them again.
             continue
         # `/api/split/documents/${docId}/chunks?offset=0` → a concrete instance
         # to compare against the OpenAPI template (`{doc_id}`).
@@ -91,15 +92,14 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
 # Paths `endpoints.ts` still names but the control plane no longer serves, each
 # to be rewired by a later task in the plan:
 # - `/api/split/*`, `/api/conversions` — owned by `rag-split` since Task 6;
-# - `/api/ingest/*` — owned by `rag-ingest` since Task 7 (deleted here);
-# - `/api/chat`, `/api/embed`, `/api/lightrag/status`, `/api/graph/*` — deleted
-#   with the ingest-plane move in Task 7; Task 8 re-adds `/api/chat` and
-#   `/api/graph/*` as HTTP forwards to `rag-ingest`.
-# The exemption is the honest record of that gap: the pages are stale until the
-# rewiring task lands, and these prefixes come off the list once they are.
+# - `/api/ingest/*`, `/api/documents` — owned by `rag-ingest` since Task 7;
+# - `/api/settings/{group}` — retired in Task 8; the groups live on the services
+#   at `/v1/settings/{group}` (`/api/settings/models` stays on the control plane).
+# `/api/chat`, `/api/embed`, `/api/lightrag/status` and `/api/graph/*` were
+# re-added in Task 8 as forwards, so they are covered by the scanner again and
+# are not exempted here.
 _RETIRED_PREFIXES = ("/api/split/", "/api/conversions", "/api/documents",
-                     "/api/ingest/", "/api/chat", "/api/embed",
-                     "/api/lightrag/", "/api/graph/")
+                     "/api/ingest/", "/api/settings/")
 
 
 def _matches(template: str, literal: str) -> bool:

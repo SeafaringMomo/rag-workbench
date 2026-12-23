@@ -20,9 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes import (internal, jobs, services,
-                                      settings as settings_routes,
-                                      system, usage)
+from rag_workbench.api.routes import chat, graph, jobs, services, system, usage
 from rag_core.paths import WEBUI_DIST
 
 logger = logging.getLogger("rag-workbench")
@@ -85,9 +83,9 @@ async def home():
 
 
 app.include_router(system.router)
-app.include_router(internal.router)
+app.include_router(chat.router)
+app.include_router(graph.router)
 app.include_router(jobs.router)
-app.include_router(settings_routes.router)
 app.include_router(usage.router)
 app.include_router(services.router)
 

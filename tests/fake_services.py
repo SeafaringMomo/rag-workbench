@@ -40,6 +40,24 @@ class FakeService:
             return answer
         if path == "/v1/healthz":
             return {"status": "ok"}
+        if path == "/v1/query" and method == "POST":
+            # The shape `/v1/query` answers in both branches; the control
+            # plane's `/api/chat` forwards it unchanged.
+            return {"answer": "forwarded answer", "model": "cm",
+                    "embedding_model": "em", "usage": None,
+                    "sources": [{"doc_name": "a.txt"}],
+                    "entities": [{"name": "A"}]}
+        if path == "/v1/graph/status" and method == "GET":
+            return {"started": True, "chat_model": "cm", "embedding_model": "em",
+                    "embedding_dim": 8}
+        if path == "/v1/graph/labels/popular" and method == "POST":
+            return {"labels": []}
+        if path == "/v1/graph/labels/search" and method == "POST":
+            return {"labels": []}
+        if path == "/v1/graph/subgraph" and method == "POST":
+            payload = kwargs.get("json") or {}
+            return {"label": payload.get("label", "*"), "truncated": False,
+                    "nodes": [], "edges": []}
         if path == "/v1/jobs" and method == "GET":
             return {"jobs": self._jobs(kwargs.get("params") or {})}
         if path.startswith("/v1/jobs/") and method == "GET":
@@ -85,7 +103,9 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
         "rag_core.proxy.client",
         "rag_workbench.proxy.jobs",
         "rag_workbench.api.routes.system",
-        "rag_workbench.core.reconcile",
+        "rag_workbench.api.routes.chat",
+        "rag_workbench.api.routes.graph",
+        "rag_workbench.api.routes.usage",
         "rag_split.conversions",
     )
     import importlib

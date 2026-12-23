@@ -59,10 +59,10 @@ def test_conversions_are_served_by_the_split_service() -> None:
 
 
 def test_chat_system_and_usage_surface() -> None:
-    # `/api/chat`, `/api/embed`, `/api/lightrag/status` and `/api/graph/*` are
-    # deleted with the ingest-plane move (Task 7); Task 8 re-adds a thin
-    # `/api/chat` that forwards to `rag-ingest`'s `/v1/query`. What stays here
-    # is the config, storage, service, health and usage surface.
+    # The chat, embed, LightRAG-status and graph routes are forwards to
+    # `rag-ingest` now (pinned in `test_chat_graph_and_status_...` below). What
+    # stays pinned here is the config, storage, service, health and usage
+    # surface.
     assert {
         ("GET", "/api/config"),
         ("PUT", "/api/settings/models"),
@@ -86,35 +86,73 @@ def test_split_ingest_and_settings_surface() -> None:
     """What the control plane still serves of the two-page flow.
 
     The split page calls `rag-split` directly and the ingest page calls
-    `rag-ingest` directly, so both `/api/split/*` and `/api/ingest/*` proxies are
-    gone from this process. What remains is the shared job list and the settings
-    groups the control plane still owns (the split and ingest groups moved to
-    their services; Task 8 retires these too).
+    `rag-ingest` directly, so both `/api/split/*` and `/api/ingest/*` proxies and
+    the `/api/settings/{group}` table are gone from this process. What remains is
+    the shared job list, the model selection and the storage endpoints.
     """
     assert {
         # Jobs are shared by both pages.
         ("GET", "/api/jobs"),
         ("GET", "/api/jobs/{job_id}"),
-        # Settings groups still addressed here.
-        ("GET", "/api/settings/groups"),
-        ("GET", "/api/settings/{group}"),
-        ("PUT", "/api/settings/{group}"),
-        ("DELETE", "/api/settings/{group}"),
-        ("GET", "/api/settings/effective/ai-chunking"),
+        # The model picker and the storage endpoints (in `system.py`).
+        ("PUT", "/api/settings/models"),
+        ("GET", "/api/storage"),
     } <= endpoint_pairs()
     assert not {(method, path) for method, path in endpoint_pairs()
                 if path.startswith("/api/ingest/")}
+    assert not {(method, path) for method, path in endpoint_pairs()
+                if path.startswith("/api/settings/")
+                and path != "/api/settings/models"}
 
 
-def test_the_service_callback_surface() -> None:
-    """The two planes report a document's outcome back to this process.
+def test_the_retired_surfaces_are_gone() -> None:
+    """The surfaces the plan retires are out of this process's OpenAPI.
 
-    It is under `/internal/` rather than `/api/` because no browser calls it:
-    it is the control plane's private seam with `rag-split` and `rag-ingest`.
+    Each was a control-plane route no page calls any more: the legacy upload
+    chain (spec §8.3, D3), the services' callback (`/internal`, D4 — a service
+    reports a document's outcome through its own job now, and a lost callback is
+    no longer reconciled here), and the settings group table and the `/api`
+    proxies the split and ingest pages stopped using when they were pointed at
+    the services' own `/v1` surfaces.
+    """
+    gone = {
+        ("GET", "/api/documents"), ("POST", "/api/documents"),
+        ("POST", "/api/documents/{doc_id}/materialize"),
+        ("POST", "/internal/documents/{doc_id}/state"),
+        ("GET", "/api/settings/groups"), ("GET", "/api/split/jobs"),
+        ("GET", "/api/ingest/targets"), ("POST", "/api/conversions"),
+    }
+    assert not (gone & endpoint_pairs())
+
+
+def test_chat_graph_and_status_are_http_forwards_to_the_ingest_plane() -> None:
+    """The chat and graph pages read the engine, which lives in `rag-ingest`.
+
+    These routes were re-added as thin forwards (Task 8): the control plane must
+    offer them, but they are HTTP calls, not a second engine. Their forward
+    behaviour is pinned in `test_chat_graph_forwards.py`.
     """
     assert {
-        ("POST", "/internal/documents/{doc_id}/state"),
+        ("POST", "/api/chat"),
+        ("POST", "/api/embed"),
+        ("POST", "/api/lightrag/status"),
+        ("POST", "/api/graph/labels/popular"),
+        ("POST", "/api/graph/labels/search"),
+        ("POST", "/api/graph/subgraph"),
     } <= endpoint_pairs()
+
+
+def test_the_service_callback_surface_is_gone() -> None:
+    """`/internal` is retired (D4): the services own their job rows now.
+
+    A lost callback used to leave a document in flight forever, which
+    reconciliation repaired. With the callback gone there is nothing to repair
+    from — a document's outcome is read from the service's own job.
+    """
+    assert not {(method, path) for method, path in endpoint_pairs()
+                if path.startswith("/internal/")}
+    from rag_workbench.api import runtime
+    assert not any(name == "reconcile" for name in dir(runtime))
 
 
 def test_no_route_is_registered_twice() -> None:

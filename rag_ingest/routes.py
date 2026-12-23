@@ -295,41 +295,60 @@ def query(req: QueryRequest):
     (`answer_with_sources`); anything else uses the native chunk store. The
     response carries `model` and `usage` in both branches so the control plane's
     `/api/chat` can forward it unchanged instead of re-deriving them.
-    """
-    if req.engine == "lightrag":
-        from rag_ingest.lightrag import engine as lightrag_engine
-        engine = lightrag_engine.get_engine()
-        result = engine.answer_with_sources(
-            req.message, mode=req.mode,
-            top_k=req.top_k if req.top_k is not None else 60,
-            chunk_top_k=req.chunk_top_k if req.chunk_top_k is not None else 20,
-            conversation_history=list(req.conversation_history or []))
-        binding = engine.binding
-        return {**result,
-                "model": binding.chat_model,
-                "embedding_model": binding.embedding_model}
 
-    from rag_ingest import chat
-    # The fallback model is this service's own `ingest-model` setting, not the
-    # deployment's `.env` (D9): this process is where the generation happens,
-    # so its saved value is what the answer must use and report. `chat.answer`
-    # would otherwise default to `settings.chat_model`.
-    default_chat, default_embedding = settings_module.ingest_model()
-    chat_model = req.chat_model or default_chat
-    embedding_model = req.embedding_model or default_embedding
-    kwargs: dict = {}
-    if req.top_k is not None:
-        kwargs["top_k"] = req.top_k
-    if req.temperature is not None:
-        kwargs["temperature"] = req.temperature
-    if req.max_tokens is not None:
-        kwargs["max_tokens"] = req.max_tokens
-    kwargs["chat_model"] = chat_model
-    kwargs["embedding_model"] = embedding_model
-    if req.collection_name:
-        kwargs["collection_name"] = req.collection_name
-    result = chat.answer(req.message, **kwargs)
-    return {**result, "model": chat_model, "embedding_model": embedding_model}
+    The model call is attributed to the `chat` domain: the chat page's cost is
+    this process's to record now, and without the scope the row would land in
+    `other` and the usage page's chat row would stay empty.
+    """
+    from rag_core import usage_scope
+
+    with usage_scope.scoped(usage_scope.DOMAIN_CHAT):
+        if req.engine == "lightrag":
+            return _lightrag_query(req)
+
+        from rag_ingest import chat
+        # The fallback model is this service's own `ingest-model` setting, not
+        # the deployment's `.env` (D9): this process is where the generation
+        # happens, so its saved value is what the answer must use and report.
+        # `chat.answer` would otherwise default to `settings.chat_model`.
+        default_chat, default_embedding = settings_module.ingest_model()
+        chat_model = req.chat_model or default_chat
+        embedding_model = req.embedding_model or default_embedding
+        kwargs: dict = {}
+        if req.top_k is not None:
+            kwargs["top_k"] = req.top_k
+        if req.temperature is not None:
+            kwargs["temperature"] = req.temperature
+        if req.max_tokens is not None:
+            kwargs["max_tokens"] = req.max_tokens
+        kwargs["chat_model"] = chat_model
+        kwargs["embedding_model"] = embedding_model
+        if req.collection_name:
+            kwargs["collection_name"] = req.collection_name
+        try:
+            result = chat.answer(req.message, **kwargs)
+        except ValueError as exc:
+            # `chat.retrieve` refuses a collection built with another embedding
+            # model. That is a conflict between the chosen model and the index,
+            # not a server fault, so it answers 409 with the sentence naming the
+            # mismatch instead of letting the `ValueError` become a bare 500.
+            raise HTTPException(409, str(exc)) from exc
+        return {**result, "model": chat_model, "embedding_model": embedding_model}
+
+
+def _lightrag_query(req: QueryRequest) -> dict:
+    from rag_ingest.lightrag import engine as lightrag_engine
+
+    engine = lightrag_engine.get_engine()
+    result = engine.answer_with_sources(
+        req.message, mode=req.mode,
+        top_k=req.top_k if req.top_k is not None else 60,
+        chunk_top_k=req.chunk_top_k if req.chunk_top_k is not None else 20,
+        conversation_history=list(req.conversation_history or []))
+    binding = engine.binding
+    return {**result,
+            "model": binding.chat_model,
+            "embedding_model": binding.embedding_model}
 
 
 @router.post("/v1/graph/labels/popular")

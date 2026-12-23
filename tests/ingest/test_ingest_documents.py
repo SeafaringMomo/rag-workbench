@@ -261,3 +261,49 @@ def test_native_query_honours_the_saved_chat_model(client, monkeypatch) -> None:
 
     assert body["model"] == "m-native"
     assert seen["chat_model"] == "m-native"
+
+
+# ------------------------------------------------------- query error contract
+def test_a_model_mismatch_is_a_409_not_an_unhandled_500(client, monkeypatch) -> None:
+    """`chat.retrieve` refuses a collection built with another model.
+
+    That refusal used to escape as an unhandled `ValueError` → HTTP 500, which
+    the chat page rendered as a generic "server error". A 409 names the conflict
+    so the control plane's `/api/chat` forward can carry the sentence through.
+    """
+    from rag_ingest import chat
+
+    def mismatch(*_a, **_k):
+        raise ValueError("collection was built with bge-m3")
+
+    monkeypatch.setattr(chat, "answer", mismatch)
+
+    response = client.post("/v1/query", json={"message": "hi"})
+
+    assert response.status_code == 409
+    assert "bge-m3" in response.json()["detail"]
+
+
+def test_a_native_query_is_recorded_in_the_chat_domain(client, monkeypatch) -> None:
+    """The chat process is the ingest service now, so its call is a chat cost.
+
+    Without the scope the row would land in `other`, and the usage page's chat
+    row would stay empty however much was asked.
+    """
+    from rag_core import usage_store
+    from rag_ingest import chat
+
+    def answer(message, **kw):
+        # A model call inside the request; its domain must be `chat`.
+        usage_store.record_usage("recorded-model", "rag_chat", input_tokens=1,
+                                 output_tokens=1)
+        return {"answer": "ok", "sources": []}
+
+    monkeypatch.setattr(chat, "answer", answer)
+
+    client.post("/v1/query", json={"message": "hi"})
+
+    with usage_store.connection() as db:
+        domains = {row["domain"] for row in db.execute(
+            "SELECT DISTINCT domain FROM usage")}
+    assert domains == {"chat"}
