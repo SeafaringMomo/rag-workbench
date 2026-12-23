@@ -261,6 +261,25 @@ Vite 控件，iframe 沙箱，检查控件资源是否从 `:8101` 加载而不�
 以相对路径加载入口，或在服务端重写 `index.html` 中的 `src`/`href` 为绝对地址。
 这个验证在任何应用代码搬迁之前完成。
 
+**验证结果（2026-12-24，已实测）。** 用最小 spike 在真实浏览器里跑通：base
+（Vite+React，`:5180`）渲染
+`<micro-app name="child" url="http://127.0.0.1:5181/" iframe router-mode="pure">`，
+控件（Vite+React，`base: '/'`，`:5181`）执行 `vite build` 后由 `vite preview`
+提供服务。Playwright 驱动缓存的 Chromium 打开 `:5180`，等 iframe 加载完成后读控件
+沙箱内的值：
+
+- 控件 `document.scripts[0].src` = `http://127.0.0.1:5181/assets/index-DvPLPhos.js`
+  ——以 `:5181`（控件自己的源）开头，**不是** `:5180`；
+- 对该资源的网络请求返回 200（`access-control-allow-origin: http://127.0.0.1:5180`
+  由 preview 服务器加，属正常跨源读取），控件的 React 根已挂载（`#root` 非空）。
+
+结论：**控件的 `base: '/'` 原样可用**，micro-app 的 iframe 沙箱让控件从自己的
+源加载 `/assets/*`，无需 `base: './'`，也无需服务端重写。注意：控件沙箱内
+`window.location.origin` 仍报告基座地址（`:5180`，因为 `srcdoc` 沙箱继承基座
+的 origin），但这不影响 `document.scripts[0].src` 与资源加载路径——它已经解析到
+控件的绝对地址。因此搬迁时控件保持 `base: '/'` 即可，退路（`base: './'` /
+服务端重写）本次未启用。spike 验证后即删除，未进入提交。
+
 ## 8. 服务边界与接口
 
 ### 8.1 rag-split（`/v1`）新增
