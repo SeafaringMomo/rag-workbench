@@ -72,7 +72,7 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     spec = TestClient(app).get("/openapi.json").json()["paths"]
     missing = []
     for path in paths:
-        if path.split("?")[0].startswith(_SPLIT_PAGE_PREFIXES):
+        if path.split("?")[0].startswith(_RETIRED_PREFIXES):
             # The split page's calls are served by `rag-split` at `/v1` now, not
             # by this process. `endpoints.ts` still names `/api/split/...` until
             # Task 13 rewires the page; the built UI's split tab is stale until
@@ -88,11 +88,18 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     assert not missing, f"frontend calls unregistered paths: {missing}"
 
 
-# Paths owned by `rag-split`; the frontend reaches them at `/v1` after Task 13.
-# `/api/conversions*` is now `/v1/conversions*` on `rag-split` (Task 6 moved the
-# routes); `endpoints.ts` still names the old path until Task 13 rewires it, so
-# the exemption stays — stale, but honest about what the page does today.
-_SPLIT_PAGE_PREFIXES = ("/api/split/", "/api/conversions")
+# Paths `endpoints.ts` still names but the control plane no longer serves, each
+# to be rewired by a later task in the plan:
+# - `/api/split/*`, `/api/conversions` — owned by `rag-split` since Task 6;
+# - `/api/ingest/*` — owned by `rag-ingest` since Task 7 (deleted here);
+# - `/api/chat`, `/api/embed`, `/api/lightrag/status`, `/api/graph/*` — deleted
+#   with the ingest-plane move in Task 7; Task 8 re-adds `/api/chat` and
+#   `/api/graph/*` as HTTP forwards to `rag-ingest`.
+# The exemption is the honest record of that gap: the pages are stale until the
+# rewiring task lands, and these prefixes come off the list once they are.
+_RETIRED_PREFIXES = ("/api/split/", "/api/conversions", "/api/documents",
+                     "/api/ingest/", "/api/chat", "/api/embed",
+                     "/api/lightrag/", "/api/graph/")
 
 
 def _matches(template: str, literal: str) -> bool:

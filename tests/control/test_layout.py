@@ -10,7 +10,8 @@ def test_packages_import() -> None:
     import rag_core.usage_store  # noqa: F401
     import rag_core.parsing.document_parser  # noqa: F401
     import rag_storage.runtime  # noqa: F401 - the storage selection point
-    import rag_workbench.services.documents  # noqa: F401
+    import rag_ingest  # noqa: F401 - the ingest plane as its own package
+    import rag_split  # noqa: F401 - the split plane as its own package
 
     assert api.app.title == "RAG Model Workbench"
 
@@ -35,6 +36,8 @@ import re
 
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 _ROOT = _REPO / "rag_workbench"
+# The plane packages, now siblings of the control plane rather than subpackages.
+_INGEST = _REPO / "rag_ingest"
 
 
 def _imports_text(root: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
@@ -72,8 +75,7 @@ def test_the_split_service_does_not_import_the_ingest_plane() -> None:
     root = pathlib.Path(rag_split.__file__).resolve().parent
     hits = [f"{p}: {m}" for p, m in _imports_text(root)
             if m.startswith("rag_ingest")
-            or m.startswith("rag_workbench.ingest_plane")
-            or m.startswith("rag_workbench.strategies")]
+            or m.startswith("rag_workbench")]
 
     assert hits == []
 
@@ -81,43 +83,38 @@ def test_the_split_service_does_not_import_the_ingest_plane() -> None:
 def test_the_ingest_plane_does_not_re_split_a_document() -> None:
     """Slices arrive from staging; ingest never produces them.
 
-    `staging` and `chunksets` are allowed on purpose: they are the handoff
-    format between the planes, an agreed artifact rather than the machinery that
-    made it. Reading the artifact does not make the ingest side depend on the
-    splitter -- it is what lets a document be split on one host and ingested on
-    another. The splitters and QA, which *produce* that artifact, are the line.
+    `staging` is allowed on purpose: it is the handoff format between the
+    planes, an agreed artifact rather than the machinery that made it. Reading
+    the artifact does not make the ingest side depend on the splitter -- it is
+    what lets a document be split on one host and ingested on another. The
+    splitter and QA modules, which *produce* that artifact, are the line.
     """
-    hits = [f"{p}: {m}" for p, m in _imports("ingest_plane")
+    hits = [f"{p}: {m}" for p, m in _imports_text(_INGEST)
             if m.startswith("rag_split")
-            or m.startswith("rag_workbench.split_plane")
-            or m.startswith("rag_workbench.services.split")
-            or m.startswith("rag_workbench.services.qa")
-            or m.startswith("rag_workbench.services.ai_chunking")]
+            or m.startswith("rag_workbench")]
 
     assert hits == []
 
 
 def test_the_split_service_and_the_ingest_plane_are_importable() -> None:
+    import rag_ingest
     import rag_split
-    import rag_workbench.ingest_plane as ingest_plane
 
     assert rag_split.split.SPLITTERS
-    assert ingest_plane.ingest.PROFILES
+    assert rag_ingest.ingest.PROFILES
 
 
 def test_the_strategies_layer_imports_no_storage_adapter() -> None:
     """A strategy addresses ports; the adapter is chosen in `runtime/`."""
-    hits = [f"{p}: {m}" for p, m in _imports("strategies")
+    hits = [f"{p}: {m}" for p, m in _imports_text(_INGEST / "strategies")
             if ".adapters." in m]
 
     assert hits == []
 
 
 def test_the_strategies_layer_imports_neither_plane() -> None:
-    hits = [f"{p}: {m}" for p, m in _imports("strategies")
-            if m.startswith("rag_split")
-            or m.startswith("rag_workbench.split_plane")
-            or m.startswith("rag_workbench.ingest_plane")]
+    hits = [f"{p}: {m}" for p, m in _imports_text(_INGEST / "strategies")
+            if m.startswith("rag_split") or m.startswith("rag_workbench")]
 
     assert hits == []
 
@@ -127,10 +124,9 @@ def test_the_shared_layer_imports_neither_plane_nor_an_adapter() -> None:
     # an adapter nor a strategy.
     hits = [f"{p}: {m}" for p, m in _imports_text(_REPO / "rag_core" / "shared")
             if m.startswith("rag_split")
-            or m.startswith("rag_workbench.split_plane")
-            or m.startswith("rag_workbench.ingest_plane")
+            or m.startswith("rag_ingest")
             or ".adapters." in m
-            or m.startswith("rag_workbench.strategies")]
+            or m.startswith("rag_workbench")]
 
     assert hits == []
 

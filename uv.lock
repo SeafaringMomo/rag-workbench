@@ -1751,6 +1751,10 @@ version = "0.1.0"
 source = { editable = "rag_ingest" }
 dependencies = [
     { name = "fastapi" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "numpy" },
+    { name = "pymilvus" },
     { name = "rag-core" },
     { name = "rag-storage" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1759,6 +1763,10 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
+    { name = "minio" },
+    { name = "neo4j" },
+    { name = "numpy" },
+    { name = "pymilvus" },
     { name = "rag-core", editable = "rag_core" },
     { name = "rag-storage", editable = "rag_storage" },
     { name = "uvicorn", extras = ["standard"] },

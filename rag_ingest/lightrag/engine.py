@@ -24,7 +24,7 @@ from typing import Any, Coroutine
 from rag_core.config import settings
 from rag_core.paths import DATA_DIR
 from rag_core import lightrag_runtime
-from rag_workbench.services.lightrag_bridge import LightRAGModelBinding, build_binding
+from rag_ingest.lightrag.bridge import LightRAGModelBinding, build_binding
 
 logger = logging.getLogger(__name__)
 
@@ -475,11 +475,11 @@ def get_engine() -> LightRAGEngine:
     with "no-context"). Tests replace either this function or
     `ingest.query_engine`.
     """
-    from rag_workbench.ingest_plane import ingest
+    from rag_ingest import ingest
     return ingest.query_engine()
 
 
 def shutdown_engine() -> None:
     """Compatibility shim: the engine lives in the ingest pool now."""
-    from rag_workbench.ingest_plane import ingest
+    from rag_ingest import ingest
     ingest.shutdown_pool()

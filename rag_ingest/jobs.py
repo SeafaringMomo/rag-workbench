@@ -1,6 +1,6 @@
 """The ingest service's job runner.
 
-The work is `ingest_plane.ingest`'s; this module owns the job bookkeeping, the
+The work is `rag_ingest.ingest`'s; this module owns the job bookkeeping, the
 usage domain, and the callback that tells the control plane where the document
 ended up. One document at a time, like the in-process runner it replaces: two
 ingests of the same workspace would meet on LightRAG's namespace lock, and a
@@ -16,8 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from rag_core.config import settings
 from rag_core import usage_scope
 from rag_core.usage_store import get_job, update_job
-from rag_workbench.ingest_plane import ingest
-from rag_core.proxy.client import ServiceError, control_client
+from rag_ingest import ingest
+from rag_core.proxy.client import control_client
 from rag_core.shared.settings import RunSettings
 
 logger = logging.getLogger(__name__)
@@ -46,11 +46,18 @@ def shutdown() -> None:
 
 
 def report_state(doc_id: str, *, job_id: str, **fields) -> None:
-    """Best effort: a finished write must not fail because a callback did."""
+    """Best effort: a finished write must not fail because a callback did.
+
+    Any exception is swallowed, not just `ServiceError`: with the control plane
+    down, an ingest must still complete (the index is written; the document row
+    lives in the control plane's ledger and was never this process's to set). A
+    raising callback would otherwise mark a successful write failed, or abort the
+    rest of the batch. `rag_split/jobs.py` does the same.
+    """
     try:
         control_client().request("POST", f"/internal/documents/{doc_id}/state",
                                  json={**fields, "job_id": job_id})
-    except ServiceError as exc:
+    except Exception as exc:  # the control plane being down is expected
         logger.warning("State callback failed doc_id=%s error=%s", doc_id, exc)
 
 

@@ -38,8 +38,8 @@ from rag_storage.object_store import put_bytes
 from rag_core.usage_store import connection, record_job_step, update_job_item
 from rag_core.shared import staging
 from rag_core.shared.settings import RunSettings, resolve
-from rag_workbench.strategies.base import IndexRequest
-from rag_workbench.strategies.engine_cache import (
+from rag_ingest.strategies.base import IndexRequest
+from rag_ingest.strategies.engine_cache import (
     PROFILE_ARCHIVE, PROFILE_FULL, PROFILE_GRAPH, PROFILE_VECTORS, PROFILES)
 
 logger = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
     Raises after recording the failure on the job item, so a batch can carry on
     with the next document.
     """
-    from rag_workbench import strategies
+    from rag_ingest import strategies
 
     # One snapshot for the whole document; `None` means "take one now", which is
     # what an older caller passes.
@@ -308,7 +308,7 @@ def strategy_step_key(strategy) -> str:
 def delete_document(doc_id: str, *, profile: str = "", milvus_database: str = "",
                     neo4j_database: str = "", workspace: str = "") -> None:
     """Remove the index (when there is one) and the staged copy."""
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     if profile and profile != PROFILE_ARCHIVE:
         try:
@@ -372,7 +372,7 @@ def _mark_ready(doc_id: str, plan: IngestPlan, targets: Targets, chunks,
 # The engines live in the strategy layer now. These aliases keep the public names
 # `ingest` had (`get_pool` / `shutdown_pool` / `EnginePool`) working for callers
 # and tests that reach them from here; new code imports the strategy module.
-from rag_workbench.strategies.engine_cache import (  # noqa: E402
+from rag_ingest.strategies.engine_cache import (  # noqa: E402
     EngineCache, dir_name as _dir_name, engine_cache, shutdown_cache)
 
 EnginePool = EngineCache
@@ -407,13 +407,16 @@ def query_engine():
     `LightRAGEngine` (as the old `get_engine()` did) reads a different directory
     and an empty index, so a successful ingest was still unqueryable.
     """
+    from rag_ingest import settings as ingest_settings
+
     targets = Targets()
     # The same model pair the strategy passes to `acquire`, or a query would
     # build a second engine and read the same directory through a different
-    # instance -- the exact split this pool exists to prevent.
+    # instance -- the exact split this pool exists to prevent. The pair is this
+    # service's own setting (D9/D11), not the control plane's.
     return get_pool().acquire(
         profile=default_profile(),
         milvus_database=targets.resolved_milvus_database,
         neo4j_database=targets.resolved_neo4j_database,
         workspace=targets.resolved_workspace,
-        model_pair=(settings.chat_model, settings.embedding_model))
+        model_pair=ingest_settings.ingest_model())

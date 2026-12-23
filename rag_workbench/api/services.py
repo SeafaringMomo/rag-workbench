@@ -64,7 +64,7 @@ SERVICES: dict[str, ServiceProcess] = {
                             module="rag_split.app"),
     "ingest": ServiceProcess(name="ingest", label="入库服务",
                              url=settings.ingest_service_url,
-                             module="rag_workbench.apps.ingest_app"),
+                             module="rag_ingest.app"),
 }
 
 RUNNING_JOB_STATES = {"running", "queued"}

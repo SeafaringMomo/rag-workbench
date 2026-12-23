@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from rag_workbench.strategies.base import (IndexRequest, IndexResult,
+from rag_ingest.strategies.base import (IndexRequest, IndexResult,
                                           IndexStrategy)
 
 logger = logging.getLogger(__name__)
@@ -65,8 +65,8 @@ def register_builtin() -> None:
     be imported first, and a test could observe a half-populated registry.
     Idempotent.
     """
-    from rag_workbench.strategies.char_chunk import CharChunkStrategy
-    from rag_workbench.strategies.lightrag_graph import LightRAGGraphStrategy
+    from rag_ingest.strategies.char_chunk import CharChunkStrategy
+    from rag_ingest.strategies.lightrag_graph import LightRAGGraphStrategy
 
     for strategy in (CharChunkStrategy(), LightRAGGraphStrategy()):
         register(strategy)

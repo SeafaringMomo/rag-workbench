@@ -97,7 +97,7 @@ def test_changing_the_model_produces_a_new_engine(monkeypatch) -> None:
     An engine's binding is fixed at construction, so a cached engine would keep
     embedding with the model that happened to be configured first.
     """
-    from rag_workbench.strategies import engine_cache
+    from rag_ingest.strategies import engine_cache
 
     built: list[tuple] = []
 
@@ -123,7 +123,7 @@ def test_changing_the_model_produces_a_new_engine(monkeypatch) -> None:
 
 def test_the_model_pair_is_not_part_of_the_working_directory() -> None:
     """One directory per namespace, or LightRAG refuses the second engine."""
-    from rag_workbench.strategies import engine_cache
+    from rag_ingest.strategies import engine_cache
 
     a = engine_cache.EngineCache(limit=4).key(
         milvus_database="db", neo4j_database="neo4j", workspace="ws",
@@ -143,8 +143,8 @@ def test_the_ingest_job_runner_freezes_a_snapshot(monkeypatch) -> None:
     the numbers between the first document and the last. The runner lives in
     `rag-ingest` now; the rule is the same.
     """
-    from rag_workbench.ingest_plane import ingest
-    from rag_workbench.ingest_plane import jobs as ingest_jobs
+    from rag_ingest import ingest
+    from rag_ingest import jobs as ingest_jobs
     from rag_core.shared.settings import RunSettings as Frozen
 
     frozen = Frozen.snapshot()

@@ -12,6 +12,13 @@ dependencies = [
     "rag-storage",
     "fastapi",
     "uvicorn[standard]",
+    # The engine stack: LightRAG runs on these, and the bridge wraps an
+    # embedding call in a numpy array. LightRAG itself is vendored, imported
+    # from `LightRAG/` at runtime (see `rag_core.lightrag_runtime`).
+    "numpy",
+    "pymilvus",
+    "neo4j",
+    "minio",
 ]
 
 [tool.hatch.build.targets.wheel]

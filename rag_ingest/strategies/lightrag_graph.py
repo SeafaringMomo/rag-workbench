@@ -18,9 +18,8 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
-from rag_core.config import settings
-from rag_workbench.strategies.base import IndexRequest, IndexResult
-from rag_workbench.strategies.engine_cache import engine_cache
+from rag_ingest.strategies.base import IndexRequest, IndexResult
+from rag_ingest.strategies.engine_cache import engine_cache
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +30,8 @@ class LightRAGGraphStrategy:
 
     def index(self, request: IndexRequest,
               progress: Callable[[str, str], None] | None = None) -> IndexResult:
-        from rag_workbench.services import lightrag_ingest
+        from rag_ingest import settings as ingest_settings
+        from rag_ingest.lightrag import ingest as lightrag_ingest
 
         def step(key: str, message: str) -> None:
             if progress:
@@ -43,11 +43,11 @@ class LightRAGGraphStrategy:
             milvus_database=targets.resolved_milvus_database,
             neo4j_database=targets.resolved_neo4j_database,
             workspace=targets.resolved_workspace,
-            # What `build_binding()` resolves to. LightRAG's extraction model is
-            # the deployment's `CHAT_MODEL`, not the splitter's or the QA model:
-            # those are per-step choices and substituting one here would change
-            # ingest behaviour on a page that never offered to.
-            model_pair=(settings.chat_model, settings.embedding_model))
+            # The pair this service's own `ingest-model` group resolves to: this
+            # process calls the embedder and builds the LightRAG collection name
+            # `<workspace>_chunks_<model>_<dim>d` from it (D9). The splitter's
+            # and the QA model are other services' choices and must not leak in.
+            model_pair=ingest_settings.ingest_model())
 
         lightrag_ingest.require_lightrag()
         result = lightrag_ingest.index_document_lightrag(

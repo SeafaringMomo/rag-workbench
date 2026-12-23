@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.ingest_plane import ingest
-from rag_workbench.strategies import engine_cache
+from rag_ingest import ingest
+from rag_ingest.strategies import engine_cache
 
 
 # -------------------------------------------------------------------- plans
@@ -266,7 +266,7 @@ def test_a_different_milvus_database_gets_a_different_directory() -> None:
 
 # ---------------------------------------------------------------- prechunk
 def test_a_prechunked_insert_registers_its_slices_by_text_hash() -> None:
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -284,7 +284,7 @@ def test_a_prechunked_insert_registers_its_slices_by_text_hash() -> None:
 def test_a_different_text_falls_back_to_lightrags_chunker() -> None:
     import pytest as _pytest
     _pytest.importorskip("lightrag")
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -373,11 +373,11 @@ def test_a_failed_lightrag_write_marks_the_lightrag_step_failed(
         def acquire(self, **_kwargs):
             return object()
 
-    from rag_workbench.strategies import lightrag_graph
+    from rag_ingest.strategies import lightrag_graph
     monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
 
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
-    from rag_workbench.services import lightrag_ingest
+    from rag_ingest.lightrag import ingest as lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
     monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", explode)
 
@@ -403,7 +403,7 @@ def test_a_successful_lightrag_write_completes_every_step(
         def acquire(self, **_kwargs):
             return object()
 
-    from rag_workbench.strategies import lightrag_graph
+    from rag_ingest.strategies import lightrag_graph
     monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
 
     def fake_index(_doc_id, _name, _doc, **kwargs):
@@ -412,7 +412,7 @@ def test_a_successful_lightrag_write_completes_every_step(
 
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
     monkeypatch.setattr(ingest, "_mark_ready", lambda *a, **k: None)
-    from rag_workbench.services import lightrag_ingest
+    from rag_ingest.lightrag import ingest as lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
     monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", fake_index)
 
@@ -435,7 +435,7 @@ def test_the_chunker_callback_is_not_a_bound_method() -> None:
     "cannot pickle '_thread.lock' object". The callback must be a closure.
     """
     import copy
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -510,8 +510,8 @@ def test_the_dispatcher_runs_a_registered_strategy_without_changes(
     The dispatcher must not know the name `probe`: it looks the strategy up,
     hands it one request, and records what came back.
     """
-    from rag_workbench import strategies
-    from rag_workbench.strategies.base import IndexResult
+    from rag_ingest import strategies
+    from rag_ingest.strategies.base import IndexResult
 
     _stub_document(monkeypatch, tmp_path)
     # This test proves dispatch; the archive write is storage, not dispatch, and

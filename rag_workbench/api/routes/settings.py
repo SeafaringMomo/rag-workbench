@@ -57,13 +57,10 @@ GROUPS: dict[str, dict[str, tuple[str, object, type]]] = {
         "timeout": (runtime_settings.MINERU_TIMEOUT, settings.mineru_timeout, int),
         "fallback": (runtime_settings.MINERU_FALLBACK, settings.mineru_fallback, bool),
     },
-    "ingest": {
-        "bucket": ("ingest.bucket", settings.lightrag_minio_bucket, str),
-        "milvus_database": ("ingest.milvus_database", settings.milvus_database, str),
-        "milvus_workspace": ("ingest.milvus_workspace", settings.lightrag_workspace, str),
-        "neo4j_database": ("ingest.neo4j_database", "", str),
-        "neo4j_workspace": ("ingest.neo4j_workspace", settings.lightrag_workspace, str),
-    },
+    # The `ingest` group moved to `rag_ingest/settings.py` (Task 7): the ingest
+    # page is served by that service, so the group it edits lives in the
+    # service's own ledger (`ingest.sqlite3`), not here. Keeping a second copy
+    # would let the two disagree about which database a document went into.
 }
 
 

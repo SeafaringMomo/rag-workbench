@@ -15,9 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import lightrag_engine
-from rag_workbench.ingest_plane import ingest
-from rag_workbench.strategies import engine_cache
+from rag_ingest.lightrag import engine as lightrag_engine
+from rag_ingest import ingest
+from rag_ingest.strategies import engine_cache
 
 
 @pytest.fixture()

@@ -70,6 +70,12 @@ def test_start_spawns_the_service_module_and_records_the_pid(control) -> None:
     assert argv[1:] == ["-m", "rag_split.app"]
     assert kwargs["start_new_session"] is True
 
+    ctl.start("ingest")
+    ingest_argv, _ = spawned[1]
+    # The ingest service moved into its own package: the spawn module is
+    # `rag_ingest.app`, not the retired `rag_workbench.apps.ingest_app`.
+    assert ingest_argv[1:] == ["-m", "rag_ingest.app"]
+
 
 def test_starting_a_service_that_is_already_up_is_a_no_op(control, monkeypatch) -> None:
     ctl, spawned, _ = control

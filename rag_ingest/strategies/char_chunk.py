@@ -17,7 +17,7 @@ from typing import Callable
 
 from rag_core.config import settings
 from rag_core.object_keys import document_key
-from rag_workbench.strategies.base import IndexRequest, IndexResult
+from rag_ingest.strategies.base import IndexRequest, IndexResult
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class CharChunkStrategy:
         from rag_core.model_registry import registry
         from rag_storage.settings_store import milvus_client
         from rag_core import engines
-        from rag_workbench.services import embedding
+        from rag_ingest import embedding
 
         def step(key: str, message: str) -> None:
             if progress:

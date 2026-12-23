@@ -53,7 +53,7 @@ def package(tmp_path, monkeypatch):
 
 
 def test_a_tampered_handoff_package_is_refused(package) -> None:
-    from rag_workbench.ingest_plane import prefetch
+    from rag_ingest import prefetch
 
     package.corrupt("chunks.jsonl")
 
@@ -63,7 +63,7 @@ def test_a_tampered_handoff_package_is_refused(package) -> None:
 
 def test_a_package_without_artifacts_json_still_ingests(package) -> None:
     """A staging directory written before this version has no artifact hashes."""
-    from rag_workbench.ingest_plane import prefetch
+    from rag_ingest import prefetch
 
     package.remove("artifacts.json")
 
@@ -71,7 +71,7 @@ def test_a_package_without_artifacts_json_still_ingests(package) -> None:
 
 
 def test_an_intact_package_verifies(package) -> None:
-    from rag_workbench.ingest_plane import prefetch
+    from rag_ingest import prefetch
 
     prefetch.verify_zip(package.path)
 

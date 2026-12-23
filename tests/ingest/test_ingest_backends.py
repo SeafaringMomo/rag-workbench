@@ -22,7 +22,7 @@ import pytest
 from rag_storage.adapters.direct.objects import DirectObjectAdapter
 from rag_storage.adapters.store.client import StoreClient
 from rag_storage.adapters.store.objects import StoreObjectAdapter
-from rag_workbench.ingest_plane import ingest
+from rag_ingest import ingest
 from rag_storage.ports.objects import ObjectRef
 
 
@@ -152,8 +152,8 @@ def _run_ingest(monkeypatch, tmp_path, adapter):
 
     # The strategy is the engine's business; a probe keeps this suite about the
     # storage backend seam.
-    from rag_workbench import strategies
-    from rag_workbench.strategies.base import IndexResult
+    from rag_ingest import strategies
+    from rag_ingest.strategies.base import IndexResult
 
     class Probe:
         name = "backend-probe"

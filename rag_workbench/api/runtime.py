@@ -6,7 +6,7 @@ rather than in `app.py` so a router module can import them without importing the
 application (which would be a cycle).
 
 The conversion pool is not here any more: conversions run in `rag-split`, which
-owns its own pool (`rag_split.conversions.pool`).
+owns its own pool (in the `rag-split` service).
 """
 from __future__ import annotations
 

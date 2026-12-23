@@ -174,8 +174,8 @@ def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
 
 
 def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
-    from rag_workbench.ingest_plane import ingest
-    from rag_workbench.ingest_plane import jobs as ingest_jobs
+    from rag_ingest import ingest
+    from rag_ingest import jobs as ingest_jobs
 
     seen: list[tuple[str, str]] = []
 

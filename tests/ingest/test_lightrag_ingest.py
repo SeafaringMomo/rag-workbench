@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.services import lightrag_ingest
+from rag_ingest.lightrag import ingest as lightrag_ingest
 
 
 @pytest.fixture()

@@ -19,7 +19,7 @@ from rag_core.config import settings
 from rag_core import runtime_settings
 from rag_core.parsing.document_parser import document_text
 from rag_core import lightrag_runtime
-from rag_workbench.services import lightrag_engine
+from rag_ingest.lightrag import engine as lightrag_engine
 
 logger = logging.getLogger(__name__)
 
@@ -123,15 +123,22 @@ def is_lightrag_available() -> bool:
 
 
 def engine_settings() -> dict:
-    """What the UI needs to describe the LightRAG index."""
+    """What the UI needs to describe the LightRAG index.
+
+    The collection names are built from this service's own `ingest-model`, not
+    the deployment's `.env`: this is the process that embeds and writes them, so
+    its value is the one the index actually has.
+    """
     from rag_core import engines
+    from rag_ingest import settings as ingest_settings
+    _chat_model, embedding_model = ingest_settings.ingest_model()
     return {
         "available": is_lightrag_available(),
         "vector_storage": settings.lightrag_vector_storage or "default",
         "workspace": engines.lightrag_workspace() or "",
         "minio_bucket": engines.lightrag_bucket(),
         "collections": {namespace: engines.lightrag_collection(
-                            namespace, model=settings.embedding_model,
+                            namespace, model=embedding_model,
                             dim=settings.embedding_dimension or None)
                         for namespace in ("chunks", "entities", "relationships")},
         "chunk_token_size": runtime_settings.chunk_token_size(),

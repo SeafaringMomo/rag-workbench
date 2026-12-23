@@ -118,7 +118,7 @@ def test_a_fixed_split_stages_the_slices_and_marks_the_row_chunked(env) -> None:
 
 
 def test_a_fixed_split_never_touches_a_database_engine(env, monkeypatch) -> None:
-    from rag_workbench.services import lightrag_ingest
+    from rag_ingest.lightrag import ingest as lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "index_document_lightrag",
                         lambda *a, **k: pytest.fail("splitting must not index"))
 

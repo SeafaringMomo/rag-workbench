@@ -144,7 +144,7 @@ class EngineCache:
             return engine
 
     def _build(self, key: tuple):
-        from rag_workbench.services import lightrag_bridge, lightrag_engine
+        from rag_ingest.lightrag import bridge as lightrag_bridge, engine as lightrag_engine
         milvus_database, neo4j_database, workspace, model_pair = key
         # The engine is built once per cache entry and its storages are fixed at
         # construction; the profile that asked first decides the shape. A later

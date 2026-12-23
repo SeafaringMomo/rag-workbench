@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from rag_workbench.apps import ingest_app
+import rag_ingest.app as ingest_app
 from rag_core import ledger
 
 
@@ -17,7 +17,7 @@ def client(tmp_path, monkeypatch):
 
     import os
     os.makedirs(FakeSettings.upload_dir, exist_ok=True)
-    from rag_workbench.ingest_plane import routes as ingest_routes
+    from rag_ingest import routes as ingest_routes
     monkeypatch.setattr(ingest_app, "settings", FakeSettings)
     monkeypatch.setattr(ingest_routes, "settings", FakeSettings, raising=False)
     ledger.configure(FakeSettings.ingest_ledger_path)
@@ -54,7 +54,7 @@ def test_a_restart_fails_orphaned_running_jobs(client) -> None:
 
 def test_an_ingest_job_carries_the_ingest_prefix(client, monkeypatch) -> None:
     """The prefix is what routes a detail request here rather than to split."""
-    from rag_workbench.ingest_plane import jobs as ingest_jobs
+    from rag_ingest import jobs as ingest_jobs
 
     monkeypatch.setattr(ingest_jobs, "run_ingest_job", lambda **kwargs: None)
 

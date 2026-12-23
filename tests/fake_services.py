@@ -84,10 +84,8 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
     modules = (
         "rag_core.proxy.client",
         "rag_workbench.proxy.jobs",
-        "rag_workbench.api.routes.ingest",
         "rag_workbench.api.routes.system",
         "rag_workbench.core.reconcile",
-        "rag_workbench.services.documents",
         "rag_split.conversions",
     )
     import importlib

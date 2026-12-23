@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_core.config import settings
-from rag_workbench.services import lightrag_engine
+from rag_ingest.lightrag import engine as lightrag_engine
 
 
 class FakeRAG:

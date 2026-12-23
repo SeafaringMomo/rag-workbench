@@ -20,9 +20,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes import (chat, documents, graph,
-                                      ingest, internal, jobs,
-                                      services, settings as settings_routes,
+from rag_workbench.api.routes import (internal, jobs, services,
+                                      settings as settings_routes,
                                       system, usage)
 from rag_core.paths import WEBUI_DIST
 
@@ -33,11 +32,9 @@ APP_VERSION = runtime.APP_VERSION
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    from rag_workbench import strategies
     from rag_workbench.api.services import service_control
     from rag_core.config import settings
 
-    strategies.register_builtin()
     runtime.startup()
     # The services are child processes of this one, so a failure to start them
     # is logged and the control plane still serves: without it there is no way
@@ -89,11 +86,7 @@ async def home():
 
 app.include_router(system.router)
 app.include_router(internal.router)
-app.include_router(chat.router)
-app.include_router(documents.router)
-app.include_router(graph.router)
 app.include_router(jobs.router)
-app.include_router(ingest.router)
 app.include_router(settings_routes.router)
 app.include_router(usage.router)
 app.include_router(services.router)

@@ -21,20 +21,26 @@ def endpoint_pairs() -> set[tuple[str, str]]:
     return set(endpoint_list())
 
 
-def test_document_surface() -> None:
-    assert {
+def test_the_legacy_upload_surface_is_retired() -> None:
+    """The old upload/materialize chain is gone (spec §8.3, D3).
+
+    It was `POST /api/documents`, the chunk-set routes and `/api/engines`; the
+    planning and ingest they fed moved into the two services. Leaving them here
+    would keep a proxy chain no page calls any more.
+    """
+    gone = {
         ("GET", "/api/documents"),
         ("POST", "/api/documents"),
         ("DELETE", "/api/documents/{doc_id}"),
         ("POST", "/api/documents/{doc_id}/reindex"),
-        # Chunk-only ("split now, index later") endpoints.
         ("POST", "/api/documents/{doc_id}/materialize"),
         ("GET", "/api/documents/{doc_id}/chunkset"),
         ("GET", "/api/documents/{doc_id}/chunkset/download"),
         ("GET", "/api/ingest-tasks"),
         ("GET", "/api/ingest-tasks/{task_id}"),
         ("GET", "/api/engines"),
-    } <= endpoint_pairs()
+    }
+    assert not (gone & endpoint_pairs())
 
 
 def test_conversions_are_served_by_the_split_service() -> None:
@@ -53,10 +59,11 @@ def test_conversions_are_served_by_the_split_service() -> None:
 
 
 def test_chat_system_and_usage_surface() -> None:
+    # `/api/chat`, `/api/embed`, `/api/lightrag/status` and `/api/graph/*` are
+    # deleted with the ingest-plane move (Task 7); Task 8 re-adds a thin
+    # `/api/chat` that forwards to `rag-ingest`'s `/v1/query`. What stays here
+    # is the config, storage, service, health and usage surface.
     assert {
-        ("POST", "/api/chat"),
-        ("POST", "/api/embed"),
-        ("POST", "/api/lightrag/status"),
         ("GET", "/api/config"),
         ("PUT", "/api/settings/models"),
         ("GET", "/api/storage"),
@@ -71,9 +78,6 @@ def test_chat_system_and_usage_surface() -> None:
         ("GET", "/api/usage"),
         ("GET", "/api/usage/jobs/{job_id}"),
         ("GET", "/api/logs/recent-errors"),
-        ("POST", "/api/graph/labels/popular"),
-        ("POST", "/api/graph/labels/search"),
-        ("POST", "/api/graph/subgraph"),
         ("GET", "/"),
     } <= endpoint_pairs()
 
@@ -81,28 +85,25 @@ def test_chat_system_and_usage_surface() -> None:
 def test_split_ingest_and_settings_surface() -> None:
     """What the control plane still serves of the two-page flow.
 
-    The split page calls `rag-split` directly now, so its upload and slice
-    endpoints are gone from this process. What remains here is the ingest proxy
-    (retired in a later step), the shared job list, and the settings groups the
-    control plane still owns.
+    The split page calls `rag-split` directly and the ingest page calls
+    `rag-ingest` directly, so both `/api/split/*` and `/api/ingest/*` proxies are
+    gone from this process. What remains is the shared job list and the settings
+    groups the control plane still owns (the split and ingest groups moved to
+    their services; Task 8 retires these too).
     """
     assert {
-        # Ingest: target resolution, staged pick list, job creation, deletion.
-        ("GET", "/api/ingest/targets"),
-        ("GET", "/api/ingest/documents"),
-        ("POST", "/api/ingest/jobs"),
-        ("DELETE", "/api/ingest/documents/{doc_id}"),
         # Jobs are shared by both pages.
         ("GET", "/api/jobs"),
         ("GET", "/api/jobs/{job_id}"),
-        # Settings groups still addressed here (the split groups move to
-        # `rag-split`; the control plane's `ingest` group is retired later).
+        # Settings groups still addressed here.
         ("GET", "/api/settings/groups"),
         ("GET", "/api/settings/{group}"),
         ("PUT", "/api/settings/{group}"),
         ("DELETE", "/api/settings/{group}"),
         ("GET", "/api/settings/effective/ai-chunking"),
     } <= endpoint_pairs()
+    assert not {(method, path) for method, path in endpoint_pairs()
+                if path.startswith("/api/ingest/")}
 
 
 def test_the_service_callback_surface() -> None:

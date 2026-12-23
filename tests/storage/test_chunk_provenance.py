@@ -118,7 +118,7 @@ def vectors(monkeypatch) -> RecordingVectors:
 
 
 def test_insert_chunks_sends_per_chunk_page_and_section(vectors) -> None:
-    from rag_workbench.services import embedding
+    from rag_ingest import embedding
 
     provenance = [{"page": 0, "section": "Overview"},
                   {"page": 1, "section": "Retrieval"}]
@@ -139,7 +139,7 @@ def test_insert_chunks_sends_per_chunk_page_and_section(vectors) -> None:
 
 def test_insert_chunks_falls_back_to_the_first_heading_as_title(vectors) -> None:
     """No explicit title: use the first section, not the file name."""
-    from rag_workbench.services import embedding
+    from rag_ingest import embedding
 
     embedding.insert_chunks(
         "doc1", "guide.docx", ["first"],
@@ -153,7 +153,7 @@ def test_insert_chunks_falls_back_to_the_first_heading_as_title(vectors) -> None
 
 def test_insert_chunks_without_provenance_still_writes(vectors) -> None:
     """Old callers must keep working: provenance is optional."""
-    from rag_workbench.services import embedding
+    from rag_ingest import embedding
 
     embedding.insert_chunks("doc1", "guide.docx", ["only"],
                             collection_name="tmp_documents", vectors=[[0.1, 0.2]])
@@ -162,43 +162,3 @@ def test_insert_chunks_without_provenance_still_writes(vectors) -> None:
     assert row.page is None
     assert row.section is None
     assert row.title == "guide.docx"
-
-
-def test_carry_over_provenance_matches_reindexed_chunks_by_text(monkeypatch) -> None:
-    """Re-indexing keeps the page of an unchanged chunk and blanks a changed one."""
-    from rag_storage import runtime
-    from rag_storage.ports.vectors import VectorHit
-    from rag_workbench.services import documents
-
-    class Previous:
-        def document_chunks(self, name, doc):
-            return [VectorHit(chunk_id="d1-0", document_id="doc1",
-                              content="kept chunk", score=0.0, page=7,
-                              metadata={"section": "Appendix"}),
-                    VectorHit(chunk_id="d1-1", document_id="doc1",
-                              content="old wording", score=0.0, page=9,
-                              metadata={"section": "Old"})]
-
-    monkeypatch.setattr(runtime, "runtime",
-                        lambda: SimpleNamespace(vectors=lambda: Previous()))
-
-    carried = documents._carry_over_provenance("doc1", "tmp_documents",
-                                               ["kept chunk", "new wording"])
-
-    assert carried == [{"page": 7, "section": "Appendix"},
-                       {"page": None, "section": None}]
-
-
-def test_carry_over_provenance_survives_a_read_failure(monkeypatch) -> None:
-    """A failed lookup leaves provenance unset rather than failing the reindex."""
-    from rag_storage import runtime
-    from rag_workbench.services import documents
-
-    class Broken:
-        def document_chunks(self, name, doc):
-            raise RuntimeError("collection missing")
-
-    monkeypatch.setattr(runtime, "runtime",
-                        lambda: SimpleNamespace(vectors=lambda: Broken()))
-
-    assert documents._carry_over_provenance("doc1", "tmp_documents", ["x"]) is None
