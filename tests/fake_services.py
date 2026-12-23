@@ -106,7 +106,7 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
         "rag_workbench.api.routes.chat",
         "rag_workbench.api.routes.graph",
         "rag_workbench.api.routes.usage",
-        "rag_split.conversions",
+        "rag_workbench.api.routes.jobs",
     )
     import importlib
 

@@ -121,6 +121,13 @@ def test_the_retired_surfaces_are_gone() -> None:
         ("POST", "/internal/documents/{doc_id}/state"),
         ("GET", "/api/settings/groups"), ("GET", "/api/split/jobs"),
         ("GET", "/api/ingest/targets"), ("POST", "/api/conversions"),
+        # Task 8's review: the leftovers of the two-page proxies and the model
+        # store's old surface, checked against the live OpenAPI before listing.
+        ("GET", "/api/engines"),
+        ("GET", "/api/ingest-tasks"), ("GET", "/api/ingest-tasks/{task_id}"),
+        ("GET", "/api/conversions"),
+        ("POST", "/api/split/jobs"),
+        ("POST", "/api/settings/{group}"), ("DELETE", "/api/settings/{group}"),
     }
     assert not (gone & endpoint_pairs())
 
