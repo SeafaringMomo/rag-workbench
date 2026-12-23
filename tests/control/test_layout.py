@@ -120,3 +120,14 @@ def test_every_package_is_importable() -> None:
     import rag_core, rag_ingest, rag_split, rag_storage  # noqa: F401
     assert rag_split.APP_NAME == "rag-split"
     assert rag_ingest.APP_NAME == "rag-ingest"
+
+
+def test_the_zip_headers_helper_lives_in_the_contract_layer() -> None:
+    """The download header is a contract both the control plane and the split
+    service build, so its definition belongs below both of them."""
+    from rag_core.zip_headers import zip_headers
+
+    header = zip_headers("报表.pdf")["Content-Disposition"]
+
+    assert "filename*=UTF-8''" in header
+    assert "attachment" in header

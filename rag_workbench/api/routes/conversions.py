@@ -7,11 +7,9 @@ embedded. Parsing runs on the bounded `runtime.conversion_pool`.
 from __future__ import annotations
 
 import os
-import re
 import tempfile
 import threading
 import uuid
-from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -22,6 +20,7 @@ from rag_core.config import settings
 from rag_core.usage_store import (claim_conversion, create_conversion,
                                         create_ingest_task, get_conversion,
                                         get_setting, list_conversions)
+from rag_core.zip_headers import zip_headers  # noqa: F401 - re-exported for routes
 from rag_workbench.services.conversions import (conversion_preview, delete_conversion,
                                             index_conversion, retry_conversion)
 from rag_workbench.services.documents import build_conversion_zip
@@ -44,13 +43,6 @@ class ConversionIndexRequest(BaseModel):
 
 class ConversionDownloadRequest(BaseModel):
     ids: list[str] = Field(min_length=1)
-
-
-def zip_headers(filename: str) -> dict:
-    """Attachment headers that survive non-ASCII names (RFC 5987)."""
-    fallback = re.sub(r"[^\x20-\x7e]", "_", filename) or "converted.zip"
-    return {"Content-Disposition":
-            f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"}
 
 
 def guarded_retry(conversion_id: str) -> None:
