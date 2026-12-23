@@ -137,6 +137,82 @@ def test_a_plain_chat_with_an_unknown_chat_model_is_422(client, services, monkey
     assert response.status_code == 422
 
 
+# --------------------------------------------------- saved model, not .env
+def test_chat_uses_the_saved_model_not_the_env_default(client, services, tmp_path, monkeypatch) -> None:
+    """A model saved on the settings page must reach chat, not the `.env` default.
+
+    `PUT /api/settings/models` writes `chat_model`/`embedding_model` into this
+    process's ledger; the chat route used to resolve with
+    `get_setting("chat_model", settings.chat_model)`. After the move it read
+    `settings.chat_model` (the `.env` value), so saving a model stopped taking
+    effect — and the forward then put that `.env` value into the service payload,
+    overriding the service's own `ingest-model` fallback too.
+    """
+    from rag_core import usage_store
+
+    monkeypatch.setattr(usage_store, "settings",
+                        SimpleNamespace(database_path=str(tmp_path / "chat.sqlite3")))
+    usage_store.init_db()
+    usage_store.set_settings({"chat_model": "saved-model",
+                              "embedding_model": "saved-emb"})
+
+    client.post("/api/chat", json={"message": "q?", "engine": "native", "use_rag": True})
+
+    sent = json_body(_query_call(services))
+    assert sent["chat_model"] == "saved-model"
+    assert sent["embedding_model"] == "saved-emb"
+
+
+def test_plain_chat_uses_the_saved_model(client, services, tmp_path, monkeypatch) -> None:
+    from rag_core import usage_store
+
+    monkeypatch.setattr(usage_store, "settings",
+                        SimpleNamespace(database_path=str(tmp_path / "chat2.sqlite3")))
+    usage_store.init_db()
+    usage_store.set_settings({"chat_model": "saved-model"})
+    seen: dict = {}
+
+    class FakeRegistry:
+        def chat(self, model, messages, **options):
+            seen["model"] = model
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok"))], usage=None)
+
+    monkeypatch.setattr(chat_routes, "registry", FakeRegistry())
+    # The guard reads `settings.models`; accept the saved name and keep the
+    # `.env` defaults distinct from it so a fallback to them would be visible.
+    monkeypatch.setattr(chat_routes, "settings", SimpleNamespace(
+        models=[SimpleNamespace(name="saved-model", category="chat")],
+        chat_model="env-default", embedding_model="env-emb"))
+
+    response = client.post("/api/chat", json={
+        "message": "hi", "engine": "native", "use_rag": False})
+
+    assert response.status_code == 200
+    assert seen["model"] == "saved-model"
+
+
+def test_embed_uses_the_saved_embedding_model(client, services, tmp_path, monkeypatch) -> None:
+    from rag_core import usage_store
+
+    monkeypatch.setattr(usage_store, "settings",
+                        SimpleNamespace(database_path=str(tmp_path / "chat3.sqlite3")))
+    usage_store.init_db()
+    usage_store.set_settings({"embedding_model": "saved-emb"})
+    seen: dict = {}
+
+    def fake_embed(texts, model=None):
+        seen["model"] = model
+        return [[0.1, 0.2]]
+
+    monkeypatch.setattr(chat_routes, "registry", SimpleNamespace(embed=fake_embed))
+
+    body = client.post("/api/embed", json={"text": "hello"}).json()
+
+    assert seen["model"] == "saved-emb"
+    assert body["model"] == "saved-emb"
+
+
 # -------------------------------------------------------------- error mapping
 def test_a_model_mismatch_is_carried_through_as_a_conflict(client, services) -> None:
     """The service refuses an unmatchable embedding model with a 409.
@@ -200,7 +276,7 @@ def test_missing_lightrag_is_a_503(client, services) -> None:
 
 def test_embed_answer_a_vector_without_calling_a_service(client, services, monkeypatch) -> None:
     monkeypatch.setattr(chat_routes, "registry",
-                        SimpleNamespace(embed=lambda texts: [[0.1, 0.2, 0.3]]))
+                        SimpleNamespace(embed=lambda texts, model=None: [[0.1, 0.2, 0.3]]))
 
     body = client.post("/api/embed", json={"text": "hello"}).json()
 

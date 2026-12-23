@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from rag_core.config import settings
 from rag_core.model_registry import registry
 from rag_core.proxy.client import ServiceError, ingest_client
+from rag_core.usage_store import get_setting
 from rag_workbench.api.model_guard import validate_model_selection
 
 router = APIRouter()
@@ -77,8 +78,8 @@ async def _forward_query(req: ChatRequest, history: list[dict[str, str]]) -> dic
     so it runs in a worker thread and is bounded: extraction or a long retrieval
     must not hold the request loop.
     """
-    chat_model = req.chat_model or settings.chat_model
-    embedding_model = req.embedding_model or settings.embedding_model
+    chat_model = _resolve_chat_model(req.chat_model)
+    embedding_model = _resolve_embedding_model(req.embedding_model)
     validate_model_selection(chat_model, embedding_model)
     payload: dict = {
         "message": req.message,
@@ -122,7 +123,7 @@ def _plain_chat(req: ChatRequest, history: list[dict[str, str]]) -> dict:
         options["temperature"] = req.temperature
     if req.max_tokens is not None:
         options["max_tokens"] = req.max_tokens
-    chat_model = req.chat_model or settings.chat_model
+    chat_model = _resolve_chat_model(req.chat_model)
     if chat_model not in {m.name for m in settings.models
                           if m.category.lower() in {"deepseek", "chat", "llm"}}:
         raise HTTPException(422, "Selected chat model is not configured as a chat model")
@@ -150,11 +151,29 @@ async def lightrag_status():
 @router.post("/api/embed")
 async def embed(req: EmbedRequest):
     try:
-        vectors = registry.embed([req.text])
-        return {"model": settings.embedding_model, "dimensions": len(vectors[0]),
+        embedding_model = _resolve_embedding_model(None)
+        vectors = registry.embed([req.text], embedding_model)
+        return {"model": embedding_model, "dimensions": len(vectors[0]),
                 "preview": vectors[0][:8]}
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
+
+
+def _resolve_chat_model(asked: str | None) -> str:
+    """The chat model an answer must use: the request's, else the saved one.
+
+    A model saved on the settings page lives in this process's `app_settings`
+    ledger, and it must win over the `.env` default — the picker exists so a
+    saved value takes effect without a restart. Falling back to
+    `settings.chat_model` directly ignored the saved value and, worse, forwarded
+    the `.env` name to the ingest service, overriding its own `ingest-model`.
+    """
+    return asked or get_setting("chat_model", settings.chat_model)
+
+
+def _resolve_embedding_model(asked: str | None) -> str:
+    """As `_resolve_chat_model`, for the embedding model."""
+    return asked or get_setting("embedding_model", settings.embedding_model)
 
 
 def _clean_history(history: list[dict[str, str]]) -> list[dict[str, str]]:
