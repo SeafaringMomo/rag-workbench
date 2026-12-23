@@ -238,3 +238,26 @@ def test_an_empty_target_set_is_refused(client) -> None:
 
     assert response.status_code == 422
     assert "至少选择一个" in response.json()["detail"]
+
+
+# --------------------------------------------------- native query uses the setting
+def test_native_query_honours_the_saved_chat_model(client, monkeypatch) -> None:
+    """The native answer uses this service's `ingest-model`, not the .env default.
+
+    `/v1/query`'s native branch ran `chat.answer` without naming a model, so the
+    answer would use the deployment's `CHAT_MODEL` while the response reported
+    the saved one. Both must be the saved value (D9).
+    """
+    from rag_ingest import chat
+
+    client.put("/v1/settings/ingest-model",
+               json={"values": {"chat_model": "m-native"}})
+    seen: dict = {}
+    monkeypatch.setattr(chat, "answer",
+                        lambda message, **kw: seen.update(kw) or {
+                            "answer": "ok", "sources": []})
+
+    body = client.post("/v1/query", json={"message": "hi"}).json()
+
+    assert body["model"] == "m-native"
+    assert seen["chat_model"] == "m-native"

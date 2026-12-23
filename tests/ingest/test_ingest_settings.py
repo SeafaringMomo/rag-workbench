@@ -85,12 +85,19 @@ def test_the_engine_follows_the_env_default_until_one_is_saved(client) -> None:
 
 
 def test_an_unknown_engine_falls_back_to_the_default(client) -> None:
-    """A stored junk value must not make the ingest service pick no strategy."""
-    from rag_core import engines
+    """A stored junk value must not make the ingest service pick no strategy.
+
+    The route's `_validate` refuses an unknown engine (see the test below), so a
+    dirty value can only arrive from a stale row — seeded here through
+    `set_settings`, which bypasses validation, exactly as one would.
+    """
+    from rag_core import engines, runtime_settings
     from rag_core.config import settings
+    from rag_core.usage_store import set_settings
     from rag_ingest.settings import ingest_engine
 
-    client.put("/v1/settings/ingest-model", json={"values": {"engine": "bogus"}})
+    set_settings({"ingest.engine": "bogus"})
+    runtime_settings.invalidate()
 
     assert ingest_engine() == engines.normalize_engine(settings.default_engine)
 

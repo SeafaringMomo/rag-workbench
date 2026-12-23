@@ -310,6 +310,13 @@ def query(req: QueryRequest):
                 "embedding_model": binding.embedding_model}
 
     from rag_ingest import chat
+    # The fallback model is this service's own `ingest-model` setting, not the
+    # deployment's `.env` (D9): this process is where the generation happens,
+    # so its saved value is what the answer must use and report. `chat.answer`
+    # would otherwise default to `settings.chat_model`.
+    default_chat, default_embedding = settings_module.ingest_model()
+    chat_model = req.chat_model or default_chat
+    embedding_model = req.embedding_model or default_embedding
     kwargs: dict = {}
     if req.top_k is not None:
         kwargs["top_k"] = req.top_k
@@ -317,16 +324,12 @@ def query(req: QueryRequest):
         kwargs["temperature"] = req.temperature
     if req.max_tokens is not None:
         kwargs["max_tokens"] = req.max_tokens
-    if req.chat_model:
-        kwargs["chat_model"] = req.chat_model
-    if req.embedding_model:
-        kwargs["embedding_model"] = req.embedding_model
+    kwargs["chat_model"] = chat_model
+    kwargs["embedding_model"] = embedding_model
     if req.collection_name:
         kwargs["collection_name"] = req.collection_name
     result = chat.answer(req.message, **kwargs)
-    return {**result,
-            "model": req.chat_model or settings.chat_model,
-            "embedding_model": req.embedding_model or settings.embedding_model}
+    return {**result, "model": chat_model, "embedding_model": embedding_model}
 
 
 @router.post("/v1/graph/labels/popular")
