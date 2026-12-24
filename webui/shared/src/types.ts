@@ -263,6 +263,11 @@ export interface AppConfig {
   embedding_model: string
   models: { name: string; category: string; api_style: string }[]
   version: string
+  /**
+   * Where the two child apps are served: the base shell mounts each as a
+   * micro-app iframe pointed at one of these public bases.
+   */
+  microapps?: { split: string; ingest: string }
   /** Retired with Task 8; served by `rag-split` until Task 13 rewires the page. */
   collection_name?: string
   default_engine?: string

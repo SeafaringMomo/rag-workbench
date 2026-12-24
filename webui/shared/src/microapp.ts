@@ -64,12 +64,21 @@ export function useHostData<T extends HostData = HostData>(): T {
 }
 
 /**
- * The theme the shell asked for, defaulting to the document's current one. The
- * caller still owns applying it; Task 15 wires the listener that re-applies on
- * change.
+ * The theme the shell asked for, applied to this document as it changes.
+ *
+ * Inside the shell the base owns the toggle and the child is a separate
+ * document with its own `<html>`, so the host payload is the only thing that
+ * can make an embedded child dark. A page opened on its own (no `theme` in the
+ * payload) keeps whatever its document already says and is left alone.
  */
 export function useTheme(): MicroAppTheme {
   const data = useHostData()
-  if (data.theme === 'light' || data.theme === 'dark') return data.theme
+  const hostTheme = data.theme === 'light' || data.theme === 'dark' ? data.theme : null
+
+  useEffect(() => {
+    if (hostTheme) document.documentElement.dataset.theme = hostTheme
+  }, [hostTheme])
+
+  if (hostTheme) return hostTheme
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
 }

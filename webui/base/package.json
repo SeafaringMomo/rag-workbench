@@ -10,6 +10,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@micro-zoe/micro-app": "^1.0.0-rc.33",
     "@rag-workbench/ui": "*",
     "@tanstack/react-query": "^5.62.0",
     "clsx": "^2.1.1",

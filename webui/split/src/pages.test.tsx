@@ -60,6 +60,7 @@ function stubFetch() {
 afterEach(() => {
   vi.unstubAllGlobals()
   delete (window as unknown as { microApp?: unknown }).microApp
+  delete document.documentElement.dataset.theme
 })
 
 describe('split app', () => {
@@ -106,5 +107,14 @@ describe('split app', () => {
     fireEvent.click(screen.getByRole('tab', { name: '转换' }))
 
     expect(screen.getByText('文档转换')).toBeInTheDocument()
+  })
+
+  it('applies the theme the shell pushed to this document', () => {
+    stubFetch()
+    ;(window as any).microApp = { getData: () => ({ theme: 'dark' }) }
+
+    renderApp()
+
+    expect(document.documentElement.dataset.theme).toBe('dark')
   })
 })

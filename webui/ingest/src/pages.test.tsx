@@ -34,6 +34,8 @@ function json(body: unknown, headers: Record<string, string> = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  delete (window as unknown as { microApp?: unknown }).microApp
+  delete document.documentElement.dataset.theme
 })
 
 describe('ingest app', () => {
@@ -97,5 +99,14 @@ describe('ingest app', () => {
     renderApp()
 
     expect(await screen.findByText(/入库服务未连接/)).toBeInTheDocument()
+  })
+
+  it('applies the theme the shell pushed to this document', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ documents: [], total: 0 })))
+    ;(window as any).microApp = { getData: () => ({ theme: 'dark' }) }
+
+    renderApp()
+
+    expect(document.documentElement.dataset.theme).toBe('dark')
   })
 })

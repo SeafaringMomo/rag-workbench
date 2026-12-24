@@ -6,7 +6,7 @@ import OverviewPage from './pages/OverviewPage'
 import ChatPage from './pages/ChatPage'
 import UsagePage from './pages/UsagePage'
 import StoragePage from './pages/StoragePage'
-import { MicroAppPlaceholder } from './components/MicroAppPlaceholder'
+import { IngestAppRoute, SplitAppRoute } from './microapps'
 
 // sigma + graphology are by far the heaviest dependency and only the graph page
 // needs them, so they load on first visit instead of with the shell.
@@ -15,11 +15,11 @@ const GraphPage = lazy(() => import('./pages/GraphPage'))
 /**
  * Route table for the control plane's own pages.
  *
- * `/split`, `/ingest` and `/conversions` are the two child apps now: Task 15
- * replaces these three placeholders with the micro-app host, so the sidebar
- * entries (`文档切分` / `文档入库` / `文档转换`) keep answering in the
- * meantime instead of 404-ing. The splitter and the ingest page are no longer
- * part of this app and are deliberately not imported here.
+ * `/split`, `/conversions` and `/ingest` are the two child apps, loaded as
+ * micro-apps from the base shell. The split app answers both `/split` and
+ * `/conversions` and is told which tab to show through host data; the two
+ * routes render the *same* component at the same tree position, so navigating
+ * between them updates a prop instead of remounting the iframe.
  *
  * Every page sits inside a `PageBoundary` keyed by the current path: a render
  * error shows an in-page message and navigating away recovers, instead of the
@@ -34,15 +34,15 @@ export default function App() {
     <Routes>
       <Route element={<Shell />}>
         <Route index element={page(<OverviewPage />)} />
-        <Route path="split" element={page(<MicroAppPlaceholder name="split" />)} />
-        <Route path="ingest" element={page(<MicroAppPlaceholder name="ingest" />)} />
+        <Route path="split" element={page(<SplitAppRoute />)} />
+        <Route path="ingest" element={page(<IngestAppRoute />)} />
         <Route path="graph" element={page(
           <Suspense fallback={<div className="empty">加载图谱组件…</div>}>
             <GraphPage />
           </Suspense>
         )} />
         <Route path="chat" element={page(<ChatPage />)} />
-        <Route path="conversions" element={page(<MicroAppPlaceholder name="conversions" />)} />
+        <Route path="conversions" element={page(<SplitAppRoute />)} />
         <Route path="usage" element={page(<UsagePage />)} />
         <Route path="storage" element={page(<StoragePage />)} />
         <Route path="*" element={<Navigate to="/" replace />} />

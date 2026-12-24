@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ToastStack, useHostData } from '@rag-workbench/ui'
+import { ToastStack, useHostData, useTheme } from '@rag-workbench/ui'
 import SplitPage from './SplitPage'
 import ConversionsPage from './ConversionsPage'
 
@@ -17,8 +17,12 @@ type Tab = 'split' | 'conversions'
  * A click on the row is an override that lasts until the shell pushes a new
  * tab — otherwise the host's payload would snap the page back to the route the
  * user just left.
+ *
+ * The theme comes from the same payload (`useTheme` applies it to this
+ * document), so an embedded split page goes dark with the shell.
  */
 export default function App() {
+  useTheme()
   const { tab } = useHostData<{ tab?: string }>()
   const hostTab: Tab = tab === 'conversions' ? 'conversions' : 'split'
   const [override, setOverride] = useState<Tab | null>(null)

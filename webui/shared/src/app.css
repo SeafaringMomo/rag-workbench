@@ -126,6 +126,20 @@ pre {
   padding: 22px 28px 60px;
 }
 
+/* The slot a child app's `<micro-app>` element fills. The custom element is
+   display:inline by default, so it needs an explicit block box and a height —
+   the child document scrolls inside its own iframe, never the shell. */
+.micro-app-slot {
+  display: block;
+  min-height: 0;
+}
+
+.micro-app-slot > micro-app {
+  display: block;
+  width: 100%;
+  min-height: calc(100vh - 160px);
+}
+
 .page-head {
   display: flex;
   align-items: flex-start;

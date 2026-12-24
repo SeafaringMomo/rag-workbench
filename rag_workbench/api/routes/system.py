@@ -46,16 +46,19 @@ class StorageSettings(BaseModel):
 async def api_config():
     """What the control plane's own pages render before any work is submitted.
 
-    Only the base UI's knobs live here now. The strategy list (`engines`) and the
+    Only the base UI's knobs live here. The strategy list (`engines`) and the
     MinerU/conversion keys moved to the split service's `/v1/config`: the split
-    page asks that service directly, and a second copy here would drift. Task 15
-    adds `microapps` once the base shell loads the two apps.
+    page asks that service directly, and a second copy here would drift.
+    `microapps` is where the base shell mounts the two apps: each value is the
+    service's browser-facing base, the address its own SPA is served from.
     """
     models = [{"name": m.name, "category": m.category, "api_style": m.api_style}
               for m in settings.models]
     return {"chat_model": get_setting("chat_model", settings.chat_model),
             "embedding_model": get_setting("embedding_model", settings.embedding_model),
             "models": models,
+            "microapps": {"split": settings.split_public_url,
+                          "ingest": settings.ingest_public_url},
             "version": runtime.APP_VERSION}
 
 
