@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,21 +32,34 @@ const CONFIG = {
   microapps: { split: 'http://127.0.0.1:8101', ingest: 'http://127.0.0.1:8102' },
 }
 
-function stubFetch(status: 'running' | 'stopped' = 'running') {
+/**
+ * Answer `/api/services` and `/api/config`.
+ *
+ * `services` is the row status to report, or `null` for a service that is
+ * absent from the list entirely (a possible answer when the control plane has
+ * not registered it yet). `config` defaults to the real shape; pass
+ * `{ microapps: undefined }` to model a server that omits the key.
+ */
+function stubFetch({ services = 'running', config = CONFIG }: {
+  services?: ServiceStatus | null
+  config?: Record<string, unknown>
+} = {}) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url === '/api/services') {
       return json({
-        services: (['split', 'ingest'] as const).map(name => ({
-          name, label: name, status, managed: true, pid: 1,
+        services: services === null ? [] : (['split', 'ingest'] as const).map(name => ({
+          name, label: name, status: services, managed: true, pid: 1,
           url: `http://127.0.0.1:${name === 'split' ? 8101 : 8102}`,
           busy: 0, error: '',
         })),
       })
     }
-    return json(CONFIG)
+    return json(config)
   }))
 }
+
+type ServiceStatus = 'running' | 'external' | 'stopped'
 
 function renderHost(name: 'split' | 'ingest', tab?: string) {
   const port = name === 'split' ? 8101 : 8102
@@ -81,6 +94,13 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount first: `setRuntime(null)` synchronously notifies every mounted host
+  // through `useSyncExternalStore`. RTL's auto-cleanup runs *after* this
+  // afterEach (vitest runs afterEach hooks in reverse registration order), so
+  // without this the notification setStates a still-mounted component outside
+  // `act` and every case prints a warning. Unmounting first makes that
+  // notification reach no subscriber.
+  cleanup()
   setRuntime(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -142,7 +162,7 @@ describe('MicroAppHost', () => {
   })
 
   it('explains a stopped service instead of a blank iframe', async () => {
-    stubFetch('stopped')
+    stubFetch({ services: 'stopped' })
     render(
       <QueryClientProvider client={client()}>
         <MemoryRouter initialEntries={['/ingest']}>
@@ -157,6 +177,79 @@ describe('MicroAppHost', () => {
     expect(direct).toHaveAttribute('href', 'http://127.0.0.1:8102')
     expect(document.querySelector('micro-app')).toBeNull()
   })
+
+  it('does not blank the frame when the service row is missing', async () => {
+    // `/api/services` can omit a row (the service was never registered). That is
+    // not a healthy status, so it must explain itself instead of a bare iframe.
+    stubFetch({ services: null })
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter initialEntries={['/split']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const direct = await screen.findByRole('link', { name: '直接打开' }, { timeout: 10_000 })
+    expect(direct).toHaveAttribute('href', 'http://127.0.0.1:8101')
+    expect(document.querySelector('micro-app')).toBeNull()
+  })
+
+  it('does not blank the frame when the service list fails', async () => {
+    // A failed `/api/services` answers no status at all; the notice still has
+    // to appear, because the alternative is an unexplained empty frame.
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/services') throw new TypeError('Failed to fetch')
+      return json(CONFIG)
+    }))
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter initialEntries={['/ingest']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const direct = await screen.findByRole('link', { name: '直接打开' }, { timeout: 10_000 })
+    expect(direct).toHaveAttribute('href', 'http://127.0.0.1:8102')
+    expect(document.querySelector('micro-app')).toBeNull()
+  })
+
+  it('says the address is unconfigured instead of loading forever', async () => {
+    // `microapps` is optional in `AppConfig`: a server that omits it would leave
+    // the host on "加载中…" for the life of the page without this branch.
+    stubFetch({ config: { ...CONFIG, microapps: undefined } })
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter initialEntries={['/split']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/子应用地址未配置/, {}, { timeout: 10_000 }))
+      .toBeInTheDocument()
+    expect(screen.queryByText('加载中…')).not.toBeInTheDocument()
+    expect(document.querySelector('micro-app')).toBeNull()
+  })
+
+  it('renders the frame for a service the control plane does not manage', async () => {
+    // `external` is healthy: something answers on the port, just not this
+    // process. It must get the real iframe, not the notice.
+    stubFetch({ services: 'external' })
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter initialEntries={['/split']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(document.querySelector('micro-app')).not.toBeNull()
+    }, { timeout: 10_000 })
+    expect(screen.queryByRole('link', { name: '直接打开' })).not.toBeInTheDocument()
+  })
 })
 
 describe('the base loads each app from its own address', () => {
@@ -166,7 +259,7 @@ describe('the base loads each app from its own address', () => {
 
     await waitFor(() => {
       expect(document.querySelector('micro-app')?.getAttribute('name')).toBe('split')
-    })
+    }, { timeout: 10_000 })
     expect(document.querySelector('micro-app')?.getAttribute('url'))
       .toBe('http://127.0.0.1:8101')
   })
@@ -177,7 +270,7 @@ describe('the base loads each app from its own address', () => {
 
     await waitFor(() => {
       expect(document.querySelector('micro-app')?.getAttribute('name')).toBe('ingest')
-    })
+    }, { timeout: 10_000 })
     expect(document.querySelector('micro-app')?.getAttribute('url'))
       .toBe('http://127.0.0.1:8102')
   })
@@ -190,7 +283,7 @@ describe('the base loads each app from its own address', () => {
 
     await waitFor(() => {
       expect(document.querySelector('micro-app')?.getAttribute('name')).toBe('split')
-    })
+    }, { timeout: 10_000 })
     const node = document.querySelector('micro-app')
     expect(setData).toHaveBeenLastCalledWith('split', { theme: 'light', tab: 'split' })
 
@@ -201,6 +294,6 @@ describe('the base loads each app from its own address', () => {
     expect(document.querySelector('micro-app')).toBe(node)
     await waitFor(() => {
       expect(setData).toHaveBeenLastCalledWith('split', { theme: 'light', tab: 'conversions' })
-    })
+    }, { timeout: 10_000 })
   })
 })

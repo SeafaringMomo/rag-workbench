@@ -144,9 +144,12 @@ export function IngestAppRoute() {
  *
  * The address is the service's public base (`microapps.split` / `.ingest`),
  * not the base's own origin: the child is served by its own process, and the
- * injected `window.__API_BASE__` points back at that service. A service the
- * control plane reports as stopped would leave a blank iframe, so that case
- * renders an explanation with a direct link instead.
+ * injected `window.__API_BASE__` points back at that service.
+ *
+ * A blank iframe is the failure this guards against. It is only rendered when
+ * the service is answerable — `running` or `external` — so every other answer
+ * gets an explanation instead: a stopped service, a missing row, a failed
+ * `/api/services` call, or a `/api/config` that never delivered an address.
  */
 function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
   const config = useQuery({ queryKey: ['config'], queryFn: fetchConfig, retry: 0 })
@@ -168,6 +171,17 @@ function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
       </Card>
     )
   }
+  // `microapps` is optional in `AppConfig`; a server older than this shell, or
+  // one with the key blanked, must say so instead of waiting forever.
+  if (config.isFetched && !url) {
+    return (
+      <Card title={LABELS[name]} hint="子应用地址未配置。">
+        <p className="small muted">
+          中台的 /api/config 未返回 microapps.{name}，请检查服务配置。
+        </p>
+      </Card>
+    )
+  }
   if (!url) {
     return (
       <Card title={LABELS[name]} hint="正在获取子应用地址…">
@@ -175,20 +189,49 @@ function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
       </Card>
     )
   }
-  const status = services.data?.services?.find(service => service.name === name)?.status
-  if (status === 'stopped') {
+
+  // Only these two states mean "there is a page to load". A stopped service, an
+  // absent row (`undefined`, e.g. the service was never registered) and a
+  // failed `/api/services` call all leave a blank iframe otherwise, so each
+  // renders the same notice with a direct link.
+  const row = services.data?.services?.find(service => service.name === name)
+  const healthy = !services.isError && (row?.status === 'running' || row?.status === 'external')
+  if (healthy) return <MicroAppHost name={name} url={url} tab={tab} />
+  // The very first probe has not answered yet: say so rather than flashing the
+  // warning below, which is meant for an answer, not for "still asking". An
+  // error is excluded because a poll after a failure would otherwise re-enter
+  // `isLoading` (v5: pending + fetching) and hide the notice it just earned.
+  if (services.isLoading && !services.isError) {
     return (
-      <Card title={LABELS[name]} hint="该服务当前没有运行，微前端无法加载。">
-        <div className="notice notice--warn" role="status">
-          <AlertTriangle size={15} className="notice__icon" />
-          <span>请先在总览页启动服务，或在新标签页中直接打开。</span>
-        </div>
-        <a className="btn" href={url} target="_blank" rel="noreferrer"
-           style={{ marginTop: 12 }}>
-          直接打开
-        </a>
+      <Card title={LABELS[name]} hint="正在确认服务状态…">
+        <p className="small muted">加载中…</p>
       </Card>
     )
   }
-  return <MicroAppHost name={name} url={url} tab={tab} />
+  return <ServiceUnavailable name={name} url={url} status={row?.status} />
+}
+
+/** Why a service's page cannot be embedded, and a way in regardless. */
+function ServiceUnavailable({ name, url, status }: {
+  name: MicroAppName
+  url: string
+  status?: string
+}) {
+  return (
+    <Card title={LABELS[name]} hint="该服务当前不可用，微前端无法加载。">
+      <div className="notice notice--warn" role="status">
+        <AlertTriangle size={15} className="notice__icon" />
+        <span>
+          {status === 'stopped'
+            ? '服务未运行，请先在总览页启动，'
+            : '无法确认服务状态，请检查总览页的可用性，'}
+          或在新标签页中直接打开。
+        </span>
+      </div>
+      <a className="btn" href={url} target="_blank" rel="noreferrer"
+         style={{ marginTop: 12 }}>
+        直接打开
+      </a>
+    </Card>
+  )
 }
