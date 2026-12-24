@@ -3,7 +3,7 @@ import { ToastStack, useAppStore } from '@rag-workbench/ui'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   ArrowLeftRight, Database, FileText, HardDrive, LayoutDashboard,
-  MessageSquare, Moon, Settings, Share2, Sun, BarChart3, Cpu, Compass,
+  MessageSquare, Moon, Share2, Sun, BarChart3, Cpu, Compass,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchConfig } from '../api/endpoints'
@@ -16,10 +16,10 @@ interface NavEntry {
 
 /**
  * Navigation lists places you go to do work, not configuration. Grouping is by
- * pipeline stage: build an index, then use it. Settings live in one entry at
- * the bottom, and each page's gear icon jumps straight to the group that page
- * reads from -- putting every settings group in the sidebar made it long and
- * left no visual difference between "work here" and "configure here".
+ * pipeline stage: build an index, then use it. The only configuration the
+ * control plane still owns is storage (`/storage`, in the sidebar foot) plus
+ * the model picker on the overview; each service's own settings drawer lives
+ * inside its micro-app, so there is no separate settings page here.
  */
 const NAV_PROCESS: NavEntry[] = [
   { to: '/split', label: '文档切分', icon: FileText },
@@ -68,10 +68,6 @@ export default function Shell() {
           <NavLink to="/storage"
                    className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
             <HardDrive size={16} /> 存储设置
-          </NavLink>
-          <NavLink to="/settings"
-                   className={({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`}>
-            <Settings size={16} /> 设置
           </NavLink>
           <div className="row row--between small muted">
             <span>v{config.data?.version ?? '…'}</span>

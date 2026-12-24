@@ -55,11 +55,11 @@ def test_the_root_serves_the_build_or_explains_how_to_make_it() -> None:
 def test_client_routes_get_the_shell_but_api_typos_stay_404() -> None:
     client = TestClient(app)
     if built():
-        deep_link = client.get("/settings/qa")
+        deep_link = client.get("/chat")
         assert deep_link.status_code == 200
         assert '<div id="root">' in deep_link.text
     else:
-        assert client.get("/settings/qa").status_code == 503
+        assert client.get("/chat").status_code == 503
 
     api_typo = client.get("/api/definitely-not-a-route")
     assert api_typo.status_code == 404
@@ -75,35 +75,12 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     spec = TestClient(app).get("/openapi.json").json()["paths"]
     missing = []
     for path in paths:
-        if path.split("?")[0].startswith(_RETIRED_PREFIXES):
-            # Those calls are served by `rag-split` / `rag-ingest` at `/v1` now,
-            # not by this process. `endpoints.ts` still names the old `/api/...`
-            # paths until Task 13 rewires the pages; the built UI's split and
-            # ingest tabs are stale until then (accepted in the plan; Task 16 is
-            # the manual gate). Exempting them here is the honest record of that
-            # gap; once rewired, these prefixes go away and this test covers
-            # them again.
-            continue
         # `/api/split/documents/${docId}/chunks?offset=0` → a concrete instance
         # to compare against the OpenAPI template (`{doc_id}`).
         literal = re.sub(r"\$\{[^}]+\}", "x", path.split("?")[0])
         if not any(_matches(template, literal) for template in spec):
             missing.append(path)
     assert not missing, f"frontend calls unregistered paths: {missing}"
-
-
-# Paths this scanner still exempts because a page in `base` still names them:
-# - `/api/settings/{group}` — retired in Task 8; the groups live on the services
-#   at `/v1/settings/{group}` (`/api/settings/models` stays on the control plane).
-#   Only the base Settings page still calls it; its per-app replacement is
-#   Task 12's trim.
-# The prefixes below are gone from `base/src/api/endpoints.ts` since Task 13
-# moved their pages into the child apps (`/api/split/*`, `/api/conversions` →
-# `rag-split`, `/api/ingest/*`, `/api/documents` → `rag-ingest`); they stay in
-# this tuple until Task 12 finishes the trim, so an accidental reintroduction in
-# `base` is not silently waved through by a later edit.
-_RETIRED_PREFIXES = ("/api/split/", "/api/conversions", "/api/documents",
-                     "/api/ingest/", "/api/settings/")
 
 
 def _matches(template: str, literal: str) -> bool:

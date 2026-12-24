@@ -189,7 +189,7 @@ function ModelSelection({ config }: { config?: import('@rag-workbench/ui').AppCo
   return (
     <Card
       title="模型"
-      hint="保存后立即用于问答与入库；MinerU 见设置页。"
+      hint="保存后立即用于问答与入库；MinerU 在文档切分应用内配置。"
       actions={
         <button className="btn btn--primary" disabled={!dirty || save.isPending}
                 onClick={() => save.mutate()}>

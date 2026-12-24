@@ -5,7 +5,6 @@ import Shell from './components/Shell'
 import OverviewPage from './pages/OverviewPage'
 import ChatPage from './pages/ChatPage'
 import UsagePage from './pages/UsagePage'
-import SettingsPage from './pages/SettingsPage'
 import StoragePage from './pages/StoragePage'
 import { MicroAppPlaceholder } from './components/MicroAppPlaceholder'
 
@@ -45,8 +44,6 @@ export default function App() {
         <Route path="chat" element={page(<ChatPage />)} />
         <Route path="conversions" element={page(<MicroAppPlaceholder name="conversions" />)} />
         <Route path="usage" element={page(<UsagePage />)} />
-        <Route path="settings" element={page(<SettingsPage />)} />
-        <Route path="settings/:group" element={page(<SettingsPage />)} />
         <Route path="storage" element={page(<StoragePage />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

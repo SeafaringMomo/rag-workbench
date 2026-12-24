@@ -4,13 +4,13 @@
  * This is the control plane's surface only. The splitter, the ingest page and
  * the conversions page are child apps now and call `rag-split` / `rag-ingest`
  * directly, so their endpoints live in `webui/split/src/api/endpoints.ts` and
- * `webui/ingest/src/api/endpoints.ts`. Task 12 continues this trim by retiring
- * the settings groups that belong to the services.
+ * `webui/ingest/src/api/endpoints.ts`. The per-service settings groups live
+ * there too; the control plane owns only the model selection below.
  */
-import { del, get, getWithHeaders, post, put } from '@rag-workbench/ui'
+import { get, getWithHeaders, post, put } from '@rag-workbench/ui'
 import type {
-  AppConfig, HealthReport, Job, ServiceRow, SettingsGroup, SettingsGroups,
-  StorageProbeResult, StorageSettings, UsageSummary,
+  AppConfig, HealthReport, Job, ServiceRow, StorageProbeResult,
+  StorageSettings, UsageSummary,
 } from '@rag-workbench/ui'
 
 // ------------------------------------------------------------------- config
@@ -59,14 +59,8 @@ export async function fetchJobsWithAvailability(kind?: string, limit = 30): Prom
 export const fetchUsage = () => get<UsageSummary>('/api/usage')
 
 // ---------------------------------------------------------------- settings
-export const fetchSettings = () => get<SettingsGroups>('/api/settings/groups')
-export const fetchSettingGroup = (group: SettingsGroup) =>
-  get<{ group: string; values: Record<string, unknown> }>(`/api/settings/${group}`)
-export const saveSettingGroup = (group: SettingsGroup, values: Record<string, unknown>) =>
-  put<{ group: string; values: Record<string, unknown> }>(`/api/settings/${group}`,
-    { values })
-export const resetSettingGroup = (group: SettingsGroup) =>
-  del<{ group: string; values: Record<string, unknown> }>(`/api/settings/${group}`)
+// Only the model selection is the control plane's own; the per-service groups
+// (`/settings/{group}`) moved to `rag-split` / `rag-ingest` as `/v1/settings`.
 
 // ------------------------------------------------------------ service control
 export const fetchServices = () => get<{ services: ServiceRow[] }>('/api/services')
