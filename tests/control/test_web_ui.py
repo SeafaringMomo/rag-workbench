@@ -52,6 +52,23 @@ def test_the_root_serves_the_build_or_explains_how_to_make_it() -> None:
         assert "npm run build" in response.json()["detail"]
 
 
+def test_the_base_ui_is_told_to_call_its_own_origin() -> None:
+    """The base is same-origin with itself, so its API base stays empty.
+
+    The split and ingest apps inject their service's own URL here — inside the
+    sandbox `location.origin` is the *base's*, so they cannot rely on it. The
+    base can: `""` makes `client.ts` send `/api/...` to this very origin.
+    """
+    if not built():
+        return
+    html = TestClient(app).get("/").text
+
+    assert 'window.__API_BASE__ = "";' in html
+    # A classic inline script runs before a deferred module script, so being
+    # ahead of the module tag is what guarantees it is set before the first call.
+    assert html.index("window.__API_BASE__") < html.index('type="module"')
+
+
 def test_client_routes_get_the_shell_but_api_typos_stay_404() -> None:
     client = TestClient(app)
     if built():
@@ -95,3 +112,28 @@ def test_config_reports_the_app_version_for_the_header() -> None:
     response = TestClient(app).get("/api/config")
     assert response.status_code == 200
     assert response.json()["version"] == runtime.APP_VERSION
+
+
+def test_the_public_addresses_follow_the_bind_address(monkeypatch) -> None:
+    """Each page is told to call its own service, derived from HOST.
+
+    A wildcard bind is not an address a browser can dial, so it falls back to
+    the loopback. The documented defaults are computed once at import (like
+    every other `.env` value here), so the derivation is checked directly; the
+    base origin is a property and is checked per access.
+    """
+    from rag_core import config as config_module
+
+    monkeypatch.setenv("HOST", "0.0.0.0")
+    monkeypatch.setenv("PORT", "1579")
+
+    assert config_module._public_url(8101) == "http://127.0.0.1:8101"
+    assert config_module._public_url(8102) == "http://127.0.0.1:8102"
+    assert config_module.Settings(webui_base_origin="").webui_base_origin_list \
+        == ["http://127.0.0.1:1579"]
+
+    monkeypatch.setenv("HOST", "192.168.1.5")
+    assert config_module._public_url(8101) == "http://192.168.1.5:8101"
+    assert config_module.Settings(
+        webui_base_origin="http://a.example:1, http://b.example:2/"
+    ).webui_base_origin_list == ["http://a.example:1", "http://b.example:2"]

@@ -21,11 +21,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from rag_core.config import settings
-from rag_core import ledger
+from rag_core import ledger, paths
 from rag_ingest import jobs
 from rag_ingest.routes import router
 from rag_core.logging_config import configure_logging
 from rag_core.proxy.client import ServiceError
+from rag_core.webui import install_cors, register_spa
 from rag_ingest.strategies import register_builtin
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="rag-ingest", version=APP_VERSION, lifespan=lifespan)
 
+# The browser loads this page from the base UI's origin and calls this service
+# cross-origin, so only that origin needs allowing. Empty list → no middleware.
+install_cors(app, settings.webui_base_origin_list)
+
 
 @app.exception_handler(ServiceError)
 async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
@@ -55,6 +60,14 @@ async def service_error(_request: Request, exc: ServiceError) -> JSONResponse:
 
 
 app.include_router(router)
+
+# This service's own page, told to call this service (`window.__API_BASE__`),
+# not the base origin it appears to be loaded from inside the sandbox. Both are
+# resolved per request, so a build added after startup is served and a test can
+# point them at a temp build and URL.
+register_spa(app, dist=lambda: paths.WEBUI_INGEST_DIST,
+             api_base=lambda: settings.ingest_public_url,
+             app_name="ingest", api_prefixes=("/v1/",))
 
 
 def recover_orphans() -> list[str]:

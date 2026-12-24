@@ -17,17 +17,23 @@ def _bool(name: str, default: bool = False) -> bool:
     return os.getenv(name, str(default)).lower() in {"1", "true", "yes", "on"}
 
 
-def _control_url() -> str:
-    """The address the callback should use, derived from HOST / PORT.
+def _public_url(port: int | str) -> str:
+    """An address derived from HOST / `port`, for a browser to dial.
 
-    A bind address of `0.0.0.0` or `::` is not an address to dial, so it falls
-    back to the loopback; every other host is used as written.
+    A bind address of `0.0.0.0` or `::` is not an address to reach, so it falls
+    back to the loopback; every other host is used as written. The base UI's
+    own origin and the two services' public addresses all derive from here, so
+    one wildcard HOST cannot leave three different ideas of the host behind.
     """
     host = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
     if host in {"0.0.0.0", "::", "[::]"}:
         host = "127.0.0.1"
-    port = os.getenv("PORT", "1579")
     return f"http://{host}:{port}"
+
+
+def _control_url() -> str:
+    """The address the callback should use, derived from HOST / PORT."""
+    return _public_url(os.getenv("PORT", "1579"))
 
 
 def _path(name: str, default: str) -> str:
@@ -143,6 +149,19 @@ class Settings:
         url = (self.gateway_url or "").strip().rstrip("/")
         return url or f"http://{self.gateway_host}:{self.gateway_port}"
 
+    @property
+    def webui_base_origin_list(self) -> list[str]:
+        """The origins the base UI may be loaded from, for the CORS middleware.
+
+        Unset derives the control plane's own origin, because that is where the
+        browser loads the base and therefore the origin the two services see.
+        """
+        raw = (self.webui_base_origin or "").strip()
+        if not raw:
+            return [_control_url()]
+        return [origin.strip().rstrip("/") for origin in raw.split(",")
+                if origin.strip()]
+
     # ------------------------------------------------------------- MinerU
     mineru_url: str = os.getenv("MINERU_URL", "")
     mineru_backend: str = os.getenv("MINERU_BACKEND", "pipeline")
@@ -202,6 +221,15 @@ class Settings:
     # callers.
     split_service_url: str = os.getenv("SPLIT_SERVICE_URL", "http://127.0.0.1:8101")
     ingest_service_url: str = os.getenv("INGEST_SERVICE_URL", "http://127.0.0.1:8102")
+    # Each service's own browser-facing address: what its SPA is told to call
+    # (`window.__API_BASE__`). Derived from HOST unless set, because a service
+    # reached at a LAN address cannot be told to call 127.0.0.1.
+    split_public_url: str = os.getenv("SPLIT_PUBLIC_URL") or _public_url(8101)
+    ingest_public_url: str = os.getenv("INGEST_PUBLIC_URL") or _public_url(8102)
+    # The origin the base UI is loaded from: the only cross-origin caller of the
+    # two services. Comma-separated; empty derives the control plane's own
+    # origin. `webui_base_origin_list` feeds the three apps' CORS middleware.
+    webui_base_origin: str = os.getenv("WEBUI_BASE_ORIGIN", "")
     # The control plane can start the two services itself, so a single terminal
     # is enough. The waits below bound the health poll after a spawn and the
     # grace period after SIGTERM; neither is the 30-minute call timeout.

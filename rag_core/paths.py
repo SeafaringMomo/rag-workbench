@@ -17,6 +17,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # `dist` from Task 14 on.
 WEBUI_DIR = PROJECT_ROOT / "webui"
 WEBUI_BASE_DIST = WEBUI_DIR / "base" / "dist"
+WEBUI_SPLIT_DIST = WEBUI_DIR / "split" / "dist"
+WEBUI_INGEST_DIST = WEBUI_DIR / "ingest" / "dist"
+# Kept for callers written before the split: the control plane's UI is `base`.
 WEBUI_DIST = WEBUI_BASE_DIST
 DATA_DIR = PROJECT_ROOT / "data"
 LOGS_DIR = PROJECT_ROOT / "logs"
