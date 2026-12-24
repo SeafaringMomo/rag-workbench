@@ -9,12 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-# The React frontend: sources in `webui/src`, build output in `webui/dist`.
-# The app serves the build when it exists and answers 503 at `/` with the
+# The React frontend is an npm workspace: `webui/` holds no sources of its own,
+# the control-plane UI lives in the `base` app and builds to `webui/base/dist`.
+# The app serves that build when it exists and answers 503 at `/` with the
 # build command when it does not — there is no second, prebuilt UI to fall back
-# to.
+# to. The split and ingest apps build beside it; each service serves its own
+# `dist` from Task 14 on.
 WEBUI_DIR = PROJECT_ROOT / "webui"
-WEBUI_DIST = WEBUI_DIR / "dist"
+WEBUI_BASE_DIST = WEBUI_DIR / "base" / "dist"
+WEBUI_DIST = WEBUI_BASE_DIST
 DATA_DIR = PROJECT_ROOT / "data"
 LOGS_DIR = PROJECT_ROOT / "logs"
 ENV_FILE = PROJECT_ROOT / ".env"

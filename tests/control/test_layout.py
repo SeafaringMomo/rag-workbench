@@ -19,7 +19,8 @@ def test_packages_import() -> None:
 def test_paths_are_anchored_to_package_location() -> None:
     assert (paths.PROJECT_ROOT / "pyproject.toml").is_file()
     assert paths.WEBUI_DIR.is_dir()
-    assert (paths.WEBUI_DIR / "index.html").is_file()
+    # The UI is an npm workspace; the control plane's app entry lives in base/.
+    assert (paths.WEBUI_DIR / "base" / "index.html").is_file()
     assert paths.ENV_FILE.parent == paths.PROJECT_ROOT
 
 

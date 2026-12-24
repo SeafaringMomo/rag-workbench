@@ -3,27 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "workspaces": ["shared", "base", "split", "ingest"],
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
+    "dev": "npm run dev -w base",
+    "build": "npm run build -w base && npm run build -w split && npm run build -w ingest",
+    "preview": "npm run preview -w base",
+    "typecheck": "npm run typecheck -w base && npm run typecheck -w split && npm run typecheck -w ingest",
     "test": "vitest run"
-  },
-  "dependencies": {
-    "@tanstack/react-query": "^5.62.0",
-    "clsx": "^2.1.1",
-    "graphology": "^0.26.0",
-    "graphology-layout-forceatlas2": "^0.10.1",
-    "lucide-react": "^0.468.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-markdown": "^10.0.0",
-    "react-router-dom": "^7.1.0",
-    "rehype-sanitize": "^6.0.0",
-    "remark-gfm": "^4.0.0",
-    "sigma": "^3.0.2",
-    "zustand": "^5.0.2"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

@@ -9,9 +9,11 @@ what the Python suite owns is the seam between FastAPI and that build:
   JSON 404;
 - the frontend sources call the endpoints the backend actually registers.
 
-The last one is a cheap cross-check: `webui/src/api/endpoints.ts` is the single
-place URLs are written, so every path it contains must exist in the OpenAPI
-document.
+The last one is a cheap cross-check: `webui/base/src/api/endpoints.ts` is the
+single place URLs are written, so every path it contains must exist in the
+OpenAPI document. Since the UI is an npm workspace (`webui/{shared,base,split,
+ingest}`), the control-plane pages live in the `base` app; the split and ingest
+apps get their own reconciliation in Task 15.
 """
 from __future__ import annotations
 
@@ -30,9 +32,10 @@ def built() -> bool:
 
 
 def test_the_frontend_has_exactly_one_entrypoint() -> None:
-    """`webui/` is the only UI; there is no second copy to drift from."""
-    assert (WEBUI_DIR / "index.html").is_file()
-    assert (WEBUI_DIR / "src" / "main.tsx").is_file()
+    """The `base` app is the control plane's only UI; no second copy may drift."""
+    base = WEBUI_DIR / "base"
+    assert (base / "index.html").is_file()
+    assert (base / "src" / "main.tsx").is_file()
     assert not (WEBUI_DIR.parent / "web").exists(), "legacy web/ must stay deleted"
 
 
@@ -65,7 +68,7 @@ def test_client_routes_get_the_shell_but_api_typos_stay_404() -> None:
 
 def test_every_frontend_endpoint_exists_on_the_server() -> None:
     """A renamed backend route must fail here, not in the browser."""
-    source = (WEBUI_DIR / "src" / "api" / "endpoints.ts").read_text(encoding="utf-8")
+    source = (WEBUI_DIR / "base" / "src" / "api" / "endpoints.ts").read_text(encoding="utf-8")
     paths = sorted(set(ENDPOINT_RE.findall(source)))
     assert paths, "endpoints.ts must contain absolute /api URLs"
 
