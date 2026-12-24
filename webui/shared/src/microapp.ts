@@ -7,6 +7,7 @@
  * `useHostData()`. This module is intentionally minimal for now — Task 15 puts
  * the real bridge (theme + tab) behind these same two hooks.
  */
+import { useEffect, useState } from 'react'
 
 export type MicroAppTheme = 'light' | 'dark'
 
@@ -29,14 +30,37 @@ declare global {
   }
 }
 
-/**
- * Data the shell pushed for this app. An empty object when the page is opened
- * on its own (no shell), so every consumer must treat each key as optional.
- */
-export function useHostData<T extends HostData = HostData>(): T {
+/** The payload the shell pushed, or `{}` when this page was opened on its own. */
+function readHostData<T extends HostData>(): T {
   const bridge = window.microApp
   if (!bridge?.getData) return {} as T
   return (bridge.getData() as T | undefined) ?? ({} as T)
+}
+
+/**
+ * Data the shell pushed for this app.
+ *
+ * Read on mount (the shell calls `setData` before the iframe's app renders) and
+ * again on every `datachange`, so a route change in the shell — `/split` →
+ * `/conversions` — reaches an already-mounted child instead of leaving it on
+ * the old tab. An empty object when the page is opened on its own, so every
+ * consumer must treat each key as optional.
+ */
+export function useHostData<T extends HostData = HostData>(): T {
+  const [data, setData] = useState<T>(readHostData<T>)
+
+  useEffect(() => {
+    // The bridge may be installed after this module loaded, so re-read here
+    // rather than trusting the initial state alone.
+    setData(readHostData<T>())
+    const bridge = window.microApp
+    if (!bridge?.addDataListener) return
+    const listener = (next: HostData) => setData((next ?? {}) as T)
+    bridge.addDataListener(listener)
+    return () => bridge.removeDataListener?.(listener)
+  }, [])
+
+  return data
 }
 
 /**

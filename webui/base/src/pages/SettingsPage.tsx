@@ -6,8 +6,7 @@ import {
   fetchSettingGroup, fetchSettings, resetSettingGroup, saveSettingGroup,
 } from '../api/endpoints'
 import type { SettingsGroup } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import { Card, Empty } from '@rag-workbench/ui'
+import { Card, Empty, useAppStore } from '@rag-workbench/ui'
 
 interface FieldSpec {
   key: string

@@ -1,13 +1,15 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import ConversionsPage from '../pages/ConversionsPage'
+import ConversionsPage from './ConversionsPage'
 
 /**
  * The list route answers with `{ mineru_configured, ..., items: [...] }`. The
  * page used to read that body as an array, `data.map` threw inside render, and
  * with no boundary above it the whole app went blank. Rendering the real page
  * is the only way to pin that: a copy of the logic would not have caught it.
+ *
+ * Moved here with the page: conversions are the split app's second tab now.
  */
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

@@ -1,19 +1,19 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
 import {
   Bot, FileArchive, Loader2, Settings2, Sparkles, Upload, X,
 } from 'lucide-react'
 import {
   createSplitJob, downloadChunks, downloadParse, downloadQa, fetchConfig,
-  fetchJobsWithAvailability, fetchSettingGroup,
-} from '../api/endpoints'
+  fetchJobsWithAvailability, fetchSettingGroup, fetchSplitUsage,
+} from './api/endpoints'
 import type { Chunker } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import DomainUsageCard from '../components/DomainUsageCard'
-import { ServiceNotice, useRefreshUsageOnCompletion } from '../components/ServiceNotice'
-import SplitJobList from '../components/split/SplitJobList'
-import ChunkPreview from '../components/split/ChunkPreview'
+import {
+  DomainUsageCard, ServiceNotice, useAppStore, useRefreshUsageOnCompletion,
+} from '@rag-workbench/ui'
+import SplitJobList from './components/SplitJobList'
+import ChunkPreview from './components/ChunkPreview'
+import { SettingsPanel } from './SettingsPanel'
 
 type Mode = Chunker
 
@@ -21,8 +21,9 @@ type Mode = Chunker
  * The split page writes a local chunk set only — no index, no gateway.
  *
  * The two split methods are tabs inside this page; anything that needs more
- * than one field lives behind the gear icon, which opens the matching section
- * of the settings page. That keeps this page to one screen.
+ * than one field lives behind the gear icons, which open this app's settings
+ * drawer on the matching group. The drawer replaced a link to the base shell's
+ * settings page: the file picked here must survive a settings change.
  */
 export default function SplitPage() {
   const queryClient = useQueryClient()
@@ -44,7 +45,7 @@ export default function SplitPage() {
   const [overlap, setOverlap] = useState('40')
   const [useMineru, setUseMineru] = useState(false)
   // Inline overrides shown once a box is ticked. `null` means "follow the
-  // settings page", which is the server's default for an absent form field.
+  // settings panel", which is the server's default for an absent form field.
   const [mineruBackend, setMineruBackend] = useState<string | null>(null)
   const [mineruFallback, setMineruFallback] = useState<boolean | null>(null)
   const [aiModel, setAiModel] = useState<string | null>(null)
@@ -53,6 +54,8 @@ export default function SplitPage() {
   const [qaPairs, setQaPairs] = useState('3')
   const [dragging, setDragging] = useState(false)
   const [activeDocId, setActiveDocId] = useState<string | null>(null)
+  // Which settings group the drawer opens on; `null` means closed.
+  const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const mineruAvailable = config.data?.mineru_configured ?? false
@@ -175,11 +178,11 @@ export default function SplitPage() {
                 <Bot size={14} /> AI 辅助切分
               </button>
             </div>
-            <Link className="btn btn--ghost btn--icon"
-                  to={`/settings/${mode === 'fixed' ? 'chunking' : 'ai-chunking'}`}
-                  title={mode === 'fixed' ? '切分细节设置' : 'AI 切分细节设置'}>
+            <button className="btn btn--ghost btn--icon"
+                    onClick={() => setSettingsGroup(mode === 'fixed' ? 'chunking' : 'ai-chunking')}
+                    title={mode === 'fixed' ? '切分细节设置' : 'AI 切分细节设置'}>
               <Settings2 size={15} />
-            </Link>
+            </button>
           </div>
 
           {mode === 'fixed' ? (
@@ -203,7 +206,8 @@ export default function SplitPage() {
               <p className="field__hint">
                 由大模型识别语义断点：模型只返回原文中的短锚点，服务端在原文中定位后切开，
                 因此生成内容不会进入索引。窗口大小、单片上限与并发数见
-                <Link to="/settings/ai-chunking"> AI 切分设置</Link>。
+                <button type="button" className="link-button"
+                        onClick={() => setSettingsGroup('ai-chunking')}>AI 切分设置</button>。
               </p>
               <label className="field">
                 <span className="field__label">切分模型</span>
@@ -211,7 +215,7 @@ export default function SplitPage() {
                         value={aiModel ?? String(aiSettings.data?.values.model ?? '')}
                         onChange={event => setAiModel(event.target.value)}>
                   <option value="">
-                    跟随设置页（{String(aiSettings.data?.values.model ?? '默认对话模型')}）
+                    跟随设置（{String(aiSettings.data?.values.model ?? '默认对话模型')}）
                   </option>
                   {chatModels.map(model => (
                     <option key={model.name} value={model.name}>{model.name}</option>
@@ -253,11 +257,12 @@ export default function SplitPage() {
                          value={qaPairs}
                          onChange={event => setQaPairs(event.target.value)} />
                 </label>
-                <Link className="btn btn--ghost btn--icon" to="/settings/qa"
-                      title="问答对细节设置">
+                <button className="btn btn--ghost btn--icon"
+                        onClick={() => setSettingsGroup('qa')}
+                        title="问答对细节设置">
                   <Settings2 size={15} />
-                </Link>
-                <span className="field__hint">模型与并发在设置页调整。</span>
+                </button>
+                <span className="field__hint">模型与并发在设置中调整。</span>
               </div>
             )}
 
@@ -284,7 +289,7 @@ export default function SplitPage() {
                           value={mineruBackend
                             ?? String(mineruSettings.data?.values.backend ?? '')}
                           onChange={event => setMineruBackend(event.target.value)}>
-                    <option value="">跟随设置页</option>
+                    <option value="">跟随设置</option>
                     <option value="pipeline">pipeline</option>
                     <option value="vlm">vlm</option>
                   </select>
@@ -305,9 +310,9 @@ export default function SplitPage() {
             )}
             <div className="row">
               {(useMineru && mineruSupports) && (
-                <Link className="btn" to="/settings/mineru">
+                <button className="btn" onClick={() => setSettingsGroup('mineru')}>
                   <Settings2 size={14} /> MinerU 高级设置
-                </Link>
+                </button>
               )}
               {activeDocId && (
                 <button className="btn" onClick={() => downloadParse(activeDocId)}
@@ -336,7 +341,7 @@ export default function SplitPage() {
         <div className="stack">
           <ServiceNotice unavailable={splitUnavailable ? ['split'] : []}
                          action="最近切分记录可能不完整，切分可以稍后重试" />
-          <DomainUsageCard domain="split"
+          <DomainUsageCard domain="split" load={fetchSplitUsage}
                            hint="AI 锚点调用与问答对生成的消耗，不含入库。" />
           <SplitJobList
             jobs={jobs.data?.jobs ?? []}
@@ -354,6 +359,11 @@ export default function SplitPage() {
       </div>
 
       {activeDocId && <ChunkPreview docId={activeDocId} />}
+
+      {settingsGroup && (
+        <SettingsPanel initialGroup={settingsGroup}
+                       onClose={() => setSettingsGroup(null)} />
+      )}
     </>
   )
 }

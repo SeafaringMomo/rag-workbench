@@ -9,10 +9,10 @@ import {
   fetchUsage, saveModelSelection,
 } from '../api/endpoints'
 import type { HealthReport, ServiceHealth } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import { Badge, Card, Empty, formatTime } from '@rag-workbench/ui'
+import {
+  Badge, Card, Empty, formatTime, ServiceNotice, useAppStore,
+} from '@rag-workbench/ui'
 import { ServiceControls } from '../components/ServiceControls'
-import { ServiceNotice } from '../components/ServiceNotice'
 
 /** Landing page: where the pipeline stands, and the two ways into it. */
 export default function OverviewPage() {

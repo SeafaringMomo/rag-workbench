@@ -1,10 +1,10 @@
 import { useEffect } from 'react'
+import { ToastStack, useAppStore } from '@rag-workbench/ui'
 import { NavLink, Outlet } from 'react-router-dom'
 import {
   ArrowLeftRight, Database, FileText, HardDrive, LayoutDashboard,
   MessageSquare, Moon, Settings, Share2, Sun, BarChart3, Cpu, Compass,
 } from 'lucide-react'
-import { useAppStore } from '../store'
 import { useQuery } from '@tanstack/react-query'
 import { fetchConfig } from '../api/endpoints'
 
@@ -38,7 +38,7 @@ const NAV_TOOLS: NavEntry[] = [
 
 /** App frame: navigation, theme toggle and the toast stack. */
 export default function Shell() {
-  const { theme, toggleTheme, toasts } = useAppStore()
+  const { theme, toggleTheme } = useAppStore()
   const config = useQuery({ queryKey: ['config'], queryFn: fetchConfig, retry: 0 })
 
   // The theme is applied before the first paint by the store's initialiser, but
@@ -85,15 +85,7 @@ export default function Shell() {
       <main className="main">
         <Outlet />
       </main>
-      <div className="toasts">
-        {toasts.map(item => (
-          <div key={item.id} className={`toast toast--${item.tone}`}
-               onClick={() => useAppStore.getState().dismiss(item.id)}
-               role="status">
-            {item.message}
-          </div>
-        ))}
-      </div>
+      <ToastStack />
     </div>
   )
 }

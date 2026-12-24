@@ -1,17 +1,17 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
 import { AlertTriangle, Database, Loader2, RefreshCw, Settings2 } from 'lucide-react'
 import {
-  createIngestJob, deleteIndexedDocument, fetchJobsWithAvailability,
-  fetchStagedDocuments, fetchTargets,
-} from '../api/endpoints'
+  createIngestJob, deleteIndexedDocument, fetchIngestUsage,
+  fetchJobsWithAvailability, fetchStagedDocuments, fetchTargets,
+} from './api/endpoints'
 import type { IngestTargetSettings } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import { Badge, Card, Empty, formatTime } from '@rag-workbench/ui'
-import DomainUsageCard from '../components/DomainUsageCard'
-import { ServiceNotice, useRefreshUsageOnCompletion } from '../components/ServiceNotice'
-import IngestJobList from '../components/ingest/IngestJobList'
+import {
+  Badge, Card, DomainUsageCard, Empty, formatTime, ServiceNotice, useAppStore,
+  useRefreshUsageOnCompletion,
+} from '@rag-workbench/ui'
+import IngestJobList from './components/IngestJobList'
+import { SettingsPanel } from './SettingsPanel'
 
 /**
  * The ingest page: three independent switches.
@@ -20,6 +20,10 @@ import IngestJobList from '../components/ingest/IngestJobList'
  * Milvus changes what retrieval can do, and switching off everything is not a
  * valid request. Names are pre-filled from the server's resolved defaults; the
  * Milvus collection is read-only because LightRAG fixes it.
+ *
+ * This page is the `ingest` micro-app; it talks to `rag-ingest`'s `/v1`
+ * directly, and its settings open in a drawer instead of the base shell's
+ * settings route, which does not exist inside this app.
  */
 export default function IngestPage() {
   const queryClient = useQueryClient()
@@ -45,6 +49,8 @@ export default function IngestPage() {
     queryFn: fetchStagedDocuments,
   })
   const [selected, setSelected] = useState<string[]>([])
+  // `null` keeps the settings drawer closed; a group id opens it there.
+  const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const stagedDocuments = staged.data?.documents ?? []
 
   const profile = useMemo(() => {
@@ -188,7 +194,7 @@ export default function IngestPage() {
           : staged.isError ? <Empty>{(staged.error as Error).message}</Empty>
             : (stagedDocuments.length) === 0 ? (
               <Empty>
-                暂无可入库文档。请先在 <Link to="/split">文档切分</Link> 页完成切分。
+                暂无可入库文档。请先在「文档切分」页完成切分。
               </Empty>
             ) : (
               <table className="table">
@@ -235,7 +241,7 @@ export default function IngestPage() {
 
       <ServiceNotice unavailable={ingestUnavailable ? ['ingest'] : []}
                      action="最近入库记录可能不完整，入库可以稍后重试" />
-      <DomainUsageCard domain="ingest"
+      <DomainUsageCard domain="ingest" load={fetchIngestUsage}
                        hint="实体抽取与向量化的消耗，不含切分。" />
 
       <IngestJobList jobs={jobs.data?.jobs ?? []} loading={jobs.isLoading}
@@ -249,14 +255,19 @@ export default function IngestPage() {
                      }} />
 
       <div className="row" style={{ marginTop: 14 }}>
-        <Link className="btn" to="/settings/ingest">
+        <button className="btn" onClick={() => setSettingsGroup('ingest')}>
           <Settings2 size={14} /> 入库默认设置
-        </Link>
+        </button>
         <span className="field__hint">
           上次入库时间：{jobs.data?.jobs[0]
             ? formatTime(jobs.data.jobs[0].created_at) : '—'}
         </span>
       </div>
+
+      {settingsGroup && (
+        <SettingsPanel initialGroup={settingsGroup}
+                       onClose={() => setSettingsGroup(null)} />
+      )}
     </>
   )
 }

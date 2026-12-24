@@ -2,8 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Play, Square } from 'lucide-react'
 import { fetchServices, startService, stopService } from '../api/endpoints'
 import type { ServiceRow } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import { Badge } from '@rag-workbench/ui'
+import { Badge, useAppStore } from '@rag-workbench/ui'
 
 /**
  * Start / stop for the two services.

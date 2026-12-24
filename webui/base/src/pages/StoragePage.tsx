@@ -5,8 +5,7 @@ import {
   fetchStorage, probeStorage, resetStorage, saveStorage,
 } from '../api/endpoints'
 import type { StorageProbeResult } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
-import { Badge, Card, Empty } from '@rag-workbench/ui'
+import { Badge, Card, Empty, useAppStore } from '@rag-workbench/ui'
 
 /**
  * Milvus / MinIO endpoints, at runtime.

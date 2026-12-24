@@ -11,11 +11,17 @@
     "./src/app.css": "./src/app.css",
     "./src/tokens.css": "./src/tokens.css"
   },
-  "sideEffects": ["./src/app.css", "./src/tokens.css"],
+  "sideEffects": [
+    "./src/app.css",
+    "./src/tokens.css"
+  ],
   "peerDependencies": {
-    "react": "^19"
+    "react": "^19",
+    "@tanstack/react-query": "^5.62.0"
   },
   "dependencies": {
-    "clsx": "^2.1.1"
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.468.0",
+    "zustand": "^5.0.2"
   }
 }

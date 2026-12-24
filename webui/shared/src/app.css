@@ -470,6 +470,59 @@ textarea.textarea {
   margin-top: 18px;
 }
 
+/* ------------------------------------------------------------------ drawer */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 13, 20, 0.4);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 45;
+}
+
+.drawer {
+  width: min(560px, 100%);
+  height: 100%;
+  overflow: auto;
+  background: var(--bg-elevated);
+  border-left: 1px solid var(--border);
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.22);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.drawer__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drawer__title {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.drawer__body {
+  min-width: 0;
+}
+
+/* An inline action inside a paragraph: it opens a panel, so it is a button. */
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
 /* ------------------------------------------------------------------ toasts */
 .toasts {
   position: fixed;

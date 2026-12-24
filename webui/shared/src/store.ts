@@ -27,7 +27,14 @@ function initialTheme(): Theme {
 
 let toastId = 0
 
-/** App-wide UI state only; server data lives in react-query. */
+/**
+ * App-wide UI state only; server data lives in react-query.
+ *
+ * This lives in the shared package because every app toasts something: the base
+ * shell for service control and storage, the child apps for their own failed
+ * calls. Each document gets its own module instance, so a toast raised inside
+ * the split iframe is rendered by that app's own `ToastStack`, not the base's.
+ */
 export const useAppStore = create<AppState>(set => ({
   theme: initialTheme(),
   toasts: [],

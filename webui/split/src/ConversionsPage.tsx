@@ -1,14 +1,19 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, FileUp, Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { download } from '@rag-workbench/ui'
 import {
-  deleteConversion, fetchConversions, retryConversion, uploadConversions,
-} from '../api/endpoints'
-import { Badge, Card, Empty, formatTime } from '@rag-workbench/ui'
-import { useAppStore } from '../store'
+  deleteConversion, downloadConversion, fetchConversions, retryConversion,
+  uploadConversions,
+} from './api/endpoints'
+import { Badge, Card, Empty, formatTime, useAppStore } from '@rag-workbench/ui'
 
-/** MinerU conversions: upload, follow, download the archives, index a result. */
+/**
+ * MinerU conversions: upload, follow, download the archives, index a result.
+ *
+ * This is the split app's second tab. Conversions are `rag-split`'s work — the
+ * same service parses and chunks — and the base shell's `/api/conversions`
+ * proxy is gone, so the calls below go straight to that service's `/v1`.
+ */
 export default function ConversionsPage() {
   const queryClient = useQueryClient()
   const toast = useAppStore(state => state.toast)
@@ -96,7 +101,7 @@ export default function ConversionsPage() {
                           <div className="row" style={{ gap: 4 }}>
                             {item.status === 'converted' && (
                               <button className="btn btn--ghost btn--icon" title="下载"
-                                      onClick={() => download(`/api/conversions/${item.id}/download`, `${item.filename}.zip`)
+                                      onClick={() => downloadConversion(item.id, item.filename)
                                         .catch(error => toast((error as Error).message, 'error'))}>
                                 <Download size={15} />
                               </button>

@@ -2,9 +2,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, MessagesSquare, RefreshCw } from 'lucide-react'
 import { downloadChunks, downloadQa, fetchChunks, fetchQaPairs, regenerateQa }
-  from '../../api/endpoints'
-import { useAppStore } from '../../store'
-import { Badge, Card, Empty } from '@rag-workbench/ui'
+  from '../api/endpoints'
+import { Badge, Card, Empty, useAppStore } from '@rag-workbench/ui'
 
 type Tab = 'chunks' | 'qa'
 

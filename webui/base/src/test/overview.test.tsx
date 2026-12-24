@@ -1,18 +1,16 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import SplitPage from '../pages/SplitPage'
-import IngestPage from '../pages/IngestPage'
 import OverviewPage from '../pages/OverviewPage'
 
 /**
- * The three pages that read the service fan-out.
+ * The Overview page reads the shell's merged job fan-out.
  *
  * `/api/jobs` stays a plain list; a service that did not answer is named in
  * `X-Unavailable-Services`. The page must say so without hiding the jobs that
- * did arrive, and the token cards must refresh when a run finishes — the
- * transition, not the mere presence of a finished job.
+ * did arrive. (The two child pages' own notices are pinned in their apps, where
+ * the list comes from one service and the notice follows a failed call.)
  */
 
 type Handler = (url: string, init?: RequestInit) => Response
@@ -40,30 +38,6 @@ const CONFIG = {
   version: 't',
 }
 
-const TARGETS = {
-  minio: { available: true, bucket: 'b', bucket_ready: true },
-  milvus: { available: true, database: 'd', workspace: '', collection: 'c' },
-  neo4j: { available: true, database: 'n', workspace: '' },
-}
-
-function job(status: string) {
-  return {
-    id: 'sp_1', kind: 'split', status, params: {}, result: {},
-    message: '', error: null, created_at: '2026-12-21T00:00:00+00:00',
-    updated_at: '2026-12-21T00:00:00+00:00',
-    items: [{ id: 'i1', job_id: 'sp_1', doc_id: 'd1', filename: 'a.md',
-              status, message: '', progress_done: 1,
-              progress_total: 1, error: null }],
-  }
-}
-
-const USAGE = {
-  domain: 'split',
-  totals: { calls: 1, total_tokens: 5, input_tokens: 3, output_tokens: 2 },
-  calls: 1, successes: 1, input_tokens: 3, output_tokens: 2,
-  total_tokens: 5, models: [], domains: {}, recent: [],
-}
-
 function renderPage(element: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -76,63 +50,6 @@ function renderPage(element: React.ReactElement) {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-})
-
-describe('SplitPage', () => {
-  it('shows a non-blocking notice when the split service is unavailable', async () => {
-    stubFetch(url => {
-      if (url.startsWith('/api/jobs')) {
-        return json([], { 'X-Unavailable-Services': 'split' })
-      }
-      if (url.startsWith('/api/settings/')) return json({ values: {} })
-      return json(CONFIG)
-    })
-
-    renderPage(<SplitPage />)
-
-    expect(await screen.findByText(/切分服务未连接/)).toBeInTheDocument()
-    // The rest of the page still renders: the notice must not replace it.
-    expect(screen.getByText('文档切分')).toBeInTheDocument()
-  })
-
-  it('refreshes the domain usage when a job reaches a terminal state', async () => {
-    let polls = 0
-    const calls = stubFetch(url => {
-      if (url.startsWith('/api/jobs')) {
-        polls += 1
-        // First answer is a run in progress; the next poll sees it finish.
-        return json([job(polls === 1 ? 'running' : 'completed')])
-      }
-      if (url.startsWith('/api/usage?domain=split')) return json(USAGE)
-      if (url.startsWith('/api/settings/')) return json({ values: {} })
-      return json(CONFIG)
-    })
-
-    renderPage(<SplitPage />)
-
-    await waitFor(() => {
-      const usageCalls = calls.filter(url => url.startsWith('/api/usage?domain=split'))
-      expect(usageCalls.length).toBeGreaterThan(1)
-    }, { timeout: 8000 })
-  })
-})
-
-describe('IngestPage', () => {
-  it('shows a non-blocking notice when the ingest service is unavailable', async () => {
-    stubFetch(url => {
-      if (url.startsWith('/api/jobs')) {
-        return json([], { 'X-Unavailable-Services': 'ingest' })
-      }
-      if (url === '/api/ingest/targets') return json(TARGETS)
-      if (url === '/api/ingest/documents') return json({ documents: [] })
-      return json(CONFIG)
-    })
-
-    renderPage(<IngestPage />)
-
-    expect(await screen.findByText(/入库服务未连接/)).toBeInTheDocument()
-    expect(screen.getByText('文档入库')).toBeInTheDocument()
-  })
 })
 
 describe('OverviewPage', () => {

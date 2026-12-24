@@ -92,15 +92,16 @@ def test_every_frontend_endpoint_exists_on_the_server() -> None:
     assert not missing, f"frontend calls unregistered paths: {missing}"
 
 
-# Paths `endpoints.ts` still names but the control plane no longer serves, each
-# to be rewired by a later task in the plan:
-# - `/api/split/*`, `/api/conversions` — owned by `rag-split` since Task 6;
-# - `/api/ingest/*`, `/api/documents` — owned by `rag-ingest` since Task 7;
+# Paths this scanner still exempts because a page in `base` still names them:
 # - `/api/settings/{group}` — retired in Task 8; the groups live on the services
 #   at `/v1/settings/{group}` (`/api/settings/models` stays on the control plane).
-# `/api/chat`, `/api/embed`, `/api/lightrag/status` and `/api/graph/*` were
-# re-added in Task 8 as forwards, so they are covered by the scanner again and
-# are not exempted here.
+#   Only the base Settings page still calls it; its per-app replacement is
+#   Task 12's trim.
+# The prefixes below are gone from `base/src/api/endpoints.ts` since Task 13
+# moved their pages into the child apps (`/api/split/*`, `/api/conversions` →
+# `rag-split`, `/api/ingest/*`, `/api/documents` → `rag-ingest`); they stay in
+# this tuple until Task 12 finishes the trim, so an accidental reintroduction in
+# `base` is not silently waved through by a later edit.
 _RETIRED_PREFIXES = ("/api/split/", "/api/conversions", "/api/documents",
                      "/api/ingest/", "/api/settings/")
 
