@@ -20,6 +20,7 @@ function mockFetch(response: Partial<Response> & { json?: () => Promise<unknown>
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  vi.useRealTimers()
   delete (window as any).__API_BASE__
 })
 
@@ -41,13 +42,24 @@ describe('api base', () => {
       calls.push(url)
       return Promise.resolve(new Response('zip'))
     })
-    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn().mockReturnValue('blob:x'), revokeObjectURL: vi.fn() })
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', {
+      ...URL, createObjectURL: vi.fn().mockReturnValue('blob:x'), revokeObjectURL,
+    })
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     ;(window as any).__API_BASE__ = 'http://127.0.0.1:8102'
+    // `download()` revokes the object URL on a 1 s timer. Run it under fake
+    // timers and drain that timer here: left on real timers it fires after
+    // `afterEach` unstubbed `URL`, so `revokeObjectURL` is gone and the run
+    // reports an unhandled TypeError (an intermittent red `npm test`).
+    vi.useFakeTimers()
 
     await download('/v1/conversions/a.zip', 'a.zip')
 
     expect(calls[0]).toBe('http://127.0.0.1:8102/v1/conversions/a.zip')
+    vi.advanceTimersByTime(1500)
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:x')
+    vi.useRealTimers()
   })
 
   it('sends no prefix when no base was injected', async () => {
