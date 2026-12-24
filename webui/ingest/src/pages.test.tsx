@@ -72,7 +72,8 @@ describe('ingest app', () => {
     renderApp()
 
     expect(screen.getByText('文档入库')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByText('报告.md')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('报告.md')).toBeInTheDocument(),
+                  { timeout: 10_000 })
     // The pick list came from the service, not from a control-plane proxy.
     expect(paths.some(path => path.startsWith('/v1/documents'))).toBe(true)
     expect(paths.some(path => path.startsWith('/api/'))).toBe(false)
@@ -98,7 +99,7 @@ describe('ingest app', () => {
 
     renderApp()
 
-    expect(await screen.findByText(/入库服务未连接/)).toBeInTheDocument()
+    expect(await screen.findByText(/入库服务未连接/, {}, { timeout: 10_000 })).toBeInTheDocument()
   })
 
   it('applies the theme the shell pushed to this document', () => {

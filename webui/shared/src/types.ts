@@ -244,8 +244,6 @@ export interface AppConfig {
    * micro-app iframe pointed at one of these public bases.
    */
   microapps?: { split: string; ingest: string }
-  /** Retired with Task 8; served by `rag-split` until Task 13 rewires the page. */
-  collection_name?: string
 }
 
 /** One MinerU conversion row; `GET /api/conversions` returns these in `items`. */
