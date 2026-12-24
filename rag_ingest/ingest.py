@@ -31,6 +31,7 @@ import os
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 
 from rag_core.config import settings
 from rag_core.object_keys import chunkset_key, document_key
@@ -238,7 +239,7 @@ def _write_targets(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
         # `Targets.minio` is true for this profile by construction (`plan()`
         # rejects an empty selection), so the archive is the whole job.
         _archive_step(doc_id, chunks, manifest, targets, step)
-        _mark_ready(doc_id, plan, targets, chunks, indexed=False)
+        _mark_ready(doc_id, plan, targets, chunks, manifest, indexed=False)
         update_job_item(job_id, doc_id, status="completed", done=len(chunks),
                         message="已归档（未建立索引）")
         return {"doc_id": doc_id, "status": "ready", "indexed": False,
@@ -285,7 +286,7 @@ def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
         if plan.targets.neo4j:
             step("neo4j", "completed", "实体与关系已写入图谱")
 
-    _mark_ready(doc_id, plan, targets, chunks, indexed=result.indexed,
+    _mark_ready(doc_id, plan, targets, chunks, manifest, indexed=result.indexed,
                 collection=result.collection,
                 engine=getattr(strategy, "engine", "") or None)
     update_job_item(job_id, doc_id, status="completed", done=len(chunks),
@@ -348,24 +349,62 @@ def _archive(doc_id: str, chunks, manifest: dict, targets: Targets, step) -> Non
 
 
 def _mark_ready(doc_id: str, plan: IngestPlan, targets: Targets, chunks,
-                *, indexed: bool, collection: str = "",
-                engine: str | None = None) -> None:
-    """Record the outcome, including which engine now owns the document.
+                manifest: dict | None = None, *, indexed: bool,
+                collection: str = "", engine: str | None = None) -> None:
+    """Write this service's own outcome row for the document.
+
+    An **upsert**, not an update: this process used to write no `documents` row
+    at all (the split process created it in its own ledger), so the plain
+    `UPDATE` matched nothing and the status never became `ready`. That left
+    `/v1/documents` offering the document again after its job finished (the
+    native strategy inserts with `replace=False`, so a re-submit would duplicate
+    every chunk) and left `chat.retrieve`'s embedding-model guard reading an
+    empty table. This service now owns the row it needs.
 
     `engine` is not decoration: reindex, delete and the duplicate check all read
-    it to decide which stores to reach for, and a staging row is inserted with
-    no engine at all (so it carries the column's `'native'` default). Without
-    this the row for a LightRAG-indexed document claimed to be native.
+    it to decide which stores to reach for. `embedding_model` is what
+    `chat.retrieve` compares the selected model against, so a row without it
+    silently disables that guard.
     """
+    manifest = manifest or {}
+    try:
+        sha256 = _source_digest(doc_id)
+    except Exception:  # a missing original must not fail a finished write
+        sha256 = ""
     with connection() as db:
         db.execute(
-            "UPDATE documents SET status=?,chunks=?,ingest_profile=?,"
-            "milvus_database=?,neo4j_database=?,collection_name=?,engine=?,"
-            "error=NULL WHERE id=?",
-            ("ready" if indexed else "chunked", len(chunks), plan.profile,
-             targets.resolved_milvus_database,
-             targets.resolved_neo4j_database,
-             collection, engine or "", doc_id))
+            "INSERT INTO documents(id,name,object_key,sha256,status,chunks,"
+            "created_at,embedding_model,ingest_profile,milvus_database,"
+            "neo4j_database,collection_name,engine,error) "
+            "VALUES(?,?,'',?,?,?,?,?,?,?,?,?,?,NULL) "
+            "ON CONFLICT(id) DO UPDATE SET name=excluded.name,"
+            "sha256=excluded.sha256,status=excluded.status,chunks=excluded.chunks,"
+            "embedding_model=excluded.embedding_model,"
+            "ingest_profile=excluded.ingest_profile,"
+            "milvus_database=excluded.milvus_database,"
+            "neo4j_database=excluded.neo4j_database,"
+            "collection_name=excluded.collection_name,engine=excluded.engine,"
+            "error=NULL",
+            (doc_id, manifest.get("filename") or doc_id, sha256,
+             "ready" if indexed else "chunked", len(chunks),
+             datetime.now(timezone.utc).isoformat(),
+             manifest.get("embedding_model") or settings.embedding_model,
+             plan.profile, targets.resolved_milvus_database,
+             targets.resolved_neo4j_database, collection, engine or ""))
+
+
+def _source_digest(doc_id: str) -> str:
+    """The staged original's sha256, or '' when there is no readable original.
+
+    The column allows an empty string, and a document that was staged without an
+    original (a hand-made chunk set) still gets its row.
+    """
+    import hashlib
+
+    original = staging.source_path(doc_id)
+    if original is None or not original.is_file():
+        return ""
+    return hashlib.sha256(original.read_bytes()).hexdigest()
 
 
 # --------------------------------------------------------------- engine cache

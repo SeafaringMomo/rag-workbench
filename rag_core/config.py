@@ -32,7 +32,12 @@ def _public_url(port: int | str) -> str:
 
 
 def _control_url() -> str:
-    """The address the callback should use, derived from HOST / PORT."""
+    """The control plane's own origin, derived from HOST / PORT.
+
+    Used for the CORS allow-list default (`webui_base_origin_list`): the base
+    page is loaded from the control plane, so that is the origin the two
+    services see on a cross-origin call.
+    """
     return _public_url(os.getenv("PORT", "1579"))
 
 
@@ -236,17 +241,9 @@ class Settings:
     auto_start_services: bool = _bool("AUTO_START_SERVICES", True)
     service_start_timeout: int = int(os.getenv("SERVICE_START_TIMEOUT", "90"))
     service_stop_timeout: int = int(os.getenv("SERVICE_STOP_TIMEOUT", "15"))
-    # Where the two services reach the control plane (the callback endpoint).
-    # It follows HOST/PORT unless set explicitly: a workbench bound to
-    # 192.168.137.96 never answers on 127.0.0.1, and a callback pointed at the
-    # loopback would fail on every split while looking like a service problem.
-    control_service_url: str = os.getenv("CONTROL_SERVICE_URL") or _control_url()
     service_token: str = os.getenv("SERVICE_TOKEN", "")
     # The legacy synchronous ingest blocks for as long as the write takes.
     service_call_timeout: int = int(os.getenv("SERVICE_CALL_TIMEOUT", "1800"))
-    # A job still `running` after this long is reported as unconfirmed rather
-    # than as if it were still making progress.
-    stale_task_seconds: int = int(os.getenv("STALE_TASK_SECONDS", "3600"))
     # Transition switches (removed in P15). `local` runs the plane inside this
     # process, which is how the suite and a single-process deployment work;
     # `remote` proxies to the service. Keeping both for one release lets the

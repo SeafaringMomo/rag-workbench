@@ -228,9 +228,6 @@ function ModelSelection({ config }: { config?: import('@rag-workbench/ui').AppCo
             ))}
           </select>
         </label>
-        <span className="small muted">
-          MinerU：{config?.mineru_configured ? '已配置' : '未配置'}
-        </span>
       </div>
     </Card>
   )

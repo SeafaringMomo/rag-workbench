@@ -162,7 +162,6 @@ def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
     monkeypatch.setattr(split_service, "split_document", lambda **kw: seen.append(
         (usage_scope.current_domain(), usage_scope.current_job_id())) or {"chunks": 0})
     monkeypatch.setattr(split_jobs, "update_job", lambda *a, **k: None)
-    monkeypatch.setattr(split_jobs, "report_state", lambda *a, **k: None)
     _run_inline(monkeypatch, split_jobs, "pool", function=True)
 
     split_jobs.run_split_job(
@@ -186,7 +185,6 @@ def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
     monkeypatch.setattr(ingest, "ingest_document", fake_ingest)
     monkeypatch.setattr(ingest_jobs, "update_job", lambda *a, **k: None)
     monkeypatch.setattr(ingest_jobs, "get_job", lambda *a, **k: {"items": []})
-    monkeypatch.setattr(ingest_jobs, "report_state", lambda *a, **k: None)
     _run_inline(monkeypatch, ingest_jobs, "pool", function=True)
 
     targets = SimpleNamespace(resolved_milvus_database="m",

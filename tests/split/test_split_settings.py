@@ -45,7 +45,7 @@ def client(tmp_path, monkeypatch):
         yield test_client
 
 
-def test_the_split_service_owns_the_four_groups(client) -> None:
+def test_the_split_service_owns_the_five_groups(client) -> None:
     groups = client.get("/v1/settings/groups").json()
 
     assert set(groups) == {"chunking", "ai-chunking", "qa", "mineru", "split-model"}

@@ -80,17 +80,157 @@ def test_a_staged_document_is_listed(client, staged) -> None:
     assert row["created_at"] == "2026-01-01T00:00:00+00:00"
 
 
-def test_an_indexed_document_is_not_offered_again(client, staged) -> None:
-    """The ingest ledger's own `ready` row is what marks it written."""
+def test_an_indexed_document_is_not_offered_again(client, staged, monkeypatch) -> None:
+    """A finished write writes this service's own `ready` row.
+
+    Drives the real path (`ingest.ingest_document` with a probe strategy), not a
+    hand-seeded row: the bug was that nothing in `rag_ingest` ever INSERTed the
+    row, so the pick-list's `status='ready'` filter never matched and the
+    document reappeared once its job left `_in_flight` — and a re-submit
+    duplicated every chunk (`replace=False`).
+    """
     from rag_core.usage_store import connection
+    from rag_ingest import ingest, strategies
+    from rag_ingest.strategies.base import IndexResult
+
+    # The embedding model the row must record is the one the chat guard compares
+    # against; a manifest value wins over the `.env` default.
+    manifest = staging.load_manifest(staged["id"])
+    manifest["embedding_model"] = "m-test"
+    staging.save_chunkset(doc_id=staged["id"], chunks=staging.load_chunks(staged["id"]),
+                          text=staging.load_text(staged["id"]), manifest=manifest)
+
+    class Probe:
+        name = "regression-probe"
+        engine = "native"
+
+        def index(self, request, progress=None):
+            return IndexResult(doc_id=request.doc_id, indexed=True,
+                               chunks=len(request.chunks), profile="vectors",
+                               collection="c1")
+
+    strategies.register(Probe())
+    try:
+        ingest.ingest_document(
+            job_id="in_probe", doc_id=staged["id"],
+            targets=ingest.Targets(minio=False, milvus=True, neo4j=False),
+            plan=ingest.plan(minio=False, milvus=True, neo4j=False),
+            strategy="regression-probe")
+    finally:
+        strategies.unregister("regression-probe")
 
     with connection() as db:
-        db.execute("INSERT INTO documents(id,name,status,sha256,created_at)"
-                   " VALUES(?,'a.md','ready','x','t')", (staged["id"],))
+        row = db.execute("SELECT status,embedding_model FROM documents WHERE id=?",
+                         (staged["id"],)).fetchone()
+    assert row is not None, "ingest wrote no documents row"
+    assert (row["status"], row["embedding_model"]) == ("ready", "m-test")
 
     body = client.get("/v1/documents").json()
-
     assert staged["id"] not in {row["id"] for row in body["documents"]}
+
+
+def test_an_archived_document_is_recorded_as_chunked(client, staged, monkeypatch) -> None:
+    """An archive write builds no index, so its row is `chunked`, not `ready`."""
+    from rag_core.usage_store import connection
+    from rag_ingest import ingest
+
+    monkeypatch.setattr(ingest, "_archive", lambda *a, **k: None)
+
+    ingest.ingest_document(
+        job_id="in_archive", doc_id=staged["id"],
+        targets=ingest.Targets(minio=True, milvus=False, neo4j=False),
+        plan=ingest.plan(minio=True, milvus=False, neo4j=False))
+
+    with connection() as db:
+        row = db.execute("SELECT status FROM documents WHERE id=?",
+                         (staged["id"],)).fetchone()
+    assert row["status"] == "chunked"
+
+
+def test_the_embedding_model_guard_reads_the_rows_this_service_writes(
+        client, monkeypatch) -> None:
+    """`chat.retrieve` refuses a collection indexed with another embedding model.
+
+    The guard reads `documents WHERE status='ready' AND embedding_model<>''`; with
+    nothing writing those rows it was always empty and never fired. Seed two
+    `ready` rows on one collection with two models, and the mismatch must raise.
+    """
+    import rag_core.model_registry as models
+    from rag_core.usage_store import connection
+    from rag_ingest import chat
+
+    monkeypatch.setattr(models.registry, "embed",
+                        lambda texts, model=None: [[0.1]] * len(texts))
+    with connection() as db:
+        db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
+                   "collection_name,embedding_model) VALUES(?,?,?,?,?,?,?)",
+                   ("d-a", "a", "ready", "x", "t", "c1", "m-a"))
+        db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
+                   "collection_name,embedding_model) VALUES(?,?,?,?,?,?,?)",
+                   ("d-b", "b", "ready", "x", "t", "c1", "m-b"))
+
+    with pytest.raises(ValueError, match="m-a"):
+        chat.retrieve("问", collection_name="c1", embedding_model="m-c")
+
+
+# ---------------------------------------------------------------- deletion
+def test_deleting_an_indexed_document_reaches_its_engine(client, monkeypatch) -> None:
+    """The route must hand `delete_document` the profile its row recorded.
+
+    Without it (`profile=""`) the engine block is skipped and the vectors and
+    graph stay behind while the page says the index was deleted. This drives the
+    real route: a `ready` row on a non-archive profile reaches the engine, and
+    the row is gone afterwards.
+    """
+    from types import SimpleNamespace
+
+    from rag_core.usage_store import connection
+    from rag_ingest import ingest, routes
+
+    with connection() as db:
+        db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
+                   "ingest_profile,milvus_database,neo4j_database) "
+                   "VALUES(?,?,?,?,?,?,?,?)",
+                   ("d-ready", "a.md", "ready", "x", "t", "full", "mdb", "ndb"))
+
+    seen: list[dict] = []
+
+    class FakeEngine:
+        def delete_document(self, doc_id):
+            seen.append({"doc_id": doc_id})
+
+    class FakeCache:
+        def acquire(self, **kw):
+            seen.append(kw)
+            return FakeEngine()
+
+    monkeypatch.setattr(ingest, "get_pool", lambda: FakeCache())
+
+    response = client.delete("/v1/documents/d-ready")
+
+    assert response.status_code == 200
+    assert {"doc_id": "d-ready"} in seen, "the engine was never reached"
+    profile = next(entry for entry in seen if "profile" in entry)
+    assert profile["profile"] == "full"
+    assert (profile["milvus_database"], profile["neo4j_database"]) == ("mdb", "ndb")
+    with connection() as db:
+        assert db.execute("SELECT id FROM documents WHERE id='d-ready'").fetchone() is None
+
+
+def test_deleting_a_staged_only_document_still_removes_it(client, monkeypatch) -> None:
+    """A document with no row was never indexed; staging removal is the whole job."""
+    from rag_ingest import ingest
+
+    called: list[dict] = []
+    monkeypatch.setattr(
+        ingest, "delete_document",
+        lambda doc_id, **kw: called.append({"doc_id": doc_id, **kw}))
+
+    response = client.delete("/v1/documents/d-staged-only")
+
+    assert response.status_code == 200
+    assert called == [{"doc_id": "d-staged-only", "profile": "",
+                       "milvus_database": "", "neo4j_database": ""}]
 
 
 def test_staged_documents_exclude_ones_in_flight(client, staged, monkeypatch) -> None:
@@ -143,25 +283,6 @@ def test_in_flight_reads_this_services_running_job_items(client) -> None:
     update_job("in_done", status="completed")
 
     assert routes._in_flight() == {"d-running"}
-
-
-def test_a_state_callback_that_raises_does_not_fail_the_ingest(
-        client, monkeypatch) -> None:
-    """The control plane being down must not turn a finished write into a failure.
-
-    `report_state` is best effort: the document is already written, and a
-    callback that raises would mark a successful ingest failed (or, worse, abort
-    the rest of the batch).
-    """
-    import rag_ingest.jobs as ingest_jobs
-
-    class Down:
-        def request(self, *_args, **_kwargs):
-            raise RuntimeError("connection refused")
-
-    monkeypatch.setattr(ingest_jobs, "control_client", lambda: Down())
-
-    ingest_jobs.report_state("d1", job_id="j1", status="ready")  # must not raise
 
 
 # ------------------------------------------------------ target availability

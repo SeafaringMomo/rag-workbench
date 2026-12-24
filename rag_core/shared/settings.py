@@ -1,7 +1,7 @@
 """The configuration one task runs with, read once and then frozen.
 
 A knob has two possible sources (`.env` default, `app_settings` override), and
-`core.runtime_settings` resolves them per call. A task that resolved per call
+`rag_core.runtime_settings` resolves them per call. A task that resolved per call
 would see a value change halfway through if the settings page was saved while it
 ran — the first half of a split using 1200-token slices and the second half 900.
 `RunSettings.snapshot()` reads every knob once, at the task's start, and the task

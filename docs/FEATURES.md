@@ -277,7 +277,6 @@ MinerU 批量转换，产出统一 JSON（`schema: rag.document`）与 Markdown�
 | AI 切分 | 窗口、上下限、并发、模型、是否回退 | 下一次 AI 切分 |
 | 问答对 | 每片对数、上限、并发、模型 | 下一次生成 |
 | MinerU | 后端、语言、公式、超时、是否回退 | 下一次解析 |
-| 入库默认值 | 默认 bucket / 数据库 / workspace | 下一次入库 |
 | 模型 | chat 与 embedding 模型 | 立即 |
 | 存储 | Milvus / MinIO 地址与端口 | 立即（保存后探测） |
 

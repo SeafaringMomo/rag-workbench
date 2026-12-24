@@ -50,7 +50,7 @@ writes. The steps are partitioned accordingly:
 | Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode |
 | Conversion | Batch MinerU conversion to a unified JSON schema + Markdown, downloadable as ZIP; artifacts are local first, optionally mirrored to MinIO |
 | Token usage | Calls and tokens per model, counted per domain (split / ingest / chat) |
-| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) and ingest's two (ingest defaults, ingest model + engine) are edited inside their own service's page, no restart; the control plane keeps only the model picker and the storage endpoints |
+| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown, because the per-job target inputs are the values a write uses; the control plane keeps only the model picker and the storage endpoints |
 
 **Chunkers**
 
@@ -218,11 +218,9 @@ can also be opened directly at `http://<host>:8101` / `:8102`, without the
 control plane.
 
 The three processes reach each other through `.env`: `SPLIT_SERVICE_URL` and
-`INGEST_SERVICE_URL` (the control plane to each service), plus the
-`CONTROL_SERVICE_URL` the services use for their best-effort notification. Those
-defaults follow `HOST` / `PORT` (the loopback when bound to `0.0.0.0`), so they
-usually need no setting. `SERVICE_TOKEN` is an optional loopback guard; empty
-means this host only.
+`INGEST_SERVICE_URL` are the control plane's addresses for the two services.
+`SERVICE_TOKEN` is an optional loopback guard; empty means this host only. Each
+service writes its own ledger, so no service calls back into the control plane.
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` are the addresses the micro-apps are
 told to call (the injected `window.__API_BASE__`); `WEBUI_BASE_ORIGIN` is the
@@ -303,7 +301,7 @@ folder can be packaged and moved. Recreate `.venv` with
 | Chunking | `CHUNK_SIZE`, `CHUNK_OVERLAP`, `LIGHTRAG_CHUNK_TOKEN_SIZE`, `AI_CHUNK_*`, `QA_*` |
 | Storage | `MILVUS_URI`, `MINIO_ENDPOINT`, `NEO4J_URI`, buckets and collections |
 | Storage access | `STORAGE_BACKEND`, `PORT_BACKENDS`, `RAG_STORE_*` |
-| Service split | `SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `SPLIT_PUBLIC_URL`, `INGEST_PUBLIC_URL`, `SPLIT_HOST`, `INGEST_HOST`, `CONTROL_SERVICE_URL`, `AUTO_START_SERVICES`, `SERVICE_START_TIMEOUT`, `SERVICE_STOP_TIMEOUT`, `SERVICE_TOKEN`, `SERVICE_CALL_TIMEOUT`, `STALE_TASK_SECONDS`, `SPLIT_LEDGER`, `INGEST_LEDGER`, `SPLIT_MINIO_ENABLED` |
+| Service split | `SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `SPLIT_PUBLIC_URL`, `INGEST_PUBLIC_URL`, `SPLIT_HOST`, `INGEST_HOST`, `AUTO_START_SERVICES`, `SERVICE_START_TIMEOUT`, `SERVICE_STOP_TIMEOUT`, `SERVICE_TOKEN`, `SERVICE_CALL_TIMEOUT`, `SPLIT_LEDGER`, `INGEST_LEDGER`, `SPLIT_MINIO_ENABLED` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`, `LIGHTRAG_GRAPH_STORAGE`, `LIGHTRAG_WORKSPACE`, `DEFAULT_ENGINE` |
 | Pipeline | `STAGING_DIR`, `MINERU_URL` |
 

@@ -7,40 +7,30 @@ import {
 /**
  * The ingest app's settings, in a drawer rather than a page.
  *
- * Two groups belong to this service: the storage names a write resolves to
- * (`ingest`) and this service's own models and engine (`ingest-model`). The
- * split groups live in the other app; the base shell's `/settings` route does
- * not exist here.
+ * Only the model group is presented. Two groups this service still stores are
+ * deliberately *hidden* rather than shown as controls that do nothing:
  *
- * Ranges and the engine list mirror `rag_ingest/settings.py`: the service
- * refuses an unknown engine, so the select offers exactly the two it knows.
+ * - `ingest` (bucket / Milvus database / workspace / Neo4j names): nothing reads
+ *   these as defaults — the ingest page's per-job target inputs are the real
+ *   values — so a "入库默认值" tab would look like it changed a write and not.
+ * - `ingest-model`'s `engine`: it is recorded on the job but does not choose the
+ *   storage family (the three targets do). Until engine→storage wiring is
+ *   designed (spec §8.2 gap), a selector here would claim an effect it has not.
+ *
+ * The backend groups stay in `rag_ingest/settings.py`; this file only stops
+ * presenting the lying controls. `embedding_model` stays: it names the collection
+ * and `chat.retrieve`'s guard compares against it.
  */
 export const INGEST_GROUPS: GroupSpec[] = [
   {
-    id: 'ingest',
-    title: '入库默认值',
-    hint: '入库页的预填名称。LightRAG 的集合名由 workspace 推导，不能任意指定。',
-    fields: [
-      { key: 'bucket', label: '默认 MinIO Bucket', type: 'text' },
-      { key: 'milvus_database', label: '默认 Milvus 数据库', type: 'text' },
-      { key: 'milvus_workspace', label: '默认 Milvus Workspace', type: 'text' },
-      { key: 'neo4j_database', label: '默认 Neo4j 数据库', type: 'text' },
-      { key: 'neo4j_workspace', label: '默认 Neo4j Workspace', type: 'text' },
-    ],
-  },
-  {
     id: 'ingest-model',
-    title: '模型与引擎',
-    hint: '嵌入模型决定索引的集合名；引擎决定写入哪套存储。',
+    title: '模型',
+    hint: '嵌入模型决定索引的集合名。',
     fields: [
       { key: 'chat_model', label: '对话模型', type: 'text',
         hint: '留空则使用 .env 的 CHAT_MODEL。' },
       { key: 'embedding_model', label: '嵌入模型', type: 'text',
-        hint: 'LightRAG 用它在集合名里标记维度。' },
-      { key: 'engine', label: '引擎', type: 'select', options: [
-        { value: 'lightrag', label: 'lightrag（图谱 + 向量）' },
-        { value: 'native', label: 'native（原生切片集合）' },
-      ] },
+        hint: 'LightRAG 用它在集合名里标记维度，检索前会校验一致。' },
     ],
   },
 ]
@@ -51,8 +41,8 @@ const API: SettingsApi = {
   reset: resetSettingGroup,
 }
 
-/** The drawer. A tab row switches between the two groups this service owns. */
-export function SettingsPanel({ initialGroup = 'ingest', onClose }: {
+/** The drawer. The tab row lists the group(s) this service presents. */
+export function SettingsPanel({ initialGroup = 'ingest-model', onClose }: {
   initialGroup?: string
   onClose: () => void
 }) {

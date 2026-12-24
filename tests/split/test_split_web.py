@@ -161,3 +161,47 @@ def test_an_index_without_a_plain_head_still_gets_the_injection(tmp_path) -> Non
 
     assert "<head lang=\"zh\">" in html
     assert html.index("window.__API_BASE__") < html.index('type="module"')
+
+
+def test_a_header_is_not_mistaken_for_the_head(tmp_path) -> None:
+    """`<header>` is a different element; injecting into it would be invisible."""
+    from rag_core.webui import spa_index
+
+    root = _dist_with(
+        tmp_path,
+        "<!doctype html>\n<html><body><header class=\"x\"></header>"
+        "<script type=\"module\" src=\"/assets/index.js\"></script>"
+        "</body></html>\n")
+
+    response = spa_index(root, "http://127.0.0.1:8101", "split")
+
+    assert response.status_code == 503
+    assert "no <head>" in response.body.decode()
+
+
+def test_an_index_without_any_head_is_a_503_not_a_broken_page(tmp_path) -> None:
+    """A page with no `<head>` cannot receive the API base; say so."""
+    from rag_core.webui import spa_index
+
+    root = _dist_with(tmp_path, "<!doctype html>\n<html><body></body></html>\n")
+
+    response = spa_index(root, "http://127.0.0.1:8101", "split")
+
+    assert response.status_code == 503
+    assert "split" in response.body.decode()
+
+
+def test_a_script_tag_in_the_base_cannot_break_out(tmp_path) -> None:
+    """JSON leaves `<` alone, so `</script>` would end the element and inject.
+
+    The public URL is deployable configuration, not trusted markup; escaping `<`
+    to `\\u003c` keeps the whole value inside one script element.
+    """
+    from rag_core.webui import spa_index
+
+    base = "http://x.example/</script><script>alert(1)</script>"
+    html = spa_index(_dist_with(tmp_path, INDEX), base, "split").body.decode()
+
+    assert html.count("<script") == 2  # Vite's one module script + the injected one
+    assert "</script><script>alert" not in html
+    assert "\\u003c/script" in html

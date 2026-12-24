@@ -42,7 +42,7 @@ rag_core/             契约与不碰存储的共用层
   shared/             settings.py（RunSettings 快照）、chunks.py、staging.py
   parsing/            document_parser、mineru_client、convert（格式路由）
   chunkers/           char.py、token.py、units.py、document.py
-  proxy/client.py     ServiceClient + split_client / ingest_client / control_client
+  proxy/client.py     ServiceClient + split_client / ingest_client
   zip_headers.py      RFC 5987 下载文件名头
   webui.py            SPA 托管：index.html 的 <head> 注入、/assets、CORS
   vendor/tiktoken/    两套 tiktoken 词表（离线可用）
@@ -66,7 +66,7 @@ rag_split/            切分与转换服务（:8101，两个页签）
   ai_chunking.py      锚点式语义切分
   qa.py               问答对生成
   chunking.py         两种切分器在切分侧的入口（AI 切分叠在 chunkers 之上）
-  jobs.py             任务池与 `report_state`（尽力而为）
+  jobs.py             任务池与进度记录
   settings.py         chunking / ai-chunking / qa / mineru / split-model 五组
   http.py             zip 响应（复用 rag_core.zip_headers）
 
@@ -74,7 +74,7 @@ rag_ingest/           入库服务（:8102）
   app.py __main__.py  FastAPI 装配 + `python -m rag_ingest`
   routes.py           `/v1` 的 documents / jobs / targets / query / graph / settings / usage
   ingest.py           目标组合 → profile，派发到策略；写本服务 documents 行
-  jobs.py             任务池与 `report_state`（尽力而为）
+  jobs.py             任务池与进度记录
   chat.py             检索回答（带模型一致性检查）
   prefetch.py         交接包校验（契约实现与测试保留）
   embedding.py        集合建立、写切片、删向量
@@ -371,10 +371,10 @@ npm run dev                # 基座 5173，/api 代理到 127.0.0.1:8000
 `.env`。
 
 **任务结果如何回到文档行。** 三个进程各写自己的 `jobs` / `documents` 行：
-`rag_split/split.py` 写切分记录与 `status='chunked'`，`rag_ingest/ingest.py` 写
-写入记录与 `status='ready'`。旧版中台 `documents` 表随 `/internal` 回调一起下线；
-两个服务的 `jobs.report_state()` 仍保留为"尽力而为"的通知（对端不存在、超时或
-返回错误一律吞掉并记一条 warning），任务结果不依赖它。
+`rag_split/split.py` 写切分记录与 `status='chunked'`，`rag_ingest/ingest.py` 以
+upsert 写写入记录与 `status='ready'`（或仅归档时的 `'chunked'`）。旧版中台的
+`documents` 表随 `/internal` 回调一起下线；服务不再回调中台，任务结果只落在各自
+的账本里。
 
 ---
 

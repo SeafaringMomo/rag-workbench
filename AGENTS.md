@@ -36,7 +36,7 @@ rag_core/              contracts and the storage-free shared layer (imports no s
   shared/              settings.py (RunSettings snapshot), chunks.py, staging.py
   parsing/             document_parser (unified schema), mineru_client, convert (routing)
   chunkers/            char.py, token.py, units.py, document.py
-  proxy/client.py      ServiceClient + split_client / ingest_client / control_client
+  proxy/client.py      ServiceClient + split_client / ingest_client
   zip_headers.py       the RFC 5987 download header, shared by two processes
   webui.py             SPA hosting: `<head>` API-base injection, /assets, CORS
   vendor/tiktoken/     the two tiktoken encodings (offline; see its README)
@@ -58,14 +58,14 @@ rag_split/             the split and conversion service (:8101, two tabs)
   ai_chunking.py       anchor-based semantic splitter
   qa.py                question/answer pairs
   chunking.py          the split side's entry to both chunkers
-  jobs.py              the job pool and `report_state` (best effort)
+  jobs.py              the job pool and its progress rows
   settings.py          chunking / ai-chunking / qa / mineru / split-model
   http.py              zip responses (re-exports rag_core.zip_headers)
 rag_ingest/            the ingest service (:8102)
   app.py __main__.py   FastAPI assembly + `python -m rag_ingest`
   routes.py            /v1 documents, jobs, targets, query, graph, settings, usage
   ingest.py            targets -> profile, dispatch to a strategy, this service's rows
-  jobs.py              the job pool and `report_state` (best effort)
+  jobs.py              the job pool and its progress rows
   chat.py              retrieval answers, with the model-consistency check
   prefetch.py          handoff-package verification (contract + tests kept)
   embedding.py         ensure collection / insert chunks / delete vectors
@@ -306,10 +306,8 @@ consistency check reads the `embedding_model` recorded on its document row.
 **Public addresses follow the bind address.** `_public_url()` / `_control_url()` in
 `rag_core/config.py` derive a browser-facing URL from `HOST` (falling back to the
 loopback when `HOST` is a wildcard). It supplies `SPLIT_PUBLIC_URL` /
-`INGEST_PUBLIC_URL` (what each micro-app injects as `window.__API_BASE__`), the
-`WEBUI_BASE_ORIGIN` default (the CORS allow-list), and `CONTROL_SERVICE_URL`
-(where `jobs.report_state()` still sends its best-effort notification — the
-`/internal` route is retired, so the call is swallowed). One wildcard `HOST`
+`INGEST_PUBLIC_URL` (what each micro-app injects as `window.__API_BASE__`) and the
+`WEBUI_BASE_ORIGIN` default (the CORS allow-list). One wildcard `HOST`
 cannot leave three different ideas of the host behind, and a workbench bound to a
 LAN address is never advertised at the loopback.
 

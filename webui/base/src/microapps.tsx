@@ -12,7 +12,7 @@
  * `createElement`. That is an inert unknown element in jsdom, so a test can
  * query it and inspect `name` / `iframe` without the runtime being loaded.
  */
-import { createElement, useEffect, useSyncExternalStore, type ElementType } from 'react'
+import { createElement, useEffect, useRef, useSyncExternalStore, type ElementType } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import { Card, useAppStore } from '@rag-workbench/ui'
@@ -148,8 +148,13 @@ export function IngestAppRoute() {
  *
  * A blank iframe is the failure this guards against. It is only rendered when
  * the service is answerable — `running` or `external` — so every other answer
- * gets an explanation instead: a stopped service, a missing row, a failed
- * `/api/services` call, or a `/api/config` that never delivered an address.
+ * gets an explanation instead: a stopped service, a missing row, or a
+ * `/api/config` that never delivered an address.
+ *
+ * Health is **latched**: once a service has answered `running`/`external`, a
+ * later failed poll keeps the frame mounted. Unmounting it would destroy an
+ * in-progress upload in the child over one transient `/api/services` error. The
+ * notice below is only for a service that has never been healthy in this mount.
  */
 function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
   const config = useQuery({ queryKey: ['config'], queryFn: fetchConfig, retry: 0 })
@@ -163,6 +168,12 @@ function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
     refetchInterval: 3000,
   })
   const url = config.data?.microapps?.[name]
+  const row = services.data?.services?.find(service => service.name === name)
+  const healthyNow = !services.isError
+    && (row?.status === 'running' || row?.status === 'external')
+  // Latch: a healthy poll is sticky for the life of this mount.
+  const wasHealthy = useRef(false)
+  if (healthyNow) wasHealthy.current = true
 
   if (config.isError) {
     return (
@@ -193,10 +204,21 @@ function ConfiguredHost({ name, tab }: { name: MicroAppName; tab?: string }) {
   // Only these two states mean "there is a page to load". A stopped service, an
   // absent row (`undefined`, e.g. the service was never registered) and a
   // failed `/api/services` call all leave a blank iframe otherwise, so each
-  // renders the same notice with a direct link.
-  const row = services.data?.services?.find(service => service.name === name)
-  const healthy = !services.isError && (row?.status === 'running' || row?.status === 'external')
-  if (healthy) return <MicroAppHost name={name} url={url} tab={tab} />
+  // renders the same notice with a direct link. Once healthy, the frame stays.
+  if (healthyNow || wasHealthy.current) {
+    // The frame is the first child in both branches so a banner appearing or
+    // disappearing does not shift its position (and remount the child).
+    return (
+      <>
+        <MicroAppHost name={name} url={url} tab={tab} />
+        {services.isError && !healthyNow && (
+          <p className="small muted" role="status" style={{ marginTop: 8 }}>
+            暂时无法确认服务状态，正在重试；页面保持加载。
+          </p>
+        )}
+      </>
+    )
+  }
   // The very first probe has not answered yet: say so rather than flashing the
   // warning below, which is meant for an answer, not for "still asking". An
   // error is excluded because a poll after a failure would otherwise re-enter

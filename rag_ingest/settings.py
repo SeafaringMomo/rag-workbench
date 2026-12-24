@@ -1,11 +1,18 @@
 """The ingest service's runtime settings.
 
-Two groups belong to this process, and both are read only here:
+Two groups exist in this process, and both are read only here:
 
-* ``ingest``        -- the storage names a write resolves to (bucket, Milvus
+* ``ingest``        -- the storage names a write could resolve to (bucket, Milvus
   database / workspace, Neo4j database / workspace);
 * ``ingest-model``  -- the chat model, the embedding model and the engine
   (``native`` / ``lightrag``) this service indexes with.
+
+**Neither is fully presented in the ingest page's drawer today.** The page's
+per-job target inputs are the values a write uses, so the `ingest` group is not
+shown as "defaults"; and the `engine` value is recorded on the job but does not
+pick the storage family (the three targets do), so its selector is hidden until
+that wiring is designed (spec §8.2 gap). The groups and their routes stay,
+because the job params and the projection still read them.
 
 They live in `ingest.sqlite3`, not the control plane's ledger, for two reasons.
 The ingest page is served by this process, so the gear icons must keep working

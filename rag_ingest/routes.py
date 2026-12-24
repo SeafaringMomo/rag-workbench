@@ -283,7 +283,27 @@ def engine_cache_names() -> list[str]:
 
 @router.delete("/v1/documents/{doc_id}")
 def delete_document(doc_id: str):
-    ingest.delete_document(doc_id)
+    """Remove the index this service wrote, its row, and the staged copy.
+
+    The row this service writes in `_mark_ready` is what says which stores hold
+    the document: `ingest_profile` picks the engine (or none, for an archive
+    write), and the two database names reopen the *same* engine cache entry the
+    write used. Calling `ingest.delete_document` without them skips the engine
+    entirely (`profile` falsy) and leaves the vectors and graph orphaned while
+    the page says the index was deleted. A document with no row (staged only,
+    never written) still has its staging removed.
+    """
+    with connection() as db:
+        row = db.execute(
+            "SELECT ingest_profile,milvus_database,neo4j_database "
+            "FROM documents WHERE id=?", (doc_id,)).fetchone()
+    ingest.delete_document(
+        doc_id,
+        profile=(row["ingest_profile"] if row else "") or "",
+        milvus_database=(row["milvus_database"] if row else "") or "",
+        neo4j_database=(row["neo4j_database"] if row else "") or "")
+    with connection() as db:
+        db.execute("DELETE FROM documents WHERE id=?", (doc_id,))
     return {"document_id": doc_id, "status": "deleted"}
 
 

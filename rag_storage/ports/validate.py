@@ -9,7 +9,7 @@ names neither the field nor the rule. Checking here means:
 * retrieval results are comparable, because both clamp `top_k` the same way.
 
 The rules are not invented for this layer: the collection and key rules are
-what rag-store documents (`docs/API.md` 4.3) and what `core/object_keys.py`
+what rag-store documents (`docs/API.md` 4.3) and what `rag_core/object_keys.py`
 already builds keys to satisfy.
 """
 from __future__ import annotations

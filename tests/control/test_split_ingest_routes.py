@@ -113,17 +113,16 @@ def test_a_job_detail_reports_the_same_usage_as_the_list(client) -> None:
     assert detail["usage"] == {"calls": 1, "total_tokens": 10}
 
 
-def test_the_callback_url_follows_the_bind_address(monkeypatch) -> None:
+def test_the_control_url_follows_the_bind_address(monkeypatch) -> None:
     """A workbench bound to a LAN address is not reachable on the loopback.
 
-    The default `CONTROL_SERVICE_URL` used to be a hardcoded 127.0.0.1, so a
-    deployment with `HOST=192.168.137.96` had every split report back to a port
-    nothing listened on, and the document stayed `splitting` with no error
-    anywhere the user could see.
+    `_control_url()` supplies the CORS allow-list default (`WEBUI_BASE_ORIGIN`
+    when unset), so a deployment with `HOST=192.168.137.96` must allow that
+    origin, not a hardcoded 127.0.0.1 the browser never uses.
     """
     from rag_core import config
 
-    monkeypatch.delenv("CONTROL_SERVICE_URL", raising=False)
+    monkeypatch.delenv("WEBUI_BASE_ORIGIN", raising=False)
     monkeypatch.setenv("HOST", "192.168.137.96")
     monkeypatch.setenv("PORT", "1579")
     assert config._control_url() == "http://192.168.137.96:1579"
@@ -132,20 +131,16 @@ def test_the_callback_url_follows_the_bind_address(monkeypatch) -> None:
     assert config._control_url() == "http://127.0.0.1:1579"
 
 
+def test_the_env_template_has_no_dead_callback_key() -> None:
+    """The callback was removed with the `/internal` route.
 
-def test_the_env_template_does_not_pin_the_callback_to_the_loopback() -> None:
-    """`cp .env.example .env` must not reproduce the callback bug.
-
-    The template sets HOST to a LAN address; an explicit 127.0.0.1 callback
-    there is unreachable, so a fresh install would leave documents at
-    `splitting`. The key must be present (documented) but empty (derived).
+    `CONTROL_SERVICE_URL` is no longer read by anything; leaving it in the
+    template would document a knob that does nothing.
     """
     from pathlib import Path
 
     template = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
-    lines = [line.strip() for line in template.splitlines()
-             if line.strip().startswith("CONTROL_SERVICE_URL")]
-    assert lines == ["CONTROL_SERVICE_URL="], lines
+    assert "CONTROL_SERVICE_URL" not in template
 
 
 # ---------------------------------------------------- cross-service usage merge

@@ -233,6 +233,47 @@ describe('MicroAppHost', () => {
     expect(document.querySelector('micro-app')).toBeNull()
   })
 
+  it('keeps a healthy frame mounted when a later services poll fails', async () => {
+    // One transient `/api/services` error must not unmount the child: that would
+    // destroy an in-progress upload inside the iframe. Health is latched, so the
+    // `<micro-app>` node survives the failure.
+    let fail = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/services') {
+        if (fail) throw new TypeError('Failed to fetch')
+        return json({
+          services: (['split', 'ingest'] as const).map(name => ({
+            name, label: name, status: 'running', managed: true, pid: 1,
+            url: `http://127.0.0.1:${name === 'split' ? 8101 : 8102}`,
+            busy: 0, error: '',
+          })),
+        })
+      }
+      return json(CONFIG)
+    }))
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter initialEntries={['/split']}>
+          <App />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => {
+      expect(document.querySelector('micro-app')).not.toBeNull()
+    }, { timeout: 10_000 })
+
+    fail = true
+    // A poll is what fails now; refetch the query directly to make it happen
+    // without waiting on the 3 s interval.
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => {
+      expect(screen.getByText(/暂时无法确认服务状态/)).toBeInTheDocument()
+    }, { timeout: 10_000 })
+    expect(document.querySelector('micro-app')).not.toBeNull()
+    expect(screen.queryByRole('link', { name: '直接打开' })).not.toBeInTheDocument()
+  })
+
   it('renders the frame for a service the control plane does not manage', async () => {
     // `external` is healthy: something answers on the port, just not this
     // process. It must get the real iframe, not the notice.

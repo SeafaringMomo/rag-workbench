@@ -39,7 +39,7 @@
 | 知识问答 | Markdown 渲染、多轮对话、来源与命中实体可折叠；检索模式可切换 |
 | 文档转换 | MinerU 批量转换，产出统一 JSON（`schema: rag.document`）+ Markdown，可打包下载；产物本地优先，可选镜像 MinIO |
 | Token 用量 | 按模型统计调用次数与 Token，按域（切分 / 入库 / 问答）分别计数 |
-| 设置 | 切分侧五组（切分、AI 切分、问答对、MinerU、切分模型）与入库侧两组（入库默认值、入库模型与引擎）各在所属服务的页面内修改，无需重启；中台只保留模型选择与存储端点 |
+| 设置 | 切分侧五组（切分、AI 切分、问答对、MinerU、切分模型）在切分页内修改；入库页只展示模型组（对话模型、嵌入模型），入库默认值与引擎选择暂不展示（单次任务的目标输入才是实际写入值）；中台只保留模型选择与存储端点 |
 
 **切分方式**
 
@@ -189,9 +189,8 @@ API 文档在 `/docs`；切分页与入库页也可以直接打开 `http://<host
 不依赖中台。
 
 三个进程互相调用的地址来自 `.env`：`SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`
-（中台 → 两个服务），以及两个服务发通知时用的 `CONTROL_SERVICE_URL`。它们的默认值
-跟随 `HOST` / `PORT`（绑定 `0.0.0.0` 时取回环地址），所以通常无需设置。
-`SERVICE_TOKEN` 是可选的回环护栏，留空表示只接受本机调用。
+是中台访问两个服务的地址。`SERVICE_TOKEN` 是可选的回环护栏，留空表示只接受本机调用。
+两个服务各自写自己的账本，不会回调中台。
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` 是控件在浏览器里调用的地址（注入的
 `window.__API_BASE__`），`WEBUI_BASE_ORIGIN` 是基座页面的来源（两个服务的 CORS 据此
@@ -259,13 +258,13 @@ npm test                 # vitest，覆盖整个工作区
 | 切分 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`LIGHTRAG_CHUNK_TOKEN_SIZE`、`AI_CHUNK_*`、`QA_*` |
 | 存储 | `MILVUS_URI`、`MINIO_ENDPOINT`、`NEO4J_URI`、各 bucket 与 collection |
 | 存储接入 | `STORAGE_BACKEND`、`PORT_BACKENDS`、`RAG_STORE_*` |
-| 服务拆分 | `SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`、`SPLIT_PUBLIC_URL`、`INGEST_PUBLIC_URL`、`SPLIT_HOST`、`INGEST_HOST`、`CONTROL_SERVICE_URL`、`AUTO_START_SERVICES`、`SERVICE_START_TIMEOUT`、`SERVICE_STOP_TIMEOUT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`STALE_TASK_SECONDS`、`SPLIT_LEDGER`、`INGEST_LEDGER`、`SPLIT_MINIO_ENABLED` |
+| 服务拆分 | `SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`、`SPLIT_PUBLIC_URL`、`INGEST_PUBLIC_URL`、`SPLIT_HOST`、`INGEST_HOST`、`AUTO_START_SERVICES`、`SERVICE_START_TIMEOUT`、`SERVICE_STOP_TIMEOUT`、`SERVICE_TOKEN`、`SERVICE_CALL_TIMEOUT`、`SPLIT_LEDGER`、`INGEST_LEDGER`、`SPLIT_MINIO_ENABLED` |
 | LightRAG | `LIGHTRAG_VECTOR_STORAGE`、`LIGHTRAG_GRAPH_STORAGE`、`LIGHTRAG_WORKSPACE`、`DEFAULT_ENGINE` |
 | 管道 | `STAGING_DIR`、`MINERU_URL` |
 
 设置随页面归位：切分页的五组（切分、AI 切分、问答对、MinerU、切分模型）写入切分服务
-的 `/v1/settings/<group>`，入库页的两组（入库默认值、入库模型与引擎）写入入库服务的
-同名接口。写入后立即生效、不改写 `.env`，删除该组即恢复默认值。中台的设置页只剩模型
+的 `/v1/settings/<group>`，入库页的模型组写入入库服务的同名接口（入库默认值与引擎组仍
+保留在后端路由上，只是不展示——单次任务的目标输入与三项写入开关才是实际生效的值）。写入后立即生效、不改写 `.env`，删除该组即恢复默认值。中台的设置页只剩模型
 选择与存储端点。
 
 ## 7. 数据外发

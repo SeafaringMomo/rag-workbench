@@ -46,8 +46,12 @@ def spa_index(dist: DistSource, api_base: TextSource, app_name: str) -> HTMLResp
     before a deferred module script, so the value is in place by the time
     `client.ts` reads it on the first request.
 
-    The URL is JSON-encoded rather than hand-quoted so a host containing a quote
-    or `&` cannot break out of the script element.
+    The URL is JSON-encoded rather than hand-quoted, and `<` is escaped to
+    `\\u003c` afterwards: JSON leaves `<` alone, so a value containing
+    `</script>` would otherwise close the element and inject markup. The
+    `<head>` match allows attributes but not a longer tag name, so `<header>`
+    is not mistaken for it; a build with no `<head>` at all answers 503 rather
+    than a page with no API base.
     """
     index = Path(_resolve(dist)) / "index.html"
     if not index.is_file():
@@ -57,15 +61,21 @@ def spa_index(dist: DistSource, api_base: TextSource, app_name: str) -> HTMLResp
                 f"The {app_name} Web UI has not been built. Run "
                 f"`cd webui && npm run build -w {app_name}` and restart.")})
     html = index.read_text(encoding="utf-8")
-    script = (f"<script>window.__API_BASE__ = "
-              f"{json.dumps(_resolve(api_base))};</script>")
+    encoded = json.dumps(_resolve(api_base)).replace("<", "\\u003c")
+    script = f"<script>window.__API_BASE__ = {encoded};</script>"
     # A lambda replacement: the script may contain backslashes (a JSON-escaped
     # one), which `re.sub` would otherwise read as group references.
-    injected, count = re.subn(r"<head([^>]*)>", lambda m: f"<head{m.group(1)}>\n    {script}",
+    injected, count = re.subn(r"<head(?:\s[^>]*)?>", lambda m: f"{m.group(0)}\n    {script}",
                               html, count=1)
     if not count:
-        logger.error("%s UI: %s has no <head>; %s not injected",
-                     app_name, index, "__API_BASE__")
+        logger.error("%s UI: %s has no <head>; cannot inject __API_BASE__",
+                     app_name, index)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": (
+                f"The {app_name} Web UI build has no <head> to inject the API "
+                f"base into. Rebuild with `cd webui && npm run build -w {app_name}` "
+                "and restart.")})
     return HTMLResponse(injected)
 
 

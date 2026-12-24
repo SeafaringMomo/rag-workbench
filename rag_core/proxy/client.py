@@ -138,15 +138,3 @@ def ingest_client() -> ServiceClient:
                          token=settings.service_token,
                          timeout=settings.service_call_timeout,
                          name="rag-ingest")
-
-
-def control_client() -> ServiceClient:
-    """The two services' client back to the control plane.
-
-    Only the internal callbacks use it. The timeout is short: a callback is a
-    notification, and blocking a finished split on an unreachable control plane
-    would be worse than losing one update.
-    """
-    return ServiceClient(base_url=settings.control_service_url,
-                         token=settings.service_token, timeout=30,
-                         name="rag-workbench")

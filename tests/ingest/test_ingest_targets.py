@@ -614,9 +614,11 @@ def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> 
     monkeypatch.setattr(ingest, "connection", lambda: Capture())
     plan = ingest.plan(minio=True, milvus=True, neo4j=True)
 
-    ingest._mark_ready("doc1", plan, plan.targets, [1, 2, 3],
+    ingest._mark_ready("doc1", plan, plan.targets, [1, 2, 3], {"filename": "a.md"},
                        indexed=True, collection="lightrag_chunks_x_1024d",
                        engine="lightrag")
 
-    assert "engine=?" in writes["sql"]
+    # An upsert: the row is inserted when absent and updated on conflict, so the
+    # column list (values) and the SET list must both carry the engine.
+    assert "engine" in writes["sql"]
     assert "lightrag" in writes["params"], writes["params"]

@@ -84,8 +84,19 @@ def imports_of(package_dir: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
 
 
 def _hits(package: str, forbidden: set[str]) -> list[str]:
+    """Imports of `forbidden` from `package`; also refuses a vacuous scan.
+
+    A missing package directory, or one the parser finds no imports in, used to
+    make every boundary test pass by returning `[]` — which would silently
+    green-light a rename that broke the arrow diagram. Both are asserted here so
+    the scan is only *absent* of hits when it actually looked at something.
+    """
+    directory = REPO / package
+    assert directory.is_dir(), f"package directory is missing: {directory}"
+    imports = imports_of(directory)
+    assert imports, f"no imports found under {package}; the scan is vacuous"
     return [f"{path.relative_to(REPO)}: {module}"
-            for path, module in imports_of(REPO / package)
+            for path, module in imports
             if module.split(".")[0] in forbidden]
 
 
@@ -120,10 +131,15 @@ def test_ingest_does_not_import_split_or_the_control_plane() -> None:
 def test_split_storage_access_is_confined_to_artifacts() -> None:
     """`artifacts.py` is the split service's one door to the store (downloads);
     the splitter itself touches no storage."""
-    hits = [f"{path.relative_to(REPO)}: {module}"
-            for path, module in imports_of(REPO / "rag_split")
+    imports = imports_of(REPO / "rag_split")
+    hits = [f"{path.relative_to(REPO)}: {module}" for path, module in imports
             if module.split(".")[0] == "rag_storage" and path.name != "artifacts.py"]
     assert hits == []
+    # The exemption is load-bearing: artifacts.py really is the one importer, so
+    # removing its import (or the allow-list) must be visible rather than moot.
+    assert any(module.split(".")[0] == "rag_storage" and path.name == "artifacts.py"
+               for path, module in imports), \
+        "no rag_storage import attributed to rag_split/artifacts.py"
 
 
 def test_split_splitter_and_qa_do_not_import_conversions_or_storage() -> None:

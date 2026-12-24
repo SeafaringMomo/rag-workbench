@@ -255,8 +255,8 @@ export default function IngestPage() {
                      }} />
 
       <div className="row" style={{ marginTop: 14 }}>
-        <button className="btn" onClick={() => setSettingsGroup('ingest')}>
-          <Settings2 size={14} /> 入库默认设置
+        <button className="btn" onClick={() => setSettingsGroup('ingest-model')}>
+          <Settings2 size={14} /> 入库设置
         </button>
         <span className="field__hint">
           上次入库时间：{jobs.data?.jobs[0]

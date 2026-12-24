@@ -12,7 +12,13 @@ dependencies = [
     "pymilvus",
     "minio",
     "neo4j",
-    "mcp",
+    # `adapters/store/client.py` speaks the gateway's REST `/v1` with httpx, and
+    # `adapters/store/vectors.py` decodes vector payloads with numpy; both are
+    # imported directly here, so the package must declare them rather than rely
+    # on a sibling's dependency set. `mcp` is not: the MCP mounts are unused and
+    # the gateway is reached over REST.
+    "httpx",
+    "numpy",
 ]
 
 [tool.hatch.build.targets.wheel]
