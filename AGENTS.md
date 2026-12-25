@@ -297,7 +297,12 @@ control plane down, `:8101` and `:8102` are still complete pages.
 groups (`chunking`, `ai-chunking`, `qa`, `mineru`, `split-model`) live in
 `rag_split/settings.py` and `split.sqlite3`; the ingest page's (`ingest`,
 `ingest-model`, including `engine`) live in `rag_ingest/settings.py` and
-`ingest.sqlite3`. The control plane keeps only its own model selection
+`ingest.sqlite3`. The ingest page presents only `ingest-model`'s
+`chat_model`/`embedding_model`; the `ingest` group and `engine` stay in the
+backend table but are not shown, because nothing reads them back yet (the
+dispatcher ignores `engine`, and the ingest defaults are resolved from `.env`) —
+do not surface a setting the code does not honour. The control plane keeps only
+its own model selection
 (`/api/settings/models`) and the storage endpoints. The embedding model and the
 resulting collection name are the ingest service's, because it is the process
 that calls the embedder and names the LightRAG collection; `chat.retrieve`'s
@@ -441,7 +446,12 @@ three apps' CORS; empty derives the control plane's own origin.
 Each service's settings are editable at runtime through its own
 `/v1/settings/<group>`: `rag_split/settings.py` owns `chunking`, `ai-chunking`,
 `qa`, `mineru`, `split-model`; `rag_ingest/settings.py` owns `ingest` and
-`ingest-model` (the latter includes `engine` and `embedding_model`). The group
+`ingest-model` (the latter includes `engine` and `embedding_model`).
+`ingest-model`'s `engine` is stored but does not yet choose the storage family
+(`strategy_for` always returns `lightrag-graph`; `char_chunk` is registered but
+never selected), so the ingest page hides the `engine` selector and the whole
+`ingest` group — wiring `engine` to the storage family is a known spec §8.2 gap.
+The group
 table in each module holds the ranges and the coercion; a value written there
 overrides `.env` without a restart, and deleting the group restores the
 defaults. Add a knob to that group table *and* `.env.example` in the same

@@ -151,6 +151,13 @@ rag_core      -> none
 Characters and tokens are not interchangeable, so the two parameter sets stay
 separate.
 
+> **Current state:** the table above is the designed mapping (defined once in
+> `rag_core/engines.py`). Today an HTTP ingest reaches **only** LightRAG —
+> `rag_ingest.ingest.strategy_for()` returns `lightrag-graph` for every
+> non-`archive` profile, so the `native`/`char_chunk` strategy is registered but
+> never selected. The ingest page therefore hides the `engine` selector; wiring
+> `engine` to the storage family is follow-up work (spec §8.2).
+
 **One LightRAG engine, and only in `rag-ingest`.** Its working directory holds
 the document/entity KV shards and its storages are bound to the resolved Milvus
 database and workspace, so writes and reads must reach the same instance — and

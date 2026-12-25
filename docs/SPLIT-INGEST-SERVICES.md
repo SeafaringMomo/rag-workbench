@@ -305,12 +305,16 @@ cd webui && npm install
 npm run build              # 依次构建 base / split / ingest
 npm run build -w split     # 只构建一个应用
 npm test                   # vitest，全工作区
-npm run dev                # 基座 5173，/api 代理到 127.0.0.1:8000
+npm run dev                # 基座 5173；/api 代理到 127.0.0.1:8000（见下注）
 ```
 
 `npm run dev -w split` / `-w ingest` 会起控件的开发服务器（5181 / 5182），但这两份
 `vite.config.ts` 没有 `/v1` 代理，也没有 `__API_BASE__` 注入；日常验证控件请用
 `npm run build` 后由对应服务托管。
+
+> 注：基座的 `webui/base/vite.config.ts` 把 `/api` 代理到 `127.0.0.1:8000`，而中台
+> 默认端口是 `PORT=1579`（`.env.example`）。两者默认不一致：`npm run dev` 前要么把
+> 代理目标改成 1579，要么用 `PORT=8000` 起中台。构建后由服务托管时不受此影响。
 
 未构建时，对应服务的 `/` 返回 503 并给出该应用的构建命令；SPA 的客户端路由拿到
 同一份 `index.html`，但 `/api/*`（中台）与 `/v1/*`（两个服务）的未匹配路径始终

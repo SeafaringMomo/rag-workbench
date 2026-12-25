@@ -2,23 +2,27 @@
 
 本文以 `.docx` 为例，逐段说明一个文档在这个工作台里经过的每一步：解析成文本、
 切成片、生成问答对、向量化、写入 Milvus，以及 LightRAG 如何抽取实体关系并写入
-Neo4j。文中所有路径都是仓库内的真实实现，行号以当前 `main` 为准。
+Neo4j。文中所有路径都是仓库内的真实实现（五包结构：`rag_core` / `rag_storage` /
+`rag_split` / `rag_ingest` / `rag_workbench`），行号以当前分支为准。
 
-> 先说明一个容易误解的前提：**同一个文档只进一个引擎**。
-> “切分页”（`/api/split/*`）产出的切片一定是 LightRAG 的 **token** 切片，
-> 入库时也只会走 LightRAG 的存储组合；**原生引擎**（字符切片 + 工作台自己的
-> Milvus collection）走的是旧上传接口 `/api/documents` 与转换线
-> `/api/conversions/{id}/index`。两条线共享模型层和暂存格式，但切分单位与写入
-> 目标不同，不能混用。
+> 先说明一个容易误解的前提：**同一个文档只进一个引擎**——但当前版本里，
+> **只有 LightRAG 这一条入库路径是可达的**。
+> 切分页（`rag_split`，:8101 的 `/v1/*`）产出的切片一定是 LightRAG 的 **token**
+> 切片，入库（`rag_ingest`，:8102 的 `/v1/*`）时也只会走 LightRAG 的存储组合。
+> **原生引擎**（字符切片 + 工作台自己的 Milvus collection）的写入策略
+> `char_chunk` 仍在 `rag_ingest/strategies/` 里注册、可被测试直接调用，但
+> `ingest.strategy_for()` 对所有非 `archive` 的 profile 一律选择
+> `lightrag-graph`——也就是说，通过 HTTP 的入库永远不会选到原生引擎。这是
+> spec §8.2 尚未接线的缺口（`engine` 选择器因此不在界面上展示，见 §5.3）。
 
 ```
                       ┌──────────────────────────────────────────────┐
- .docx ──upload──▶    │ POST /api/split/jobs                         │
+ .docx ──upload──▶    │ POST /v1/jobs           (rag_split, :8101)    │
                       │   临时文件 → job 行 → split_pool             │
                       └───────────────┬──────────────────────────────┘
                                       ▼
                       ┌──────────────────────────────────────────────┐
-                      │ services/split.py  split_document            │
+                      │ rag_split/split.py  split_document           │
                       │  1 save_source        source.docx            │
                       │  2 parse_document     MinerU / MarkItDown    │
                       │  3 document_text()    markdown               │
@@ -28,7 +32,7 @@ Neo4j。文中所有路径都是仓库内的真实实现，行号以当前 `main
                       └───────────────┬──────────────────────────────┘
                                       ▼   data/staging/<doc_id>/
                       ┌──────────────────────────────────────────────┐
-                      │ POST /api/ingest/jobs → services/ingest.py   │
+                      │ POST /v1/jobs           (rag_ingest, :8102)   │
                       │  profile = full / vectors / graph / archive  │
                       └───────┬───────────────┬──────────────────────┘
                               ▼               ▼
@@ -37,37 +41,44 @@ Neo4j。文中所有路径都是仓库内的真实实现，行号以当前 `main
                    chunksets/…            └─ Neo4j : <workspace> 标签的节点与边
 ```
 
+切分与入库分属两个进程：切分只写本地暂存与 `data/split.sqlite3`，不碰任何对象
+存储；入库进程读暂存、写 MinIO / Milvus / Neo4j，并记 `data/ingest.sqlite3`。
+中台（`rag_workbench`，:1579）不持有引擎，`/api/chat`、`/api/graph/*` 都是对
+`rag_ingest` 的 `/v1` 转发。
+
 ---
 
 ## 1. 上传：一个文件变成一个 job
 
-入口是 `POST /api/split/jobs`（`rag_workbench/api/routes/split.py:65`）：
+入口是 `rag_split` 的 `POST /v1/jobs`（`rag_split/routes.py`）：
 
-1. 扩展名必须在 `ALLOWED_EXTENSIONS` 里，`.docx` 在其中（同文件 `:31`）。
-2. 大小上限 `MAX_UPLOAD_MB=100`，超限直接 `413`（`:91-92`）。
-3. 参数先校验（`:104-110`），随后立刻写三行账本记录：`jobs`（kind=`split`，
-   `:115`）、`job_items`（doc_id + 文件名）、`update_job(status="running")`（`:117`）。
-4. 请求体再落到 `settings.upload_dir` 下的临时文件（`:121`），因为
-   `BackgroundTasks` 在响应返回后才执行，临时文件必须活到那时。
+1. 扩展名必须在 `ALLOWED_EXTENSIONS` 里，`.docx` 在其中。
+2. 大小上限 `MAX_UPLOAD_MB=100`，超限直接 `413`。
+3. 参数先校验，随后立刻写进本进程的账本 `data/split.sqlite3`：`jobs`
+   （kind=`split`）、`job_items`（doc_id + 文件名）、`update_job(status="running")`。
+4. 请求体落到 `settings.upload_dir` 下的临时文件，因为 `BackgroundTasks` 在响应
+   返回后才执行，临时文件必须活到那时。
 5. 响应只回 `{job_id, document_id, filename, chunker}`，前端据此轮询
-   `/api/jobs/{job_id}`。
+   `GET /v1/jobs/{job_id}`。
 
-`run_split_job`（`split.py:138`）把实际工作提交到 `split_pool`
+`run_split_job`（`rag_split/jobs.py`）把实际工作提交到 `split_pool`
 （`max_workers = CONVERSION_WORKERS`，默认 2）。选择线程池而不是直接
 `BackgroundTasks`，是因为解析和模型调用都很慢，不该占住请求线程；池大小同时限制
 了对 MinerU 和模型服务的并发。
 
 **这一步不碰任何数据库和对象存储**——这是刻意的：切分页在 Milvus / Neo4j /
-MinIO 全部宕机时仍然可用（`services/split.py` 模块文档）。
+MinIO 全部宕机时仍然可用（`rag_split/split.py` 模块文档）。唯一的写是本进程的
+`split.sqlite3`。
 
 ---
 
 ## 2. 解析：docx → 统一文档
 
-`split_document` 先调用 `staging.save_source(doc_id, filename, raw)`
-（`services/split.py:91`），把原件存成 `data/staging/<doc_id>/source.docx`。
+`split_document`（`rag_split/split.py:60`）先调用
+`staging.save_source(doc_id, filename, raw)`（`rag_core/shared/staging.py:100`），
+把原件存成 `data/staging/<doc_id>/source.docx`。
 
-然后 `parse_document`（`services/documents.py:23`）按固定顺序路由：
+然后 `parse_document`（`rag_core/parsing/convert.py:25`）按固定顺序路由：
 
 | 顺序 | 条件 | 转换器 |
 |---|---|---|
@@ -77,18 +88,18 @@ MinIO 全部宕机时仍然可用（`services/split.py` 模块文档）。
 | 4 | MarkItDown 也失败、且是纯文本扩展名 | 本地解码兜底 |
 
 `.docx` 不在纯文本集合里，但在 `MINERU_NATIVE_EXTENSIONS`
-（`parsing/mineru_client.py:26`）之中；本机 `.env` 已配置 `MINERU_URL` 且
+（`rag_core/parsing/mineru_client.py`）之中；本机 `.env` 已配置 `MINERU_URL` 且
 `MINERU_EXTENSIONS` 含 `.docx`，所以默认路径就是 **MinerU**。MinerU 不可达时自动
 降级为 MarkItDown，结果里的 `source.converter` 记录真正用了哪一个，界面据此显示
 “已通过 mineru 解析”或“本地解析”。
 
-MinerU 客户端（`parsing/mineru_client.py:154`）在 `MINERU_ASYNC=true` 时走
+MinerU 客户端（`rag_core/parsing/mineru_client.py`）在 `MINERU_ASYNC=true` 时走
 `POST /tasks` + 轮询，而不是长期占住一个 HTTP 连接；轮询期间通过
 `progress(...)` 把队列位置报给 `job_steps`。
 
 ### 统一文档 schema
 
-所有转换器产出同一结构（`parsing/document_parser.py` 模块文档）：
+所有转换器产出同一结构（`rag_core/parsing/document_parser.py` 模块文档）：
 
 ```json
 {
@@ -102,10 +113,10 @@ MinerU 客户端（`parsing/mineru_client.py:154`）在 `MINERU_ASYNC=true` 时�
 }
 ```
 
-- `markdown` 是**唯一**喂给切分器的文本（`document_parser.document_text`）。
+- `markdown` 是**唯一**喂给切分器的文本（`document_parser.document_text:125`）。
 - `pages/blocks` 保留版面，用于事后恢复页码和章节标题（引用要用）。
 - MinerU 的原始产物只保留 **Markdown**：页面勾选“使用 MinerU”且实际由 MinerU
-  解析时，`_capture_mineru`（`split.py:296`）把 `markdown.md` 存到
+  解析时，`_capture_mineru`（`rag_split/split.py:309`）把 `markdown.md` 存到
   `data/staging/<doc_id>/parse/`，可下载，但**从不作为索引输入**。
   **已知缺口**：`content_list.json` 与图片目前写不进去——`build_mineru_document`
   把 `content_list` 只用于生成 `pages/blocks`，没有挂到 `document["source"]`；
@@ -122,17 +133,18 @@ MinerU 客户端（`parsing/mineru_client.py:154`）在 `MINERU_ASYNC=true` 时�
 
 ### 3.1 入口与归一化
 
-`split_document` 取 `document_text(document)`，空文本直接失败（`split.py:104`）。
+`split_document` 取 `document_text(document)`，空文本直接失败
+（`rag_split/split.py:60` 起）。
 
-**固定切分前有一次归一化**：`chunking.split_lightrag` 先对文本调用
-`chunking.lightrag_text(text)`（`services/chunking.py:84`），即 LightRAG 自己的
-`strip_control_characters` 再加 `strip()`，然后才交给 token 切分器。
+**固定切分前有一次归一化**：`chunk_document` 走 LightRAG 路径时先对文本调用
+`chunking.lightrag_text(text)`（`rag_core/chunkers/token.py:63`），即 LightRAG
+自己的 `strip_control_characters` 再加 `strip()`，然后才交给 token 切分器。
 
 **为什么要归一化**：LightRAG 在入队前会做同样的清洗，如果工作台用未清洗的文本
 切分，切片边界会和索引里的边界错位，用户下载的切片就不再是索引里的切片。
 
-**AI 切分不做这层归一化**：`ai_chunking.split_semantic` 直接在
-`document_text(document)` 的原文上定位字符偏移，切片是原文子串。落盘的
+**AI 切分不做这层归一化**：`ai_chunking.split_semantic`（`rag_split/ai_chunking.py`）
+直接在 `document_text(document)` 的原文上定位字符偏移，切片是原文子串。落盘的
 `text.txt` 仍然写归一化后的文本（`stored_text = chunking.lightrag_text(text)`），
 所以对含控制字符的文档，AI 切片的 offset 与 `text.txt` 可能差几个字符；`chunks.jsonl`
 里的正文本身不受影响，入索引时也是整片注入的。
@@ -141,16 +153,17 @@ MinerU 客户端（`parsing/mineru_client.py:154`）在 `MINERU_ASYNC=true` 时�
 
 | 切分器 | 单位 | 实现 | 用于 |
 |---|---|---|---|
-| 固定切分 `fixed` | **token** | LightRAG `chunking_by_fixed_token` + `TiktokenTokenizer` | 切分页默认 |
-| AI 语义切分 `ai` | 字符（上限） | `services/ai_chunking.py` | 切分页可选 |
+| 固定切分 `fixed` | **token** | LightRAG `chunking_by_fixed_token` + `TiktokenTokenizer`（`rag_core/chunkers/token.py`） | 切分页默认 |
+| AI 语义切分 `ai` | 字符（上限） | `rag_split/ai_chunking.py` | 切分页可选 |
 
-切分页调用的是 `chunking.chunk_document("lightrag", document, size, overlap,
-method=...)`（`split.py:125`），所以即使选“固定切分”，用的也是 LightRAG 的
-token 切分器，而不是工作台的字符切分器。默认 `size=1200`、`overlap=100`
+切分页调用的是 `chunk_document("lightrag", document, size, overlap, method=...)`
+（`rag_core/chunkers/document.py:22`），所以即使选“固定切分”，用的也是 LightRAG
+的 token 切分器，而不是工作台的字符切分器（`rag_core/chunkers/char.py`，目前只供
+不可达的原生引擎使用）。默认 `size=1200`、`overlap=100`
 （`LIGHTRAG_CHUNK_TOKEN_SIZE` / `LIGHTRAG_CHUNK_OVERLAP_SIZE`）。
 
-`validate_limits`（`split.py:37`）在读取文件前就拒绝非法值：token 切分的下限是
-LightRAG 硬性要求的 **64**，上限 20000，且 `overlap < size`。
+`validate_limits`（`rag_split/split.py:40`）在读取文件前就拒绝非法值：token 切分
+的下限是 LightRAG 硬性要求的 **64**，上限 20000，且 `overlap < size`。
 
 AI 切分的机制值得单独说，因为它决定了“模型永远进不了索引”：
 
@@ -172,7 +185,7 @@ AI 切分的机制值得单独说，因为它决定了“模型永远进不了�
 
 ```python
 @dataclass(frozen=True)
-class Chunk:          # services/chunking.py
+class Chunk:          # rag_core/shared/chunks.py:20
     index: int
     content: str
     tokens: int | None
@@ -183,13 +196,13 @@ class Chunk:          # services/chunking.py
 ```
 
 `page` / `section` 由 `document_parser.chunk_provenance(document, contents)`
-（`document_parser.py:357`）恢复：把每个切片在扁平文本里定位，看它起点落在哪个
-page 的区间，并取它之前最近的 `title` block 作为章节。没有页码信息的解析器给出
-`None`，引用就只显示章节或纯文本。
+（`rag_core/parsing/document_parser.py`）恢复：把每个切片在扁平文本里定位，看它
+起点落在哪个 page 的区间，并取它之前最近的 `title` block 作为章节。没有页码信息
+的解析器给出 `None`，引用就只显示章节或纯文本。
 
 ### 3.4 暂存布局
 
-`staging.save_chunkset`（`services/staging.py:119`）写四件套：
+`staging.save_chunkset`（`rag_core/shared/staging.py:146`）写四件套：
 
 ```
 data/staging/<doc_id>/
@@ -202,7 +215,7 @@ data/staging/<doc_id>/
     parse/            MinerU 原始产物（可选）
 ```
 
-`manifest.json` 的关键字段（`staging.build_manifest`，`:92`）：
+`manifest.json` 的关键字段（`staging.build_manifest:119`）：
 
 | 字段 | 含义 |
 |---|---|
@@ -216,22 +229,23 @@ data/staging/<doc_id>/
 | `llm_calls` / `dropped_anchors` / `fallback` | 仅 AI 切分 |
 
 `chunks.md` 用 HTML 注释而不是标题分隔，这样切片正文里自带 Markdown 标题也不会
-干扰解析（`chunking.render_markdown`）。
+干扰解析（`rag_core/shared/chunks.py:46` `render_markdown`）。
 
-最后更新 `documents` 行：`status='chunked'`、`chunks=片数`、
-`chunker`、`parse_engine`、`engine='lightrag'`、`qa_pairs`（`split.py:178` 起）。
+最后更新本进程 `data/split.sqlite3` 的 `documents` 行：`status='chunked'`、
+`chunks=片数`、`chunker`、`parse_engine`、`engine='lightrag'`、`qa_pairs`
+（`rag_split/split.py` 内）。
 
 ---
 
 ## 4. 切片 → 问答对
 
 问答对是**可选的独立产物**，由 `qa.generate_for_document`
-（`services/qa.py:76`）生成，写 `data/staging/<doc_id>/qa/qa.jsonl`。
+（`rag_split/qa.py`）生成，写 `data/staging/<doc_id>/qa/qa.jsonl`。
 
 ### 4.1 一次模型调用换一片
 
 每片一次 `registry.chat(..., task="qa", response_format={"type":"json_object"})`
-调用，prompt 见 `qa.py`：
+调用，prompt 见 `rag_split/qa.py`：
 
 - system：只依据给定切片、问题必须能仅凭该切片回答、答案要具体、问题不重复、
   只输出 JSON。
@@ -253,7 +267,7 @@ data/staging/<doc_id>/
 | 去重 | `normalise_question` 去空白、标点、大小写后比较 | 相邻切片常生成同一问题 |
 
 解析器会依次尝试 `json.loads` → 修复后的 JSON → 截取第一个 JSON 对象，全部失败
-则返回空列表，而不是抛异常（`qa.parse_pairs`，`:172`）。
+则返回空列表，而不是抛异常（`qa.parse_pairs`）。
 
 ### 4.3 落盘格式
 
@@ -263,11 +277,11 @@ data/staging/<doc_id>/
 ```
 
 `<n>` 是该文档已生成问答对的流水号（`len(run.pairs)`），不是片内序号；同一片
-生成两对时两行的 `id` 不同、`chunk_index` 相同（`qa.py:154`）。
+生成两对时两行的 `id` 不同、`chunk_index` 相同（`rag_split/qa.py`）。
 
 同目录 `qa/manifest.json` 记录模型、每片上限、对数、调用数、失败切片。
-下载走 `/api/split/documents/{doc_id}/qa.zip`，包含 `qa.jsonl`（程序用）、
-`qa.csv`（人工复核）、`manifest.json`（溯源）。
+下载走 `rag_split` 的 `GET /v1/documents/{doc_id}/qa.zip`，包含 `qa.jsonl`
+（程序用）、`qa.csv`（人工复核）、`manifest.json`（溯源）。
 
 > **诚实说明**：问答对目前**不参与检索**。它们不会被写进 Milvus，也不会进
 > LightRAG。它们是评估/微调用的导出物，检索用的是下面两节的切片与向量。
@@ -276,51 +290,45 @@ data/staging/<doc_id>/
 
 ## 5. 向量化与写入 Milvus
 
-两条引擎线的向量化完全不同，必须分开看。
+两条引擎线的向量化完全不同，必须分开看。**但只有 LightRAG 这条在当前可达**——
+原生引擎的代码保留了，走不到它的 HTTP 路径。
 
-### 5.1 原生引擎（旧上传 / 转换线）
+### 5.1 原生引擎（代码保留，HTTP 不可达）
 
-入口是 `documents.ingest_document` → `embedding.insert_chunks`
-（`services/embedding.py:78`）。
+原生写入策略是 `rag_ingest/strategies/char_chunk.py` 里的 `char_chunk`，经
+`rag_ingest/embedding.py:insert_chunks` 写工作台自己的 Milvus collection。它在
+`strategies/` 注册表里可见、测试可直接 `ingest.ingest_document(..., strategy="char-chunk")`
+调用，但 `ingest.strategy_for()`（`rag_ingest/ingest.py:149`）对每个非 `archive`
+profile 都返回 `lightrag-graph`，所以经 HTTP 的入库永远不会选它。
 
-1. **嵌入**：`registry.embed(chunks, embedding_model)` 一次批量调用
-   OpenAI 兼容的 embeddings 接口（`core/model_registry.py:40`）。
-   返回条数必须与输入一致，否则直接报错；同一批向量的维度必须唯一。
+它做的步骤（阅读代码时对照）：
+
+1. **嵌入**：`registry.embed(chunks, embedding_model)` 一次批量调用 OpenAI 兼容
+   的 embeddings 接口（`rag_core/model_registry.py`）。返回条数必须与输入一致；
+   同一批向量的维度必须唯一，否则报错。
 2. **维度校验**：若配置了 `EMBEDDING_DIMENSION` 且与模型返回不一致，报错而不是
-   静默写入（否则 Milvus 在插入时才报一个难懂的错）。
-3. **写入**：调用 `vector_store.upsert_chunks`
-   （`clients/vector_store.py:63`）写入 Milvus；`insert_chunks` 按切片条数返回
-   写入行数。
-   **注意建表在客户端之外**：原生路径在 `documents.py:489`（上传/转换）与
-   `documents.py:349`（materialize）都先用 `settings_store.milvus_client()` 执行
-   `ensure_collection` + `load_collection`，之后才由 `insert_chunks` 写入数据。
-   `vector_store.upsert_chunks` 只会补建缺失的集合与索引，正常路径下已经存在。
-4. **行结构**：
-
-   | 字段 | 值 |
-   |---|---|
-   | `id` | `<doc_id>-<chunk_index>` |
-   | `doc_id` | 文档 id |
-   | `doc_name` | 原始文件名 |
-   | `chunk_index` | 片序号 |
-   | `content` | 切片正文（集合定义为 `VARCHAR(65535)`，`embedding.py:53`） |
-   | `vector` | float32 向量 |
-   | `title` | 文档标题（缺省取首片章节） |
-   | `url` | `minio://<bucket>/<key>` |
-   | `page` | 页码（逐片优先，文档级兜底） |
-   | `metadata` | `{embedding_model, section, chunk_index}` JSON |
-
-5. **集合**：`apptest_collection`（`MILVUS_COLLECTION`），由 `documents.py:489`
-   用 `ensure_collection` 建表并创建 `AUTOINDEX`（`COSINE`），随后
-   `load_collection`。
+   静默写入（`rag_ingest/embedding.py:47` 起）。
+3. **写入**：`insert_chunks` 构造 `VectorRow`，经存储端口
+   `runtime().vectors().upsert(collection_name, doc_id, rows, replace=...)` 写入——
+   **不直连 SDK**，走 `rag_storage` 的端口层。
+4. **行结构**（`VectorRow`，`rag_storage/ports/vectors.py`）：`content`（正文）、
+   `vector`（float32）、`page`、`section`、`title`、`url`、`doc_name`、
+   `embedding_model`。
+5. **集合**：`settings.collection`（`MILVUS_COLLECTION`，默认 `tmp_documents`），
+   由 `ensure_collection`（`rag_ingest/embedding.py:12`）先建表并建 `AUTOINDEX`
+   （`COSINE`）再写入。
 6. **替换语义**：`replace=True` 先 upsert 新行，再删除
    `doc_id == X and chunk_index >= len(new)` 的旧行，避免重切后残留尾巴。
 
-### 5.2 LightRAG 引擎（切分页默认入库路径）
+> 注：旧版文档写的 `apptest_collection` 与 `clients/vector_store.py`、
+> `documents.py:489` 等都是**旧单体**的名字；当前默认集合是 `tmp_documents`，
+> 写入走端口层，上传/转换线本身已随 D 清单删除。
+
+### 5.2 LightRAG 引擎（唯一可达的入库路径）
 
 LightRAG 自己嵌入、自己写库，工作台只提供模型函数：
 
-- `lightrag_bridge.make_embedding_func`（`services/lightrag_bridge.py:85`）包装
+- `rag_ingest/lightrag/bridge.py:make_embedding_func`（`:85`）包装
   `registry.embed`，返回一个 `EmbeddingFunc`，声明 `embedding_dim`（未配置时启动
   时探测一次）和 `max_token_size=8192`。
 - 维度不一致时桥接层直接抛错，而不是让 Milvus 报偏移错误。
@@ -333,11 +341,12 @@ LightRAG 在 Milvus 里维护**三个向量集合**（外加本地 JSON 的 doc_
 | `<ws>_entities_<model>_<dim>d` | 实体名 + 描述向量 |
 | `<ws>_relationships_<model>_<dim>d` | 关系描述向量 |
 
+集合名由 `rag_core/engines.py:lightrag_collection` 拼：`<workspace>_<namespace>_<model>_<dim>d`。
 本机实际值（`LIGHTRAG_WORKSPACE=lightrag`、`bge-m3`、1024 维）：
 `lightrag_chunks_bge_m3_1024d`、`lightrag_entities_bge_m3_1024d`、
 `lightrag_relationships_bge_m3_1024d`。
 
-LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_impl.py:963`）：
+LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_impl.py`）：
 
 - 公共：`id`(VARCHAR 主键)、`vector`(FLOAT_VECTOR)、`created_at`(INT64)
 - chunks：`full_doc_id`、`content`、`file_path`
@@ -352,13 +361,13 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
   LightRAG 的默认 `"F"` 策略。
 - **AI 切分**：模型给的边界无法复现，所以必须注入。工作台用 LightRAG 的 `C` 策略：
 
-  1. `lightrag_engine._insert_prechunked` 把切片按“原文归一化文本的 sha256”
-     注册进 `_prechunked`（`services/lightrag_engine.py:237`）。
+  1. `rag_ingest/lightrag/engine.py:_insert_prechunked`（`:237`）把切片按“原文
+     归一化文本的 sha256”注册进 `_prechunked`。
   2. `chunking_func` 闭包查到这个 key 就返回注册的切片；查不到就退回 LightRAG
      自己的 token 切分，因此对并发文档透明（`_make_chunking_func`，`:266`）。
   3. 入队 `process_options="C"`（跳过图谱时 `"C!"`），处理完立即注销。
 
-`ingest._write_targets`（`ingest.py:235`）的 `prechunked=` 只在
+`ingest._write_targets`（`rag_ingest/ingest.py`）的 `prechunked=` 只在
 `manifest["chunker"] == "llm_semantic"` 时非空，就是这个道理。
 
 `chunking_func` 必须是闭包而不是绑定方法：LightRAG 构造时会
@@ -367,15 +376,19 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
 
 ### 5.3 两条线的对照
 
-| | 原生 | LightRAG |
+| | 原生（`char_chunk`） | LightRAG（唯一可达） |
 |---|---|---|
 | 切分单位 | 字符（`CHUNK_SIZE=900`/`CHUNK_OVERLAP=120`） | token（`1200`/`100`） |
 | 嵌入调用方 | 工作台 `registry.embed` | LightRAG 经桥接调用 `registry.embed` |
-| 写入调用方 | 工作台 `insert_chunks` | LightRAG 的 `MilvusVectorDBStorage` |
-| 传输路径 | 工作台 `vector_store` 客户端 | **直连** `MILVUS_URI` |
-| 集合 | `MILVUS_COLLECTION` | `<ws>_<namespace>_<model>_<dim>d` |
-| 集合创建 | 工作台 `ensure_collection` | LightRAG `_create_collection_if_not_exist` |
+| 写入调用方 | 工作台 `insert_chunks` → 存储端口层 | LightRAG 的 `MilvusVectorDBStorage`（直连 SDK） |
+| 集合 | `MILVUS_COLLECTION`（默认 `tmp_documents`） | `<ws>_<namespace>_<model>_<dim>d` |
 | 图谱 | 无 | 有 |
+| HTTP 可达 | **否**（`strategy_for` 不选它） | 是 |
+
+> **为什么界面上没有 `engine` 选择器**：`engine` 本应决定写哪套存储（spec §8.2），
+> 但当前 dispatcher 只选 LightRAG，`char-chunk` 走不到。上线一个不生效的开关等于
+> 撒谎，所以入库页的 `ingest-model` 组只展示对话模型与嵌入模型，`engine` 选择器
+> 隐藏。接线 engine→存储族是后续工作。
 
 ---
 
@@ -385,9 +398,10 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
 
 切片进入 LightRAG 的文档处理流水线后，对**每个切片**调用一次实体抽取
 （`MAX_GLEANING` 默认 1，即最多一轮补充抽取）。抽取用的是工作台的聊天模型，
-经 `lightrag_bridge.make_llm_func` 包装，`task="lightrag"`，会计入用量账本。
+经 `rag_ingest/lightrag/bridge.py:make_llm_func`（`:57`）包装，`task="lightrag"`，
+会计入用量账本。
 
-模型被要求输出 JSON（`LightRAG/lightrag/prompt.py:271` 起）：
+模型被要求输出 JSON（`LightRAG/lightrag/prompt.py`）：
 
 ```json
 {
@@ -410,7 +424,7 @@ LightRAG 还会把实体和关系的描述做成向量写进上面两个 `entiti
 
 ### 6.2 合并与写入 Neo4j
 
-节点（`LightRAG/lightrag/operate.py:3242`）：
+节点（`LightRAG/lightrag/operate.py`）：
 
 ```python
 node_data = dict(entity_id=…, entity_type=…, description=…,
@@ -419,7 +433,7 @@ node_data = dict(entity_id=…, entity_type=…, description=…,
                  created_at=…)
 ```
 
-写入（`LightRAG/lightrag/kg/neo4j_impl.py:1199`）：
+写入（`LightRAG/lightrag/kg/neo4j_impl.py`）：
 
 ```cypher
 MERGE (n:`<workspace>` {entity_id: $entity_id})
@@ -433,7 +447,7 @@ SET n += $properties
 - 实体标签名做了反引号转义（`` ` `` 双写），防止工作区名注入 Cypher；其余值
   一律走参数绑定。
 
-关系（`:1337`）：
+关系：
 
 ```cypher
 MATCH (source:`<workspace>` {entity_id: $src})
@@ -456,7 +470,7 @@ Neo4j 数据库由 `NEO4J_DATABASE` 决定（本机 `neo4j`）；LightRAG 在连
   workspace 分一层：
   `data/lightrag/<profile>/<milvus_db>/<neo4j_db>/<pool_workspace>/<lightrag_workspace>/kv_store_doc_status.json`。
   前者来自池键（`ingest._dir_name`，空值写 `default`/`base`），后者来自
-  `LIGHTRAG_WORKSPACE`（本机即 `lightrag`），所以实机路径是
+  `LIGHTRAG_WORKSPACE`（本机即 `lightrag`），所以实机路径形如
   `data/lightrag/full/apptest_database/neo4j/lightrag/lightrag/kv_store_doc_status.json`。
   它记录每个文档处理到了哪一步（`pending/processing/processed/failed`），不是
   Milvus 也不是 Neo4j，而是本地 JSON；同目录遗留的 `base/` 是早期未设 workspace
@@ -469,14 +483,15 @@ Neo4j 数据库由 `NEO4J_DATABASE` 决定（本机 `neo4j`）；LightRAG 在连
 
 ### 6.4 读回图谱
 
-图谱页三个只读接口（`api/routes/graph.py`）都走**同一个池化引擎**
-（`lightrag_engine.get_engine()` → `ingest.query_engine()`）：
+图谱页三个接口都走**同一个池化引擎**：中台的 `/api/graph/*` 是 HTTP 转发，落到
+`rag_ingest` 的 `/v1/graph/*`（`rag_ingest/routes.py`），后者经
+`lightrag_engine.get_engine()` → `ingest.query_engine()` 拿到同一实例：
 
-| 接口 | 底层 | 用途 |
-|---|---|---|
-| `POST /api/graph/labels/popular` | `graph_storage.get_popular_labels` | 按度排序的实体名 |
-| `POST /api/graph/labels/search` | `graph_storage.search_labels` | 模糊找实体 |
-| `POST /api/graph/subgraph` | `rag.get_knowledge_graph(node_label, max_depth, max_nodes)` | 子图，`*` 表示全图 |
+| 中台转发（`/api/graph/…`） | `rag_ingest` 的 `/v1/graph/…` | 底层 | 用途 |
+|---|---|---|---|
+| `POST /api/graph/labels/popular` | `/v1/graph/labels/popular` | `graph_storage.get_popular_labels` | 按度排序的实体名 |
+| `POST /api/graph/labels/search` | `/v1/graph/labels/search` | `graph_storage.search_labels` | 模糊找实体 |
+| `POST /api/graph/subgraph` | `/v1/graph/subgraph` | `rag.get_knowledge_graph(node_label, max_depth, max_nodes)` | 子图，`*` 表示全图 |
 
 返回前统一归一化成 `{nodes:[{id,label,type,properties}], edges:[{id,source,target,
 description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部对象。
@@ -487,7 +502,7 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 
 ## 7. 入库编排：三个开关变成四种 profile
 
-`services/ingest.py` 把 MinIO / Milvus / Neo4j 三个勾选映射成 profile：
+`rag_ingest/ingest.py` 把 MinIO / Milvus / Neo4j 三个勾选映射成 profile：
 
 | 勾选 | profile | 向量库 | 图库 | 可检索 |
 |---|---|---|---|---|
@@ -496,28 +511,33 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 | Neo4j（无 Milvus） | `graph` | Noop（不存向量） | Neo4j | 否 |
 | 只选 MinIO | `archive` | — | — | 否 |
 
-`plan()`（`ingest.py:134`）只看 `milvus` / `neo4j` 两个开关决定 profile；MinIO
-只决定原件与切片包是否归档。
+`plan()`（`rag_ingest/ingest.py`）只看 `milvus` / `neo4j` 两个开关决定 profile；
+MinIO 只决定原件与切片包是否归档。
 
-`_write_targets`（`ingest.py:195`）的顺序：
+`_write_targets`（`rag_ingest/ingest.py`）的顺序：
 
 1. `_archive`：原件 → `documents/<doc_id>/<原文件名>`；四件套 →
    `chunksets/<doc_id>/…`，全部写入**该引擎的 bucket**（LightRAG 是
-   `apptest-bucket-lightrag`；写前会 `bucket_ensure`）。
+   `apptest-bucket-lightrag`，见 `rag_core/engines.py:lightrag_bucket`；写前会
+   确保 bucket 存在）。
 2. 标记 `milvus` / `neo4j` 两个步骤为 `processing`。
-3. 从引擎池取引擎，`lightrag_ingest.index_document_lightrag(...)`：
+3. 从引擎池取引擎，`rag_ingest/lightrag/ingest.py:index_document_lightrag`（`:39`）：
    AI 切片按 `C` 策略注入，固定切片按 `F` 策略重切 → 抽取 → 写 Milvus + Neo4j。
 4. 成功：`milvus` / `neo4j` / `lightrag` 三步置 `completed`；
-   `_mark_ready` 更新文档行（`status='ready'`、profile、数据库名、集合名）。
+   `_mark_ready`（`rag_ingest/ingest.py`）**upsert** 一行到本进程
+   `data/ingest.sqlite3` 的 `documents` 表（`status='ready'`、profile、数据库名、
+   集合名、`embedding_model`）。这一行既是去重依据（`/v1/documents` 据此把已写
+   文档从待入库列表里剔除），也是删除时定位引擎的依据。
 5. 失败：失败记在**正在执行的那一步**（`lightrag`），文档行与 job item 都置
    `failed`，作业汇总按失败条数给出 `failed`/`partial`。
 
-引擎是按 `(profile, milvus_database, neo4j_database, workspace)` 缓存的 LRU
-（`LIGHTRAG_ENGINE_POOL_SIZE=6`）。构造 LightRAG 时它会读
-`MILVUS_DB_NAME`/`NEO4J_DATABASE`/`*_WORKSPACE` 环境变量，因此构造过程由全局锁
-串行化，构造前后保存/恢复环境（`ingest._environment`）。
+引擎是按 `(milvus_database, neo4j_database, workspace, model_pair)` 缓存的 LRU
+（`LIGHTRAG_ENGINE_POOL_SIZE=6`，`rag_ingest/strategies/engine_cache.EngineCache`）。
+构造 LightRAG 时它会读 `MILVUS_DB_NAME`/`NEO4J_DATABASE`/`*_WORKSPACE` 环境变量，
+因此构造过程由全局锁串行化，构造前后保存/恢复环境。
 `MILVUS_DATABASE=apptest-database` 这种含连字符的名字会先被清洗成
-`apptest_database`，与原生路径的清洗保持一致——否则同一个目标会产生两个引擎。
+`apptest_database`（`rag_ingest/ingest.py` 里 `Targets.resolved_*`），与原生路径的
+清洗保持一致——否则同一个目标会产生两个引擎。
 
 ---
 
@@ -527,15 +547,21 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 |---|---|---|---|
 | 原件 | MinIO（引擎 bucket） | `documents/<doc_id>/<原文件名>` | `_archive` |
 | 切片四件套 | MinIO（引擎 bucket） | `chunksets/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` | `_archive` |
-| 本地暂存 | `data/staging/<doc_id>/` | 同上 + `source.docx`、`qa/`、`parse/` | `services/staging.py` |
-| 原生向量 | Milvus `apptest_collection` | `id=<doc_id>-<i>` | `embedding.insert_chunks` |
-| LightRAG 切片向量 | Milvus `lightrag_chunks_bge_m3_1024d` | LightRAG 生成 | LightRAG 检索 |
-| 实体 / 关系向量 | Milvus `lightrag_entities_*` / `lightrag_relationships_*` | 同上 | LightRAG 检索 |
-| 图谱 | Neo4j `(:lightrag)` 节点、`DIRECTED` 边 | `entity_id` | `api/routes/graph.py` |
+| 本地暂存 | `data/staging/<doc_id>/` | 同上 + `source.docx`、`qa/`、`parse/` | `rag_core/shared/staging.py` |
+| 原生向量（不可达） | Milvus `MILVUS_COLLECTION`（默认 `tmp_documents`） | `id=<doc_id>-<i>` | `rag_ingest/embedding.py:insert_chunks` |
+| LightRAG 切片向量 | Milvus `<ws>_chunks_<model>_<dim>d` | LightRAG 生成 | LightRAG 检索 |
+| 实体 / 关系向量 | Milvus `<ws>_entities_*` / `<ws>_relationships_*` | 同上 | LightRAG 检索 |
+| 图谱 | Neo4j `(:lightrag)` 节点、`DIRECTED` 边 | `entity_id` | `rag_ingest` 的 `/v1/graph/*` |
 | 文档处理状态 | `data/lightrag/<profile>/<milvus_db>/<neo4j_db>/<pool_ws>/<lightrag_ws>/kv_store_doc_status.json` | 本地 JSON | `engine.document_status` |
-| 问答对 | `data/staging/<doc_id>/qa/qa.jsonl` | — | `/api/split/documents/{id}/qa` |
-| 作业进度 | `data/usage.sqlite3` 的 `jobs/job_items/job_steps` | — | `/api/jobs/{id}` |
-| 模型用量 | `data/usage.sqlite3` 的 `usage` | — | `/api/usage` |
+| 切分文档行 | `data/split.sqlite3` 的 `documents` | — | `rag_split` |
+| 入库文档行 | `data/ingest.sqlite3` 的 `documents` | — | `rag_ingest` |
+| 问答对 | `data/staging/<doc_id>/qa/qa.jsonl` | — | `rag_split` 的 `/v1/documents/{id}/qa` |
+| 作业进度 | 各进程自己的账本（`split.sqlite3`/`ingest.sqlite3`，中台作业在 `usage.sqlite3`）的 `jobs/job_items/job_steps` | — | 中台 `/api/jobs` 合并三处 |
+| 模型用量 | `data/usage.sqlite3` 的 `usage` | — | `/api/usage`（合并三处） |
+
+整个仓库只有一个共享目录：`data/staging/<doc_id>/`。三个进程各写各的账本，
+`/api/jobs` 与 `/api/usage` 在中台把三处合并；某个服务没应答时归到
+`X-Unavailable-Services` 头，页面显示非阻断提示而不是空页。
 
 ---
 
@@ -543,73 +569,87 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 
 - **重复上传**：LightRAG 在入队时做两道判重——同一 `file_path`（NFC 归一化后的
   文件名）与同一 `content_hash` 都算重复，命中后记 `duplicate_kind` 并跳过抽取
-  （日志 “Duplicate document detected”，`LightRAG/lightrag/pipeline.py:1447`）。
+  （日志 “Duplicate document detected”，`LightRAG/lightrag/pipeline.py`）。
   所以同名不同内容、或不同名同内容都不会重复建立索引；工作台自己不额外去重，
-  文档行仍是每次上传一条。
-- **重新切分**：切分页删除后重传最干净；旧上传线有
-  `POST /api/documents/{id}/reindex`，它会按文档行记录的引擎重跑（`engine` 列
-  为 `lightrag` 的走 LightRAG，否则走原生字符切分）。
-- **删除顺序**（`ingest.delete_document`，`ingest.py:263`）：先让引擎
-  `adelete_by_doc_id` 移除该文档的切片、实体贡献与图谱边，再删本地暂存，
-  最后由路由删 `documents` 行。引擎删除失败只记日志、不阻塞——原件与暂存仍然
-  可删，索引残留可以靠再次删除或重建索引清理。
+  split 文档行仍是每次上传一条。
+- **重复入库**：`rag_ingest` 用两重机制挡住重复——(a) `_in_flight()` 查本进程
+  `ingest.sqlite3` 里 `running`/`queued` 的 job item，命中则 `POST /v1/jobs` 返回
+  `409`；(b) 写完的文档在 `documents` 里是 `status='ready'`，`/v1/documents` 的待
+  入库列表据此把它剔除，所以它不会再出现在可提交清单里。原生策略 `char_chunk`
+  用 `replace=False`（重复写会翻倍），这正是不靠单层去重的原因。
+- **重新切分**：切分页删除后重传最干净。**没有** `POST /api/documents/{id}/reindex`
+  之类的接口——旧的 reindex 随 D 清单一起删除了。
+- **删除顺序**（`rag_ingest` 的 `DELETE /v1/documents/{id}` → `ingest.delete_document`）：
+  先从 `ingest.sqlite3` 的 `documents` 行读出 `ingest_profile` / 数据库名，据此让
+  引擎 `adelete_by_doc_id` 移除该文档的切片、实体贡献与图谱边，再删本地暂存，最后
+  删 `documents` 行。没有文档行（只暂存、从未写入）时仍清暂存。引擎删除失败只记
+  日志、不阻塞——原件与暂存仍然可删，索引残留可以靠再次删除或重建清理。
 - **`graph` profile 的文档不可检索**：它刻意不写向量（`NoopVectorDBStorage`），
-  只写图谱。`/api/ingest/targets` 对每个 profile 返回 `retrievable`，`graph` 为
-  `false`；入库页在选择该组合时会显示“只写图谱，不支持向量检索（可后续补建向量）”
-  （`IngestPage.tsx:225`）。
+  只写图谱。`/v1/targets` 对每个 profile 返回 `retrievable`，`graph` 为 `false`；
+  入库页在选择该组合时会显示“只写图谱，不支持向量检索（可后续补建向量）”。
 
 ---
 
 ## 10. 一条 docx 的实机验证序列
 
-前提：Milvus / MinIO / Neo4j 可达。
+前提：切分服务 `:8101`、入库服务 `:8102` 都在跑（`AUTO_START_SERVICES=true` 时
+由中台拉起），Milvus / MinIO / Neo4j 可达。
 
 ```bash
-# 1) 切分（替换为真实文件名）
-curl -s -X POST http://127.0.0.1:8000/api/split/jobs \
+# 1) 切分（打到切分服务 :8101；替换为真实文件名）
+curl -s -X POST http://127.0.0.1:8101/v1/jobs \
   -F "file=@报告.docx;type=application/vnd.openxmlformats-officedocument.wordprocessingml.document" \
   -F "chunker=fixed" -F "chunk_size=1200" -F "chunk_overlap=100" -F "qa_pairs=3"
 
-# 2) 轮询作业
-curl -s http://127.0.0.1:8000/api/jobs/<job_id>
+# 2) 轮询作业（切分服务的账本）
+curl -s http://127.0.0.1:8101/v1/jobs/<job_id>
 
-# 3) 查看切片与清单
-curl -s "http://127.0.0.1:8000/api/split/documents/<doc_id>/chunks?limit=5"
+# 3) 查看切片与清单（切分服务）
+curl -s "http://127.0.0.1:8101/v1/documents/<doc_id>/chunks?limit=5"
 
-# 4) 入库（三目标全开 = full）
-curl -s -X POST http://127.0.0.1:8000/api/ingest/jobs \
+# 4) 入库（打到入库服务 :8102；三目标全开 = full）
+curl -s -X POST http://127.0.0.1:8102/v1/jobs \
   -H "Content-Type: application/json" \
   -d '{"doc_ids":["<doc_id>"],"targets":{"minio":{"enabled":true},"milvus":{"enabled":true},"neo4j":{"enabled":true}}}'
 
-# 5) 检索
-curl -s -X POST http://127.0.0.1:8000/api/chat \
+# 5) 检索（可走中台的 /api/chat，它转发到入库服务；也可直接打 :8102/v1/query）
+curl -s -X POST http://127.0.0.1:1579/api/chat \
   -H "Content-Type: application/json" \
   -d '{"message":"……","engine":"lightrag"}'
 
-# 6) 看图谱
-curl -s -X POST "http://127.0.0.1:8000/api/graph/subgraph?label=*&max_depth=2&max_nodes=50"
+# 6) 看图谱（中台转发到入库服务的 /v1/graph/subgraph）
+curl -s -X POST "http://127.0.0.1:1579/api/graph/subgraph?label=*&max_depth=2&max_nodes=50"
 ```
+
+> 端口：中台默认 `1579`（`PORT`），切分 `8101`，入库 `8102`。旧文档里的 `:8000`
+> 与 `/api/split/*`、`/api/ingest/*` 都是旧单体的入口，已删除。
 
 判断成功的标志：
 
-- `job_steps` 五步全为 `completed`（`staging/minio/milvus/neo4j/lightrag`），
-  不再有停在 `processing` 的步骤。
+- 切分作业的 `job_steps` 全部 `completed`；入库作业的 `staging/minio/milvus/
+  neo4j/lightrag` 步骤全为 `completed`，不再有停在 `processing` 的步骤。
 - MinIO 的 LightRAG bucket 里出现 `documents/<id>/<原文件名>` 与
   `chunksets/<id>/` 四件套，且对象名就是中文原名。
 - Milvus 的 `lightrag_chunks_bge_m3_1024d` 行数增加。
 - Neo4j 出现 `(:lightrag)` 节点与 `DIRECTED` 边。
 - `/api/chat` 的 `sources` 里 `doc_name` 是原始文件名。
+- `GET :8102/v1/documents` 里该文档消失（它已是 `ready`）。
 
 ---
 
 ## 11. 常见误解澄清
 
 1. **“切分页的固定切分 = 字符切分”**：不是。切分页只有 token 切分；字符切分只在
-   旧上传接口的原生引擎里。
-2. **“问答对会被检索”**：不会。它们是导出物，不写任何索引。
-3. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：不。LightRAG 直连
-   Milvus 与 Neo4j；工作台的 `vector_store` 客户端只服务原生引擎的向量。
-4. **“切片下载和索引内容可能不一致”**：固定切分与 AI 切分都刻意保证一致——
+   不可达的原生引擎 `char_chunk` 里（代码保留，HTTP 走不到）。
+2. **“有两种引擎可以选”**：当前**只有 LightRAG 可达**。`char_chunk` 已注册但
+   `strategy_for()` 不选它；`engine` 选择器因此隐藏（spec §8.2 待接线）。
+3. **“问答对会被检索”**：不会。它们是导出物，不写任何索引。
+4. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：不。LightRAG 直连
+   Milvus 与 Neo4j；工作台的存储端口层只服务原生引擎那条不可达的路径。
+5. **“切片下载和索引内容可能不一致”**：固定切分与 AI 切分都刻意保证一致——
    同一份归一化文本、同一套切分器、预切分通过内容哈希注入。
-5. **“模型生成的文本可能进索引”**：AI 切分只接受模型给出的、能在原文里找到的
+6. **“模型生成的文本可能进索引”**：AI 切分只接受模型给出的、能在原文里找到的
    锚点，切片体永远是原文子串。
+7. **“入库会回写中台的文档表”**：不会。各进程各写各的账本，入库行在
+   `data/ingest.sqlite3`，切分行在 `data/split.sqlite3`；旧的 best-effort
+   `/internal/.../state` 回调已删除。

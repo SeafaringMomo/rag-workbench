@@ -150,7 +150,7 @@ data/staging/<doc_id>/
 
 ### 2.8 预览
 
-`GET /api/split/documents/{doc_id}/chunks` 分页返回切片正文、页码与章节。页码与章节来自
+`GET /v1/documents/{doc_id}/chunks`（切分服务 `rag_split`，:8101）分页返回切片正文、页码与章节。页码与章节来自
 解析结果到切片的映射，固定切分与 AI 切分均适用。
 
 ---

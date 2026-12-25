@@ -128,6 +128,11 @@ rag_core      → 无内部依赖
 
 字符数与 token 数不可互换，两套参数相互独立。
 
+> **现状提示**：上表是设计映射（`rag_core/engines.py` 的唯一定义）。当前经 HTTP 的
+> 入库**只走 LightRAG**——`rag_ingest.ingest.strategy_for()` 对所有非 `archive` 的
+> profile 都返回 `lightrag-graph`，`native`/`char_chunk` 策略已注册但不会被选中。
+> 因此入库页隐藏了 `engine` 选择器；把 `engine` 接到存储族是后续工作（spec §8.2）。
+
 **单一 LightRAG 实例，只在 `rag-ingest` 里。** 该实例的工作目录保存文档与实体的 KV
 分片，其存储也绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一
 实例，而这个实例只存在于 `rag-ingest`：中台的 `/api/chat`、`/api/graph/*`、
