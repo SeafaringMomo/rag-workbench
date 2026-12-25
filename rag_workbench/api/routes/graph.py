@@ -21,8 +21,14 @@ from rag_core.proxy.client import ServiceError, ingest_client
 router = APIRouter()
 
 # A graph read must not hang the request loop; the service blocks its caller
-# while the store answers.
-_GRAPH_TIMEOUT = 30
+# while the store answers. It is deliberately longer than a warm read needs
+# (measured: <1s once the engine exists) because the *first* graph call after
+# `rag-ingest` starts also builds the engine: the pool constructs a LightRAG
+# instance, probes the embedding dimension and opens Milvus/Neo4j. Measured at
+# ~30s on this deployment, so a 30s ceiling turned the graph page's first load
+# into a guaranteed 504. Two minutes is still bounded and still well under
+# `SERVICE_CALL_TIMEOUT` (the ingest path's 30 minutes).
+_GRAPH_TIMEOUT = 120
 
 
 async def _call(method: str, path: str, **request) -> dict:

@@ -64,3 +64,22 @@ def test_an_ingest_job_carries_the_ingest_prefix(client, monkeypatch) -> None:
 
     assert created.status_code == 200
     assert created.json()["job_id"].startswith("in_")
+
+
+def test_the_service_binds_the_loopback_unless_told_otherwise(monkeypatch) -> None:
+    """`HOST` must not move this service off the address the control plane dials.
+
+    Same regression as the split service: `bind_host()` was `INGEST_HOST or
+    HOST`, so `HOST=192.168.137.96` bound the process to the LAN while the
+    control plane kept calling `INGEST_SERVICE_URL=http://127.0.0.1:8102`.
+    Every probe answered "unreachable" for a running service.
+    """
+    monkeypatch.setenv("HOST", "192.168.137.96")
+    monkeypatch.delenv("INGEST_HOST", raising=False)
+    assert ingest_app.bind_host() == "127.0.0.1"
+
+    monkeypatch.setenv("INGEST_HOST", "")
+    assert ingest_app.bind_host() == "127.0.0.1", "an empty value means the default"
+
+    monkeypatch.setenv("INGEST_HOST", "0.0.0.0")
+    assert ingest_app.bind_host() == "0.0.0.0", "an explicit LAN bind still works"

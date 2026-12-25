@@ -78,12 +78,26 @@ def recover_orphans() -> list[str]:
     return jobs.recover_orphans()
 
 
+def bind_host() -> str:
+    """Where this service listens: `SPLIT_HOST`, else the loopback.
+
+    Deliberately *not* `HOST`. `HOST` is the control plane's public address, and
+    a browser has to reach this service directly (its SPA is loaded by the base
+    shell but calls this process, see `window.__API_BASE__`). Making this
+    service follow `HOST` put it on the LAN address while the control plane kept
+    calling `127.0.0.1` (`SPLIT_SERVICE_URL`), so both the job list and the
+    micro-app answered "unreachable" while the process was running.
+
+    `127.0.0.1` is the safe default: a deployment that reaches the page from
+    another machine sets `SPLIT_HOST=0.0.0.0` and opens the port, which keeps
+    the exposure a deliberate act with a firewall rule behind it.
+    """
+    return os.getenv("SPLIT_HOST", "").strip() or "127.0.0.1"
+
+
 def main() -> None:
     import uvicorn
-    # `SPLIT_HOST` lets an operator bind the split service apart from the
-    # control plane's `HOST`; unset, it follows the same address.
-    host = os.getenv("SPLIT_HOST") or os.getenv("HOST", "127.0.0.1")
-    uvicorn.run("rag_split.app:app", host=host, port=8101, log_config=None)
+    uvicorn.run("rag_split.app:app", host=bind_host(), port=8101, log_config=None)
 
 
 if __name__ == "__main__":

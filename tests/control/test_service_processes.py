@@ -191,3 +191,39 @@ def test_autostart_starts_both_services_concurrently(control, monkeypatch) -> No
     ctl.autostart()
     assert sorted(seen) == ["ingest", "split"]
     assert overlapped == [True], "the two starts ran one after the other"
+
+
+def test_two_threads_of_one_process_share_the_lock(control, monkeypatch) -> None:
+    """Autostart starts one thread per service and both call `acquire()`.
+
+    `flock` is per open file description, so two descriptors from the *same*
+    process do conflict. Without a thread mutex the slower autostart thread lost
+    the probe and reported "another control plane is managing the services"
+    about its own process, leaving that service stopped -- the split service
+    was missing from `/api/services` on every start in `logs/app.log` before
+    this was fixed. `start` is real here (Popen is faked); only the two calls
+    that need a live server are stubbed.
+    """
+    ctl, _, procs = control
+    errors: list[str] = []
+    results: dict[str, dict] = {}
+    barrier = threading.Barrier(2, timeout=5)
+
+    def start(name):
+        barrier.wait()          # both threads reach acquire() together
+        try:
+            results[name] = ctl.start(name)
+        except services_module.ServiceConflict as exc:
+            errors.append(f"{name}: {exc}")
+
+    threads = [threading.Thread(target=start, args=(name,))
+               for name in ("split", "ingest")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == [], "a thread called this process's own lock foreign"
+    assert set(results) == {"split", "ingest"}
+    assert all(result["status"] == "running" for result in results.values())
+    assert len(procs) == 2

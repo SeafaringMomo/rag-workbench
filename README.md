@@ -201,6 +201,13 @@ API 文档在 `/docs`；切分页与入库页也可以直接打开 `http://<host
 `window.__API_BASE__`），`WEBUI_BASE_ORIGIN` 是基座页面的来源（两个服务的 CORS 据此
 放行）。三者留空都按 `HOST` 推导；只有当服务或中台通过别的地址访问时才需要显式填写。
 
+`SPLIT_HOST` / `INGEST_HOST` 是两个服务**监听**的地址，留空为 `127.0.0.1`，**不跟随
+`HOST`**。两个服务的页面由浏览器直接加载（基座以微应用嵌入，子应用调用服务自己），
+所以远程访问时浏览器所在机器必须能连到 8101/8102：设成 `0.0.0.0` 并放行这两个端口。
+它们没有鉴权，只在可信局域网这么做。若只开放 1579，远程页面会显示「服务未连接」、
+微应用空白——进程其实在跑，只是绑定在局域网地址而中台仍按 `SPLIT_SERVICE_URL` /
+`INGEST_SERVICE_URL`（回环）去调。
+
 **存储接入**：默认为 rag-store（`STORAGE_BACKEND=store`），需先启动该服务：
 
 ```bash
@@ -340,7 +347,6 @@ webui/                  npm workspace：shared / base / split / ingest
   base/                 中台前端（5173），由中台挂在 /
   split/                切分控件（5181），由 rag-split 挂在 /
   ingest/               入库控件（5182），由 rag-ingest 挂在 /
-scripts/                运维笔记本（Milvus / MinIO 管理）
 tests/
 LightRAG/               裁剪版 LightRAG（MIT，见 LightRAG/VENDOR.md）
 ```

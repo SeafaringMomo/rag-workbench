@@ -401,6 +401,38 @@ textarea.textarea {
   flex-wrap: wrap;
 }
 
+/* ---------------------------------------------------------------- toolbar
+   A page's controls, one row under the card head instead of crammed into it.
+   The head's action slot is a plain `.row` with no labels, so a `field` there
+   lost its label alignment and a long `<select>` lost its text ("LightRAG 图").
+   Every control here sits on one baseline and wraps as a block, and every
+   `field` gets the same bottom-aligned column so labels line up. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar > .field {
+  /* A `field` is a column (label above control); align the *controls*, not the
+     labels, which is what `align-items: flex-end` above does. */
+  gap: 4px;
+}
+
+.toolbar > .field > .select,
+.toolbar > .field > .input {
+  width: auto;
+  min-width: 130px;
+}
+
+.toolbar__spacer {
+  flex: 1 1 auto;
+}
+
 .stack {
   display: flex;
   flex-direction: column;

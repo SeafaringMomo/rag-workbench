@@ -112,32 +112,42 @@ class ServiceControl:
         self._managed: dict[str, subprocess.Popen] = {}
         self._pids: dict[str, int] = {}
         self._lock_fd: int | None = None
+        # `flock` is advisory per open file description, so two threads of THIS
+        # process holding two descriptors on the same file still conflict. The
+        # autostart below starts one thread per service, and both call
+        # `acquire()`: without this mutex the slower thread loses the probe and
+        # reports "another control plane is managing the services" about its
+        # own process, leaving that service stopped. Seen four times in
+        # `logs/app.log` before this lock existed.
+        self._acquire_lock = threading.Lock()
 
     # ------------------------------------------------------------- locking
     def acquire(self) -> bool:
-        """Take the cross-process lock. False means another plane owns it."""
-        if self._lock_fd is not None:
+        """Take the cross-process lock. False means another *process* owns it."""
+        with self._acquire_lock:
+            if self._lock_fd is not None:
+                return True
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(STATE_DIR / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                os.close(fd)
+                if exc.errno in (errno.EACCES, errno.EAGAIN):
+                    return False
+                raise
+            self._lock_fd = fd
             return True
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(STATE_DIR / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(fd)
-            if exc.errno in (errno.EACCES, errno.EAGAIN):
-                return False
-            raise
-        self._lock_fd = fd
-        return True
 
     def release(self) -> None:
-        if self._lock_fd is None:
-            return
-        try:
-            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self._lock_fd)
-            self._lock_fd = None
+        with self._acquire_lock:
+            if self._lock_fd is None:
+                return
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self._lock_fd)
+                self._lock_fd = None
 
     # -------------------------------------------------------------- state
     def _record(self) -> dict[str, int]:

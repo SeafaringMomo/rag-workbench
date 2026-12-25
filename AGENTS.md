@@ -86,8 +86,6 @@ webui/                 npm workspace: ["shared", "base", "split", "ingest"]
   base/                the control plane's SPA (dev 5173), served at `/` by rag_workbench
   split/               the split micro-app (dev 5181), served at `/` by rag_split
   ingest/              the ingest micro-app (dev 5182), served at `/` by rag_ingest
-scripts/               operational notebooks (Milvus / MinIO; gateway
-                       authorization lives in the sibling create-oauth/)
 tests/
 LightRAG/              vendored trimmed LightRAG (MIT), imported from sys.path at runtime
 ```
@@ -265,7 +263,10 @@ same namespace. `/api/jobs` merges the two services' ledgers and this process's
 own; a service that did not answer is named in `X-Unavailable-Services`, and the
 pages that list jobs render that as a non-blocking notice rather than an empty
 page. `/api/health` gives the two planes a row each, probed with its own short
-timeout instead of the 30-minute ingest call timeout.
+timeout instead of the 30-minute ingest call timeout. `/api/graph/*` gets a
+two-minute ceiling, not a warm-read one: the first graph call after `rag-ingest`
+starts also constructs the engine (~30s measured), and a 30s cap turned the
+graph page's first load into a guaranteed 504.
 
 **The control plane can start the services, but still owns nothing in them.**
 `rag_workbench/api/services.py` keeps a registry of the children it spawned: it
@@ -280,7 +281,21 @@ ledger, a job row or a setting. A stop with jobs in flight is refused (409
 carrying the count) unless forced, because the service's own shutdown cancels
 them. `AUTO_START_SERVICES` (default true) makes the lifespan bring both up, so
 one terminal is enough; the suite pins it false in `tests/conftest.py` before
-`config` is imported, so no test spawns a child.
+`config` is imported, so no test spawns a child. The two autostart threads share
+one `flock` fd, so `acquire()` also takes a thread mutex: without it the slower
+thread lost the non-blocking probe and reported "another control plane is
+managing the services" about its own process, leaving that service stopped.
+
+**A service's bind address is its own.** `bind_host()` in each service's `app.py`
+is `SPLIT_HOST` / `INGEST_HOST`, else `127.0.0.1` — deliberately **not** `HOST`.
+`HOST` is the control plane's public address, and the control plane dials the
+services at `SPLIT_SERVICE_URL` / `INGEST_SERVICE_URL` (the loopback). Making the
+services follow `HOST` put them on the LAN address while the control plane kept
+calling `127.0.0.1`: the processes were running and every probe said
+"unreachable", so `/api/services` reported `stopped`, the job list said the
+services were disconnected, and the micro-apps rendered blank. A LAN deployment
+sets `SPLIT_HOST=0.0.0.0`/`INGEST_HOST=0.0.0.0` and opens 8101/8102 — the
+services have no authentication, so that exposure is a deliberate act.
 
 **Three frontends, one shell that embeds the other two.** `webui/base` is the
 control plane's SPA at `/`; `webui/split` and `webui/ingest` are served at `/` by
@@ -439,7 +454,10 @@ frontend split (`SPLIT_SERVICE_URL`, `INGEST_SERVICE_URL`, `SPLIT_PUBLIC_URL`,
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` are the addresses the micro-apps are
 told to call (`window.__API_BASE__`); empty derives them from `HOST` + 8101/8102,
-so only a deployment reached at another address needs to set them.
+so only a deployment reached at another address needs to set them. They are the
+*public* address; `SPLIT_HOST` / `INGEST_HOST` are the *bind* address (empty =
+`127.0.0.1`, and they do not follow `HOST`). A remote deployment needs both to
+agree with how the browser reaches the service, plus 8101/8102 open.
 `WEBUI_BASE_ORIGIN` is the origin(s) the base shell may be loaded from, for the
 three apps' CORS; empty derives the control plane's own origin.
 

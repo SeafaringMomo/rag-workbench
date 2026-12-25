@@ -130,6 +130,26 @@ def settings_staging_dir() -> str:
     return settings.staging_dir
 
 
+def test_the_service_binds_the_loopback_unless_told_otherwise(monkeypatch) -> None:
+    """`HOST` must not move this service off the address the control plane dials.
+
+    Regression: `bind_host()` used to be `SPLIT_HOST or HOST`, so a deployment
+    with `HOST=192.168.137.96` bound the service to the LAN address while the
+    control plane kept calling `SPLIT_SERVICE_URL=http://127.0.0.1:8101`. The
+    process was running and every probe said "unreachable" -- the job list and
+    the micro-app both went blank, and `/api/services` reported `stopped`.
+    """
+    monkeypatch.setenv("HOST", "192.168.137.96")
+    monkeypatch.delenv("SPLIT_HOST", raising=False)
+    assert split_app.bind_host() == "127.0.0.1"
+
+    monkeypatch.setenv("SPLIT_HOST", "")
+    assert split_app.bind_host() == "127.0.0.1", "an empty value means the default"
+
+    monkeypatch.setenv("SPLIT_HOST", "0.0.0.0")
+    assert split_app.bind_host() == "0.0.0.0", "an explicit LAN bind still works"
+
+
 def test_a_submitted_job_writes_only_under_the_root_it_was_submitted_with() -> None:
     """A pool thread must not resolve the real staging root after the patch ends.
 

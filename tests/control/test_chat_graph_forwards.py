@@ -350,3 +350,19 @@ def _last(services, path: str) -> tuple:
     calls = [call for call in services.ingest.calls if call[1] == path]
     assert calls, f"no call to {path}"
     return calls[-1]
+
+
+def test_a_graph_read_outlives_a_cold_engine_start() -> None:
+    """The graph ceiling must cover the first call after `rag-ingest` starts.
+
+    That call also constructs the engine (LightRAG init, an embedding-dimension
+    probe, Milvus/Neo4j connections), measured at ~30s here. With a 30s ceiling
+    it returned 504 before the engine existed, so the graph page's first load
+    never worked. This pins the budget above that cost and still bounded.
+    """
+    from rag_workbench.api.routes import graph as graph_routes
+
+    assert graph_routes._GRAPH_TIMEOUT >= 90, (
+        "a cold engine start took ~30s; the ceiling must leave room for it")
+    assert graph_routes._GRAPH_TIMEOUT < 30 * 60, (
+        "it must stay well below the ingest path's SERVICE_CALL_TIMEOUT")

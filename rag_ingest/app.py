@@ -75,12 +75,22 @@ def recover_orphans() -> list[str]:
     return jobs.recover_orphans()
 
 
+def bind_host() -> str:
+    """Where this service listens: `INGEST_HOST`, else the loopback.
+
+    Deliberately *not* `HOST`, for the same reason as `rag_split.app`: this
+    service's SPA is loaded by the base shell but calls this process directly,
+    while the control plane reaches it at `INGEST_SERVICE_URL` (the loopback).
+    Following `HOST` split those two addresses and made a running service
+    answer "unreachable". A LAN deployment sets `INGEST_HOST=0.0.0.0` and opens
+    the port itself.
+    """
+    return os.getenv("INGEST_HOST", "").strip() or "127.0.0.1"
+
+
 def main() -> None:
     import uvicorn
-    # `INGEST_HOST` lets an operator bind the ingest service apart from the
-    # control plane's `HOST`; unset, it follows the same address.
-    host = os.getenv("INGEST_HOST") or os.getenv("HOST", "127.0.0.1")
-    uvicorn.run("rag_ingest.app:app", host=host, port=8102, log_config=None)
+    uvicorn.run("rag_ingest.app:app", host=bind_host(), port=8102, log_config=None)
 
 
 if __name__ == "__main__":

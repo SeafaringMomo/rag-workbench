@@ -104,39 +104,45 @@ export default function ChatPage() {
         </div>
       </header>
 
-      <Card
-        title="对话"
-        actions={
-          <>
-            <select className="select" style={{ width: 120 }} value={engine}
+      <Card title="对话" hint="选择引擎与检索参数；清空只影响本次会话的对话记录。">
+        <div className="toolbar">
+          <label className="field">
+            <span className="field__label">引擎</span>
+            <select className="select" value={engine}
                     onChange={event => setEngine(event.target.value as Engine)}>
               <option value="lightrag">LightRAG 图谱</option>
               <option value="native">原生检索</option>
             </select>
-            {engine === 'lightrag' ? (
-              <select className="select" style={{ width: 190 }} value={mode}
+          </label>
+          {engine === 'lightrag' ? (
+            <label className="field">
+              <span className="field__label">检索模式</span>
+              <select className="select" value={mode}
                       onChange={event => setMode(event.target.value as typeof mode)}>
                 {MODES.map(option => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
-            ) : (
-              <label className="checkbox" title="关闭后不检索，直接由模型回答">
+            </label>
+          ) : (
+            <label className="field">
+              <span className="field__label">检索</span>
+              <span className="checkbox" title="关闭后不检索，直接由模型回答">
                 <input type="checkbox" checked={useRag}
                        onChange={event => setUseRag(event.target.checked)} />
                 <span className="checkbox__title">使用检索</span>
-              </label>
-            )}
-            <label className="field" style={{ width: 90 }}>
-              <span className="field__label">Top K</span>
-              <input className="input" type="number" min={1} max={30} value={topK}
-                     onChange={event => setTopK(Number(event.target.value))} />
+              </span>
             </label>
-            <button className="btn" disabled={turns.length === 0}
-                    onClick={() => setTurns([])}>清空</button>
-          </>
-        }
-      >
+          )}
+          <label className="field" style={{ width: 90, flex: '0 0 auto' }}>
+            <span className="field__label">Top K</span>
+            <input className="input" type="number" min={1} max={30} value={topK}
+                   onChange={event => setTopK(Number(event.target.value))} />
+          </label>
+          <span className="toolbar__spacer" />
+          <button className="btn" disabled={turns.length === 0}
+                  onClick={() => setTurns([])}>清空</button>
+        </div>
         {turns.length === 0 ? (
           <Empty>
             还没有提问。请先在 <Link to="/ingest">文档入库</Link> 页建立索引。

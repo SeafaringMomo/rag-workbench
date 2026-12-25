@@ -235,6 +235,16 @@ base shell's origin, which the two services allow through CORS. All three derive
 from `HOST` when empty; set them only when a service or the control plane is
 reached at another address.
 
+`SPLIT_HOST` / `INGEST_HOST` are the addresses the two services **bind**, empty
+meaning `127.0.0.1`; they do **not** follow `HOST`. The browser loads each
+service's page directly (the base embeds it as a micro-app, and the child calls
+its own service), so a remote browser must be able to reach 8101/8102: set these
+to `0.0.0.0` and open the ports. They have no authentication, so do that only on
+a trusted LAN. With just 1579 open, the remote pages say "service unreachable"
+and the micro-apps stay blank — the processes are running, but bound to the LAN
+address while the control plane still calls the loopback
+`SPLIT_SERVICE_URL` / `INGEST_SERVICE_URL`.
+
 **Storage** defaults to the rag-store gateway (`STORAGE_BACKEND=store`), so start
 it first:
 
@@ -393,7 +403,6 @@ webui/                   npm workspace: shared / base / split / ingest
   base/                  the control plane's SPA (5173), served at / by rag_workbench
   split/                 the split micro-app (5181), served at / by rag_split
   ingest/                the ingest micro-app (5182), served at / by rag_ingest
-scripts/                 operational notebooks (Milvus / MinIO)
 tests/
 LightRAG/                trimmed LightRAG (MIT; see LightRAG/VENDOR.md)
 ```

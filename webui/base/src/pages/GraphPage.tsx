@@ -127,28 +127,32 @@ export default function GraphPage() {
         hint={graph.data
           ? `${graph.data.nodes.length} 个实体 · ${graph.data.edges.length} 条关系`
           + (graph.data.truncated ? '（已截断）' : '')
-          : undefined}
-        actions={
-          <>
-            <label className="field" style={{ width: 190 }}>
-              <span className="field__label">深度</span>
-              <input className="input" type="number" min={1} max={5} value={depth}
-                     onChange={event => setDepth(Number(event.target.value))} />
-            </label>
-            <form className="row" onSubmit={event => {
-              event.preventDefault()
-              if (search.trim()) setLabel(search.trim())
-            }}>
-              <input className="input" style={{ width: 200 }} value={search}
-                     placeholder="实体名称" onChange={event => setSearch(event.target.value)} />
-              <button className="btn" type="submit"><Search size={14} /> 定位</button>
-            </form>
-            <button className="btn" onClick={() => setLabel('*')}>
-              <Share2 size={14} /> 全图
-            </button>
-          </>
-        }
+          : "从常用实体进入，或定位一个实体名；「全图」取整张图（受节点上限约束）。"}
       >
+        <div className="toolbar">
+          <label className="field" style={{ width: 90, flex: '0 0 auto' }}>
+            <span className="field__label">深度</span>
+            <input className="input" type="number" min={1} max={5} value={depth}
+                   onChange={event => setDepth(Number(event.target.value))} />
+          </label>
+          <form className="field" style={{ margin: 0 }}
+                onSubmit={event => {
+                  event.preventDefault()
+                  if (search.trim()) setLabel(search.trim())
+                }}>
+            <span className="field__label">实体名称</span>
+            <span className="row" style={{ gap: 8 }}>
+              <input className="input" style={{ minWidth: 200 }} value={search}
+                     placeholder="输入实体名后定位"
+                     onChange={event => setSearch(event.target.value)} />
+              <button className="btn" type="submit"><Search size={14} /> 定位</button>
+            </span>
+          </form>
+          <span className="toolbar__spacer" />
+          <button className="btn" onClick={() => setLabel('*')}>
+            <Share2 size={14} /> 全图
+          </button>
+        </div>
         <div className="row row--wrap" style={{ marginBottom: 10 }}>
           {(popular.data?.labels ?? []).slice(0, 18).map(name => (
             <button key={name}
