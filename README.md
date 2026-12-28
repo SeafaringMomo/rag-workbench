@@ -217,6 +217,68 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 不启用网关时，在 `.env` 设 `STORAGE_BACKEND=direct` 以直连 SDK；也可仅切换单个端口，
 例如 `PORT_BACKENDS=graphs:direct` 使图谱直连 Neo4j、其余端口仍经网关。
 
+**rag-store 的 CA 证书（`oauth` 模式必需）。** 网关默认用自带 CA 签发 TLS 证书，所以
+本仓库必须持有那张根证书才能校验它。证书**逐部署不同**，因此**不进仓库**：它放在
+`data/certs/`，而 `data/` 整体被 `.gitignore` 排除（另见 `.gitignore` 里的说明）。
+`.env` 通过相对路径引用它：
+
+```dotenv
+RAG_STORE_CA_CERT=data/certs/rag-store-ca.crt
+```
+
+**放置或替换证书的步骤：**
+
+1. 在网关所在机器导出根证书（默认写在网关自己的 `data/pki/ca.crt`）：
+
+   ```bash
+   # 网关机
+   rag-store-pki ca-out --copy-to /tmp/rag-store-ca.crt
+   #   或者直接取网关数据目录里的 data/pki/ca.crt
+   ```
+
+2. 复制到本仓库的 `data/certs/rag-store-ca.crt`（文件名可自定，`RAG_STORE_CA_CERT`
+   指到哪就用哪个）：
+
+   ```bash
+   mkdir -p data/certs
+   cp /tmp/rag-store-ca.crt data/certs/rag-store-ca.crt
+   ```
+
+3. 确认 `.env` 的 `RAG_STORE_CA_CERT` 指向该文件。**相对路径按项目根解析**（与启动
+   目录无关），因为配置层对每个路径设置都做这个解析。
+
+4. 重启中台与入库服务（`rag_split` 不连存储，无需重启），然后验证：
+
+   ```bash
+   .venv/bin/python -m pytest tests -q          # 不应出现证书相关失败
+   curl --cacert data/certs/rag-store-ca.crt https://<网关地址>:8765/healthz
+   ```
+
+   页面上的「存储设置 → 测试连接」或总览页的健康行也应恢复为正常。
+
+> **注意：`create-oauth/store_authorize.py` 不走项目的路径解析。** 它直接读 `.env`
+> 文本，所以相对路径会按**脚本自己的工作目录**解析，而不是项目根。用它重新授权时，
+> 显式传入绝对路径，避免找不到证书或把 token 写错位置：
+>
+> ```bash
+> cd ../create-oauth && python3 store_authorize.py \
+>   --ca  ../rag-workbench/data/certs/rag-store-ca.crt \
+>   --token-file ../rag-workbench/data/store-tokens.json
+> ```
+>
+> （`--ca` / `--token-file` 的默认值取自 `.env` 原文；`.env` 里写绝对路径同样可行。）
+
+**常见症状与原因：**
+
+| 症状 | 原因 |
+| --- | --- |
+| `FileNotFoundError: [Errno 2] No such file or directory`（探活显示 MinIO 不可用） | `RAG_STORE_CA_CERT` 指向的路径不存在。存储客户端在**构造**时就加载证书，所以看起来像 MinIO 故障 |
+| `CERTIFICATE_VERIFY_FAILED` | 证书不是这台网关的根证书（换过网关或网关重新生成了 CA），按上面步骤重新导出 |
+| `SSLError: WRONG_VERSION_NUMBER` | 该端口其实是明文 HTTP。这是 `MINIO_SECURE` 之类的协议配置问题，与 CA 无关 |
+
+**证书轮换后**已有的 access/refresh token 一般仍然有效；若网关同时重置了 OAuth 数据，
+需重新执行下面的授权步骤。
+
 **为什么分成三个进程。** 切分在存储全部下线时仍可用（转换以外的模块不访问任何存储），
 而 LightRAG 引擎只有一个所有者（`rag-ingest`），中台不再持有引擎，也不 import 任何平面。
 三个进程必须使用同一份 LightRAG 与 tiktoken，否则下载的切片与索引中的切片边界不一致。

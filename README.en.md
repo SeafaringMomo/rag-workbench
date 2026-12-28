@@ -255,6 +255,77 @@ cd ../rag-store && .venv/bin/python -m rag_store.gateway.main
 Set `STORAGE_BACKEND=direct` to skip the gateway and use the SDKs, or move a
 single port back, e.g. `PORT_BACKENDS=graphs:direct`.
 
+**rag-store's CA certificate (required in `oauth` mode).** The gateway issues
+its TLS certificate from a CA of its own, so this repository has to hold that
+root certificate to verify it. The certificate differs per deployment and is
+therefore **never committed**: it lives in `data/certs/`, and `data/` is ignored
+as a whole (see the comment in `.gitignore`). `.env` refers to it by a path
+relative to the project root:
+
+```dotenv
+RAG_STORE_CA_CERT=data/certs/rag-store-ca.crt
+```
+
+**To place or replace the certificate:**
+
+1. Export the root certificate on the gateway host (it is written to the
+   gateway's own `data/pki/ca.crt` by default):
+
+   ```bash
+   # on the gateway host
+   rag-store-pki ca-out --copy-to /tmp/rag-store-ca.crt
+   #   or copy the gateway's data/pki/ca.crt directly
+   ```
+
+2. Copy it into this repository as `data/certs/rag-store-ca.crt` (the name is
+   yours to choose — point `RAG_STORE_CA_CERT` at whatever you use):
+
+   ```bash
+   mkdir -p data/certs
+   cp /tmp/rag-store-ca.crt data/certs/rag-store-ca.crt
+   ```
+
+3. Make sure `.env`'s `RAG_STORE_CA_CERT` names that file. **Relative paths resolve
+   against the project root**, not the directory the process was started in —
+   the config layer does that for every filesystem setting.
+
+4. Restart the control plane and `rag-ingest` (`rag_split` touches no storage,
+   so it need not restart), then verify:
+
+   ```bash
+   .venv/bin/python -m pytest tests -q          # no certificate-related failures
+   curl --cacert data/certs/rag-store-ca.crt https://<gateway>:8765/healthz
+   ```
+
+   The settings page's 「测试连接」 and the overview's health rows should be
+   healthy again too.
+
+> **`create-oauth/store_authorize.py` does not use that resolution.** It reads
+> the `.env` text directly, so a relative path resolves against the *script's*
+> working directory, not the project root. Pass absolute paths when re-running
+> it, or you will get a missing certificate and a token written to the wrong
+> place:
+>
+> ```bash
+> cd ../create-oauth && python3 store_authorize.py \
+>   --ca  ../rag-workbench/data/certs/rag-store-ca.crt \
+>   --token-file ../rag-workbench/data/store-tokens.json
+> ```
+>
+> (`--ca` / `--token-file` default to the literal `.env` values; absolute paths
+> in `.env` work too.)
+
+**Symptoms and their causes:**
+
+| Symptom | Cause |
+| --- | --- |
+| `FileNotFoundError: [Errno 2] No such file or directory` (the probe reports MinIO unavailable) | The path `RAG_STORE_CA_CERT` names does not exist. The store client loads the certificate while *constructing*, so it looks like a MinIO fault |
+| `CERTIFICATE_VERIFY_FAILED` | The certificate is not this gateway's root (another gateway, or the gateway regenerated its CA). Export it again with the steps above |
+| `SSLError: WRONG_VERSION_NUMBER` | That port is plain HTTP. That is a protocol setting such as `MINIO_SECURE`, not a CA problem |
+
+Existing access/refresh tokens usually survive a certificate rotation; if the
+gateway's OAuth data was reset too, re-run the authorization step below.
+
 **Why three processes.** Splitting stays available with every store down
 (everything outside conversions touches none), and the LightRAG engine has
 exactly one owner (`rag-ingest`); the control plane holds no engine and imports

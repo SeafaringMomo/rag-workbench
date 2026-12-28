@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -68,18 +68,23 @@ class ModelConfig:
 
 @dataclass(frozen=True)
 class Settings:
+    # Credentials are `repr=False`: this object is a plain dataclass, and its
+    # generated `__repr__` prints every field. Anything that logs or reports a
+    # `Settings` -- a pytest assertion diff is enough -- would otherwise write
+    # the model API key, the Milvus token, the MinIO secret and the gateway dev
+    # token into the terminal and the test log. Reading a field is unchanged.
     base_url: str = os.getenv("AI_BASE_URL", "")
-    api_key: str = os.getenv("AI_API_KEY", "")
+    api_key: str = field(default=os.getenv("AI_API_KEY", ""), repr=False)
     chat_model: str = os.getenv("CHAT_MODEL", "")
     embedding_model: str = os.getenv("EMBEDDING_MODEL", "")
     embedding_dimension: int = int(os.getenv("EMBEDDING_DIMENSION", "0"))
     milvus_uri: str = os.getenv("MILVUS_URI", "")
-    milvus_token: str = os.getenv("MILVUS_TOKEN", "")
+    milvus_token: str = field(default=os.getenv("MILVUS_TOKEN", ""), repr=False)
     milvus_database: str = os.getenv("MILVUS_DATABASE", "")
     collection: str = os.getenv("MILVUS_COLLECTION", "tmp_documents")
     minio_endpoint: str = os.getenv("MINIO_ENDPOINT", "")
     minio_access_key: str = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
-    minio_secret_key: str = os.getenv("MINIO_SECRET_KEY", "minioadmin")
+    minio_secret_key: str = field(default=os.getenv("MINIO_SECRET_KEY", "minioadmin"), repr=False)
     minio_bucket: str = os.getenv("MINIO_BUCKET", "test-documents")
     # LightRAG keeps its originals and conversion artifacts in a bucket of its
     # own so a document indexed one way is not mixed into the other engine's
@@ -135,7 +140,7 @@ class Settings:
     gateway_host: str = os.getenv("RAG_STORE_GATEWAY_HOST", "127.0.0.1")
     gateway_port: int = int(os.getenv("RAG_STORE_GATEWAY_PORT", "8765"))
     gateway_auth_mode: str = os.getenv("RAG_STORE_AUTH_MODE", "dev")
-    gateway_dev_token: str = os.getenv("RAG_STORE_DEV_TOKEN", "dev-token")
+    gateway_dev_token: str = field(default=os.getenv("RAG_STORE_DEV_TOKEN", "dev-token"), repr=False)
     # The object endpoint's inline ceiling, mirrored for `put_bytes`'s choice
     # between an inline upload and a presigned one.
     gateway_max_inline_kb: int = int(os.getenv("RAG_STORE_MAX_INLINE_KB", "1024"))
@@ -143,8 +148,15 @@ class Settings:
     # and the CA its self-signed TLS uses. The CA is passed to `httpx.verify`
     # rather than exported as SSL_CERT_FILE, which would also change how the
     # workbench reaches the model provider.
+    #
+    # The CA path goes through `_path` like every other filesystem setting: it
+    # lives under `data/certs/` (ignored, so a per-deployment certificate is
+    # never committed), and `.env` writes it relative to the project root. A
+    # bare `os.getenv` here resolved against the *process* directory instead, so
+    # a service started from elsewhere failed to load the certificate at
+    # construction and reported it as a storage outage.
     rag_store_client_id: str = os.getenv("RAG_STORE_CLIENT_ID", "workbench")
-    rag_store_ca_cert: str = os.getenv("RAG_STORE_CA_CERT", "")
+    rag_store_ca_cert: str = _path("RAG_STORE_CA_CERT", "")
     rag_store_token_file: str = _path("RAG_STORE_TOKEN_FILE",
                                       str(DATA_DIR / "store-tokens.json"))
 

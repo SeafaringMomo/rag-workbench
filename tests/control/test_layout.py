@@ -31,6 +31,41 @@ def test_default_runtime_paths_live_under_project_root() -> None:
     assert settings.database_path == str(paths.DATA_DIR / "usage.sqlite3")
 
 
+def test_the_gateway_ca_path_resolves_against_the_project_root(monkeypatch) -> None:
+    """The CA lives under `data/certs/`, a path `.env` writes relative.
+
+    Regression: `rag_store_ca_cert` was a bare `os.getenv`, so a relative value
+    resolved against whatever directory the process started in. A service
+    launched from elsewhere then failed to *construct* the store client with
+    `FileNotFoundError`, which the ingest page reported as "MinIO unavailable" —
+    a storage outage for a certificate-path typo.
+
+    The assertion is a static scan of the field's default, not a rebuilt
+    `Settings`: every field default is evaluated once at class definition, so a
+    `monkeypatch.setenv` cannot reach it (and a test that rebuilt the class would
+    be testing `_path`, which already passed before the fix).
+    """
+    import inspect
+    import re
+
+    from rag_core import config as config_module
+
+    source = inspect.getsource(config_module)
+    field = re.search(r"^\s+rag_store_ca_cert:.*$", source, re.MULTILINE)
+    assert field, "the CA setting disappeared"
+    assert "_path(" in field.group(0), (
+        "the CA path must go through `_path` like every other filesystem "
+        "setting, or a relative value resolves against the process cwd: "
+        f"{field.group(0)}")
+
+    # And the helper does what the field now relies on.
+    monkeypatch.setenv("RAG_STORE_CA_CERT", "data/certs/rag-store-ca.crt")
+    resolved = config_module._path("RAG_STORE_CA_CERT", "")
+    assert resolved == str(paths.PROJECT_ROOT / "data" / "certs" / "rag-store-ca.crt")
+    monkeypatch.setenv("RAG_STORE_CA_CERT", "/etc/ssl/elsewhere/ca.crt")
+    assert config_module._path("RAG_STORE_CA_CERT", "") == "/etc/ssl/elsewhere/ca.crt"
+
+
 # ---------------------------------------------------------------- plane boundary
 import ast
 import pathlib
