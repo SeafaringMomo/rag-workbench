@@ -240,3 +240,84 @@ def test_pairs_round_trip_through_their_file(staged, monkeypatch) -> None:
     run = qa.generate_for_document(doc_id, pairs_per_chunk=3)
 
     assert qa.load_pairs(doc_id) == run.pairs
+
+
+def test_a_run_with_no_pairs_writes_no_empty_jsonl(staged, monkeypatch) -> None:
+    """An empty `qa.jsonl` downloads as a zip "with files but no content".
+
+    Regression: `_write` always wrote the file, so a document whose every answer
+    was a refusal — or whose every call failed — produced a 0-byte `qa.jsonl`,
+    and `build_zip` packaged it. The download then looked broken rather than
+    empty, which is exactly how it was reported.
+    """
+    doc_id, _ = staged
+    # Every answer is a refusal, so `parse_pairs` keeps nothing.
+    fake_model(monkeypatch, {
+        0: pairs_json(("这件事影响有多大？", "无法回答，资料不足。")),
+        1: pairs_json(), 2: pairs_json(),
+    })
+
+    run = qa.generate_for_document(doc_id, pairs_per_chunk=3)
+
+    assert run.pairs == []
+    qa_path = staging.document_dir(doc_id) / "qa" / "qa.jsonl"
+    assert not qa_path.exists(), "an empty jsonl must not be written at all"
+
+
+def test_the_empty_zip_explains_itself(staged, monkeypatch) -> None:
+    """A reviewer needs to know why the download has no pairs."""
+    import io
+    import zipfile
+    import json as _json
+
+    doc_id, _ = staged
+    fake_model(monkeypatch, {0: pairs_json(), 1: pairs_json(), 2: pairs_json()})
+    qa.generate_for_document(doc_id, pairs_per_chunk=3)
+
+    with zipfile.ZipFile(io.BytesIO(qa.build_zip(doc_id))) as archive:
+        names = set(archive.namelist())
+        note = archive.read("README.txt").decode()
+        manifest = _json.loads(archive.read("manifest.json").decode())
+
+    assert "qa.jsonl" not in names and "qa.csv" not in names
+    assert {"README.txt", "manifest.json"} == names
+    assert "没有生成任何问答对" in note
+    assert manifest["pairs"] == 0 and manifest["status"] == "empty"
+
+
+def test_failed_calls_are_named_in_the_empty_zip(staged, monkeypatch) -> None:
+    """A gateway failure must be distinguishable from "the model answered nothing"."""
+    import io
+    import zipfile
+
+    doc_id, _ = staged
+
+    def boom(*_a, **_k):
+        raise RuntimeError("gateway timed out")
+
+    import rag_core.model_registry as registry_module
+    monkeypatch.setattr(registry_module.registry, "chat", boom)
+
+    qa.generate_for_document(doc_id, pairs_per_chunk=3)
+
+    with zipfile.ZipFile(io.BytesIO(qa.build_zip(doc_id))) as archive:
+        note = archive.read("README.txt").decode()
+    assert "失败" in note and "重试" in note
+
+
+def test_a_stale_pair_file_is_removed_by_a_run_that_produces_nothing(
+        staged, monkeypatch) -> None:
+    """Pairs from an earlier run must not survive one that produced none.
+
+    Otherwise the download shows questions the model no longer stands behind,
+    and the manifest's `pairs: 0` contradicts the file beside it.
+    """
+    doc_id, _ = staged
+    fake_model(monkeypatch, {0: pairs_json(("旧问题是什么？", "这是一段足够长的旧答案内容。")),
+                             1: pairs_json(), 2: pairs_json()})
+    assert qa.generate_for_document(doc_id, pairs_per_chunk=3).pairs
+
+    fake_model(monkeypatch, {0: pairs_json(), 1: pairs_json(), 2: pairs_json()})
+    assert qa.generate_for_document(doc_id, pairs_per_chunk=3).pairs == []
+
+    assert qa.load_pairs(doc_id) == []

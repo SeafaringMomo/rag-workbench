@@ -218,18 +218,50 @@ def load_pairs(doc_id: str) -> list[dict]:
 
 
 def build_zip(doc_id: str) -> bytes:
-    """JSONL for programs, CSV for review, a manifest for provenance."""
+    """JSONL for programs, CSV for review, a manifest for provenance.
+
+    When there are no pairs the archive carries `manifest.json` and a `README.txt`
+    saying why, instead of a pair of files with nothing in them. A reviewer who
+    unzips an empty download needs to learn that the model produced no usable
+    answers (or that every call failed), not to wonder whether the download broke.
+    """
     pairs = load_pairs(doc_id)
     directory = staging.document_dir(doc_id) / "qa"
     manifest_path = directory / "manifest.json"
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("qa.jsonl", "".join(
-            json.dumps(pair, ensure_ascii=False) + "\n" for pair in pairs))
-        archive.writestr("qa.csv", _csv(pairs))
+        if pairs:
+            archive.writestr("qa.jsonl", "".join(
+                json.dumps(pair, ensure_ascii=False) + "\n" for pair in pairs))
+            archive.writestr("qa.csv", _csv(pairs))
         if manifest_path.is_file():
             archive.writestr("manifest.json", manifest_path.read_bytes())
+        if not pairs:
+            archive.writestr("README.txt", _empty_note(manifest_path))
     return buffer.getvalue()
+
+
+def _empty_note(manifest_path) -> str:
+    """Why this archive has no pairs, in the words a reader of the zip needs."""
+    reason = "这个文档没有生成任何问答对。"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    failed = manifest.get("failed_chunks") or []
+    if failed:
+        reason += (f"\n{len(failed)} 个切片的模型调用失败（切块编号："
+                   f"{', '.join(str(i) for i in failed[:20])}"
+                   f"{' …' if len(failed) > 20 else ''}）。"
+                   "\n通常是模型网关超时或不可用；重试该文档的问答对生成即可。")
+    elif manifest.get("calls"):
+        reason += ("\n模型调用成功了，但每个回答都没通过校验（过短，或是一句"
+                   "「无法回答 / 资料不足」之类的拒答）。\n换一个能覆盖正文的切分"
+                   "方式，或换一个更强的问答模型。")
+    else:
+        reason += ("\n没有发起任何模型调用：文档可能没有切出可用切片。"
+                   "\n检查切分结果后再生成一次。")
+    return reason + "\n\n详情见 manifest.json。\n"
 
 
 # ------------------------------------------------------------------ helpers
@@ -292,15 +324,36 @@ def _first_object(payload: str):
 
 
 def _write(doc_id: str, run: QARun, model: str, target: int) -> None:
+    """Write `qa/qa.jsonl` and its manifest.
+
+    A run that produced **no pairs** writes no `qa.jsonl` at all, and removes one
+    a previous run left behind. An empty file is worse than a missing one:
+    `build_zip` happily packages a 0-byte `qa.jsonl`, so a document whose every
+    model answer was a refusal (or whose every call failed) downloads as a zip
+    that "has files but no content" — which is exactly how it was reported.
+    `load_pairs` already treats a missing file as "no pairs", so callers are
+    unaffected.
+    """
     directory = staging.ensure_document_dir(doc_id) / "qa"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "qa.jsonl").write_text(
-        "".join(json.dumps(pair, ensure_ascii=False) + "\n" for pair in run.pairs),
-        encoding="utf-8")
+    pairs_path = directory / "qa.jsonl"
+    if run.pairs:
+        pairs_path.write_text(
+            "".join(json.dumps(pair, ensure_ascii=False) + "\n" for pair in run.pairs),
+            encoding="utf-8")
+    elif pairs_path.exists():
+        # A stale set from an earlier run must not survive a run that produced
+        # nothing, or the download would show pairs the model no longer stands by.
+        pairs_path.unlink()
     (directory / "manifest.json").write_text(json.dumps({
         "doc_id": doc_id, "model": model, "pairs_per_chunk": target,
         "pairs": len(run.pairs), "calls": run.calls,
         "failed_chunks": run.failed_chunks,
+        # Why there are no pairs, in one line: the manifest is what a download
+        # carries back, so "0 pairs" must not be the only thing it says.
+        "status": ("ok" if run.pairs else
+                   "failed" if run.failed_chunks and len(run.failed_chunks)
+                   else "empty"),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 

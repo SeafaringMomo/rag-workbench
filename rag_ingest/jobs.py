@@ -47,23 +47,31 @@ def shutdown() -> None:
 
 
 def run_ingest_job(*, job_id: str, doc_ids: list[str], targets, plan,
+                   engine: str | None = None,
                    snapshot: RunSettings | None = None) -> None:
-    """One document at a time, failures isolated so the batch continues."""
+    """One document at a time, failures isolated so the batch continues.
+
+    `engine` is the index family this job was submitted with; it decides which
+    strategy writes the document (`char-chunk` for `native`, `lightrag-graph`
+    otherwise). It is passed down rather than read again here so a settings save
+    mid-job cannot change where a running batch writes, the same reason the
+    snapshot exists.
+    """
     def job() -> None:
         with usage_scope.scoped(usage_scope.DOMAIN_INGEST, job_id):
             for doc_id in doc_ids:
-                _ingest_one(job_id, doc_id, targets, plan, snapshot)
+                _ingest_one(job_id, doc_id, targets, plan, snapshot, engine)
             _finish(job_id)
 
     pool().submit(job)
 
 
 def _ingest_one(job_id: str, doc_id: str, targets, plan,
-                snapshot: RunSettings | None) -> None:
+                snapshot: RunSettings | None, engine: str | None = None) -> None:
     try:
         ingest.ingest_document(
             job_id=job_id, doc_id=doc_id, targets=targets, plan=plan,
-            snapshot=snapshot)
+            engine=engine, snapshot=snapshot)
     except Exception:
         logger.exception("Ingest item failed job_id=%s doc_id=%s", job_id, doc_id)
 

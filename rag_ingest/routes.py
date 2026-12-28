@@ -193,6 +193,7 @@ async def create_ingest_job(req: IngestJob, background_tasks: BackgroundTasks = 
     update_job(job_id, status="running", message="已加入入库队列")
     background_tasks.add_task(ingest_jobs.run_ingest_job, job_id=job_id,
                               doc_ids=req.doc_ids, targets=targets, plan=plan,
+                              engine=settings_module.ingest_engine(),
                               snapshot=RunSettings.snapshot())
     return {"job_id": job_id, "status": "queued", "profile": plan.profile,
             "retrievable": plan.retrievable, "warnings": plan.warnings}

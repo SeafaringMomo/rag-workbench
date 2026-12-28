@@ -622,3 +622,58 @@ def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> 
     # column list (values) and the SET list must both carry the engine.
     assert "engine" in writes["sql"]
     assert "lightrag" in writes["params"], writes["params"]
+
+
+def test_the_selected_engine_picks_the_strategy() -> None:
+    """`native` writes the workbench collection; `lightrag` writes the graph.
+
+    Regression: `strategy_for` returned `lightrag-graph` for every profile, so
+    `char-chunk` — the only writer of `MILVUS_COLLECTION` — was never selected.
+    The chat page's native branch then read an empty collection and answered
+    「知识库中还没有可用的相关内容」 however many documents had been ingested.
+    """
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "native") == "char-chunk"
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "lightrag") == "lightrag-graph"
+    # Spelling and case must not matter; the setting is user-editable.
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "  NATIVE ") == "char-chunk"
+    # An archive writes no index whichever engine is selected.
+    assert ingest.strategy_for(ingest.PROFILE_ARCHIVE, "native") == "none"
+    # `None` keeps the LightRAG default, so an older caller is unchanged.
+    assert ingest.strategy_for(ingest.PROFILE_FULL) == "lightrag-graph"
+
+
+def test_ingest_document_passes_the_engine_to_the_strategy(monkeypatch, tmp_path) -> None:
+    """The engine must reach the dispatcher, not stop at the job row.
+
+    It is threaded route → job runner → `ingest_document`; a break anywhere in
+    that chain silently sends a `native` job to the LightRAG graph.
+    """
+    from rag_ingest import strategies
+
+    seen: dict = {}
+
+    class Probe:
+        name = "probe"
+        engine = "native"
+
+        def index(self, request, progress=None):
+            seen["engine"] = self.engine
+            from rag_ingest.strategies.base import IndexResult
+            return IndexResult(doc_id=request.doc_id, indexed=True, chunks=1,
+                               profile=request.profile)
+
+    strategies.register(Probe())
+    monkeypatch.setattr(ingest, "strategy_for",
+                        lambda profile, engine=None: (seen.update(engine=engine),
+                                                      "probe")[1])
+
+    plan = ingest.plan(minio=True, milvus=True, neo4j=False)
+    try:
+        ingest.ingest_document(job_id="j1", doc_id="d-missing", targets=plan.targets,
+                               plan=plan, engine="native")
+    except Exception:
+        # The staging read fails for a doc that was never split; what matters is
+        # that the engine reached `strategy_for` before that.
+        pass
+
+    assert seen.get("engine") == "native"
