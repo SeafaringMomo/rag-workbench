@@ -300,20 +300,10 @@ RAG_STORE_CA_CERT=data/certs/rag-store-ca.crt
    The settings page's 「测试连接」 and the overview's health rows should be
    healthy again too.
 
-> **`create-oauth/store_authorize.py` does not use that resolution.** It reads
-> the `.env` text directly, so a relative path resolves against the *script's*
-> working directory, not the project root. Pass absolute paths when re-running
-> it, or you will get a missing certificate and a token written to the wrong
-> place:
->
-> ```bash
-> cd ../create-oauth && python3 store_authorize.py \
->   --ca  ../rag-workbench/data/certs/rag-store-ca.crt \
->   --token-file ../rag-workbench/data/store-tokens.json
-> ```
->
-> (`--ca` / `--token-file` default to the literal `.env` values; absolute paths
-> in `.env` work too.)
+> **The authorization command uses the same path resolution.** `rag-store-authorize`
+> takes the gateway URL, CA and token path from `rag_core.config.settings`, so a
+> relative `.env` value (`data/certs/...`) resolves against the project root and
+> works from any directory. No need to pass absolute paths by hand.
 
 **Symptoms and their causes:**
 
@@ -346,17 +336,26 @@ yet; the live record is in the rag-store repository's
 RAG-WORKBENCH-API-FEEDBACK.md.
 
 **With rag-store in oauth mode**, authorize once (device code, approved in a
-browser — no callback server needed). The script is not part of this repository:
-authorizing a gateway is the store's own concern, so it lives in the sibling
-`create-oauth/` directory:
+browser — no callback server needed). This repository owns that command:
+`rag-store-authorize` lives in `rag_storage/adapters/store/authorize.py`, one
+module away from the `token_store.py` that reads the file it writes.
 
 ```bash
-cd ../create-oauth && python3 store_authorize.py
+.venv/bin/rag-store-authorize      # or: python -m rag_storage.adapters.store.authorize
 ```
 
-It reads this repository's `.env` for the gateway URL and CA. Tokens land in
-`RAG_STORE_TOKEN_FILE` (default `data/store-tokens.json`, mode
-0600) and refresh automatically.
+It prints a `user_code` and a verification URL; approving it writes the token to
+`RAG_STORE_TOKEN_FILE` (default `data/store-tokens.json`, mode 0600). `TokenStore`
+refreshes it from then on, so this is not a recurring step. The gateway URL, CA
+and client id come from `.env` and can be overridden per run:
+
+```bash
+.venv/bin/rag-store-authorize --scope rag:read --scope rag:write
+```
+
+Re-run it only when the gateway's OAuth data was reset, the client was
+re-registered, or the token file was deleted — which shows up as a `401` from
+store calls, or `invalid_grant: refresh token does not exist` in the log.
 
 **Frontend** (npm workspace: the `shared` library plus three apps)
 

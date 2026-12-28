@@ -1798,18 +1798,20 @@ name = "rag-storage"
 version = "0.1.0"
 source = { editable = "rag_storage" }
 dependencies = [
-    { name = "mcp" },
+    { name = "httpx" },
     { name = "minio" },
     { name = "neo4j" },
+    { name = "numpy" },
     { name = "pymilvus" },
     { name = "rag-core" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "mcp" },
+    { name = "httpx" },
     { name = "minio" },
     { name = "neo4j" },
+    { name = "numpy" },
     { name = "pymilvus" },
     { name = "rag-core", editable = "rag_core" },
 ]

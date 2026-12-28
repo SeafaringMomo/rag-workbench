@@ -56,6 +56,11 @@ packages = ["rag_workbench"]
 rag-workbench = "rag_workbench.api.app:main"
 rag-split = "rag_split.app:main"
 rag-ingest = "rag_ingest.app:main"
+# One-off OAuth authorization against the gateway. It lives under
+# `rag_storage.adapters.store` beside `token_store.py`, whose file format it
+# writes; run it once per deployment (or after the gateway is reset), not as a
+# service.
+rag-store-authorize = "rag_storage.adapters.store.authorize:main"
 
 [tool.uv.workspace]
 members = ["rag_core", "rag_storage", "rag_split", "rag_ingest"]

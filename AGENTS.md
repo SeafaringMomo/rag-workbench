@@ -42,7 +42,8 @@ rag_core/              contracts and the storage-free shared layer (imports no s
   vendor/tiktoken/     the two tiktoken encodings (offline; see its README)
 rag_storage/           the storage port layer
   ports/               the four interfaces, their data classes and the shared validation
-  adapters/store/      rag-store `/v1` adapters (client, token store, objects, vectors, graphs)
+  adapters/store/      rag-store `/v1` adapters (client, token store, authorize,
+                       objects, vectors, graphs)
   adapters/direct/     Milvus / MinIO / Neo4j SDKs, plus the local JSON KV
   runtime/             the one place that decides which adapter backs each port
   audit/storage_ops.py the per-operation record both backends write
@@ -90,8 +91,9 @@ tests/
 LightRAG/              vendored trimmed LightRAG (MIT), imported from sys.path at runtime
 ```
 
-The root `pyproject.toml` declares the `rag-workbench` package and the three
-console scripts (`rag-workbench`, `rag-split`, `rag-ingest`); the workspace
+The root `pyproject.toml` declares the `rag-workbench` package and the four
+console scripts (`rag-workbench`, `rag-split`, `rag-ingest`,
+`rag-store-authorize`); the workspace
 members are `rag_core`, `rag_storage`, `rag_split`, `rag_ingest`. The control
 plane depends on `rag-core` and `rag-storage` only — never on the two planes,
 which it reaches over HTTP. `tests/control/test_layout.py` asserts the arrow
@@ -121,6 +123,7 @@ The virtualenv is `.venv` in the project root. It has **no pip**; install with
 .venv/bin/python -m uvicorn rag_workbench.api.app:app --reload   # same app, dev server
 .venv/bin/python -m rag_split                 # rag-split, :8101  (`rag-split` after install)
 .venv/bin/python -m rag_ingest                # rag-ingest, :8102 (`rag-ingest` after install)
+.venv/bin/rag-store-authorize                 # one-off oauth against the gateway (device grant)
 ```
 
 **Sync with `uv sync --all-packages --all-extras --inexact`, never bare

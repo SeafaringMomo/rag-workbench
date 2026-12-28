@@ -256,17 +256,9 @@ RAG_STORE_CA_CERT=data/certs/rag-store-ca.crt
 
    页面上的「存储设置 → 测试连接」或总览页的健康行也应恢复为正常。
 
-> **注意：`create-oauth/store_authorize.py` 不走项目的路径解析。** 它直接读 `.env`
-> 文本，所以相对路径会按**脚本自己的工作目录**解析，而不是项目根。用它重新授权时，
-> 显式传入绝对路径，避免找不到证书或把 token 写错位置：
->
-> ```bash
-> cd ../create-oauth && python3 store_authorize.py \
->   --ca  ../rag-workbench/data/certs/rag-store-ca.crt \
->   --token-file ../rag-workbench/data/store-tokens.json
-> ```
->
-> （`--ca` / `--token-file` 的默认值取自 `.env` 原文；`.env` 里写绝对路径同样可行。）
+> **授权脚本用的是同一套路径解析。** `rag-store-authorize` 在 `rag_core.config.settings`
+> 之上取网关地址、CA 与 token 路径，所以 `.env` 里写相对路径（`data/certs/...`）
+> 它会按项目根正确解析，从任何目录运行都一样。无需再手工传绝对路径。
 
 **常见症状与原因：**
 
@@ -294,14 +286,23 @@ RAG_STORE_CA_CERT=data/certs/rag-store-ca.crt
 RAG-WORKBENCH-API-FEEDBACK.md。
 
 **rag-store 使用 oauth 模式时**，需先完成一次授权（设备码流程，在浏览器中批准，无需运行
-回调服务）。该脚本不属于本仓库：授权是对网关自身的操作，放在同级的 `create-oauth/` 目录：
+回调服务）。授权由本仓库的 `rag-store-authorize` 完成 —— 它写在
+`rag_storage/adapters/store/authorize.py`，紧挨着读取该 token 文件的 `token_store.py`：
 
 ```bash
-cd ../create-oauth && python3 store_authorize.py
+.venv/bin/rag-store-authorize            # 装好之后；也可 python -m rag_storage.adapters.store.authorize
 ```
 
-脚本会读本仓库的 `.env` 取得网关地址与 CA。凭据写入 `RAG_STORE_TOKEN_FILE`
-（默认 `data/store-tokens.json`，权限 0600），此后自动刷新。
+它会打印一个 `user_code` 与批准地址，在浏览器中批准后把凭据写入 `RAG_STORE_TOKEN_FILE`
+（默认 `data/store-tokens.json`，权限 0600），此后 `TokenStore` 自动刷新，不必重复执行。
+网关地址、CA、client id 全部取自 `.env`，只是需要时可用同名参数覆盖：
+
+```bash
+.venv/bin/rag-store-authorize --scope rag:read --scope rag:write
+```
+
+只有这些情况下才需要重跑：网关重置了 OAuth 数据、客户端重新登记过、或 token 文件被删除
+（表现为 store 调用返回 `401`，日志里是 `invalid_grant: refresh token does not exist`）。
 
 **前端**（npm workspace：`shared` 共享库 + 三个应用）：
 
