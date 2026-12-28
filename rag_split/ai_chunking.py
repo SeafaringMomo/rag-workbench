@@ -232,7 +232,7 @@ def _collect_boundaries(body: str, windows: list[dict], document: dict,
 
     filename = (document.get("source") or {}).get("filename") \
         or document.get("filename") or "document"
-    metrics = {"calls": 0, "dropped": 0, "failed": 0}
+    metrics = {"calls": 0, "dropped": 0, "failed": 0, "last_error": ""}
     offsets: list[int] = []
     dropped: list[int] = []
 
@@ -258,6 +258,7 @@ def _collect_boundaries(body: str, windows: list[dict], document: dict,
                 offsets.extend(ask(window))
             except Exception as exc:
                 metrics["failed"] += 1
+                metrics["last_error"] = str(exc)[:200]
                 logger.warning("Semantic window failed index=%s error=%s",
                                window["index"], exc)
     else:
@@ -272,13 +273,24 @@ def _collect_boundaries(body: str, windows: list[dict], document: dict,
                     offsets.extend(future.result())
                 except Exception as exc:
                     metrics["failed"] += 1
+                    metrics["last_error"] = str(exc)[:200]
                     logger.warning("Semantic window failed index=%s error=%s",
                                    window["index"], exc)
 
     if metrics["failed"] and metrics["failed"] == len(windows):
         # Every call failed: the useful behaviour is the fixed fallback, not a
-        # one-slice document.
-        raise SemanticChunkError("every semantic window failed")
+        # one-slice document. The message names the likely cause and the knob
+        # that would have absorbed it -- "every semantic window failed" alone
+        # leaves an operator with no next step when the real problem is a model
+        # gateway timeout (each window is one chat call, so a gateway that is
+        # down fails all of them at once).
+        last = metrics.get("last_error") or "unknown error"
+        raise SemanticChunkError(
+            f"every semantic window failed ({metrics['failed']} of {len(windows)}; "
+            f"last error: {last}). The AI splitter asks the model once per "
+            "window; check the model gateway, or enable "
+            "「失败时回退为迅速切分」/ AI_CHUNK_FALLBACK_FIXED so a failed window "
+            "falls back to fixed splitting instead of failing the job.")
 
     metrics["dropped"] = sum(dropped)
     return offsets, metrics

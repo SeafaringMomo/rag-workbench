@@ -77,7 +77,56 @@ class GraphPort(Protocol):
     def subgraph(self, entity_id: str, depth: int = 1,
                  limit: int = 200) -> dict:
         """A bounded neighbourhood: `{"nodes": [...], "edges": [...],
-        "truncated": bool}`."""
+        "truncated": bool}`.
+
+        The shape the graph canvas renders: `nodes` are `{id, label, type,
+        properties}` and `edges` are `{id, source, target, description,
+        keywords, weight}`. Both backends answer the same shape so the service
+        layer never sees which storage served it.
+        """
+        ...
+
+    def whole_graph(self, limit: int = 400) -> dict:
+        """Every entity and relation up to `limit`, in the same shape as
+        `subgraph`.
+
+        This is the graph page's「全图」. The store has no unbounded entry point
+        by design (`docs/RAG-STORE-FEEDBACK.md` S4: a boundless subgraph grows
+        without limit), so this pages the node and edge listings and assembles
+        the same `{nodes, edges, truncated}` shape. The namespace is whatever
+        the adapter was built for (`with_workspace()` picks another).
+        """
+        ...
+
+    def with_workspace(self, workspace: str) -> "GraphPort":
+        """A copy bound to another namespace, sharing connections.
+
+        A copy rather than a rebind: the runtime holds one adapter and two
+        concurrent requests may name different workspaces (the graph page's
+        selector), so mutating the shared one would let a request read the
+        other's namespace. Both adapters answer the same calls, so the caller
+        gets the same shape.
+        """
+        ...
+
+    def workspaces(self) -> dict:
+        """`{workspaces: [...], counts: {...}}`, for the graph page's selector.
+
+        A picker needs the namespaces that actually exist: with
+        `?workspace=<unknown>` the gateway answers `200` and an empty graph
+        (`docs/RAG-STORE-FEEDBACK.md` S6), so a free-text namespace field turns
+        a typo into "the graph is empty". Both backends answer this shape so the
+        service never branches on which storage it is talking to.
+        """
+        ...
+
+    def popular(self, limit: int = 60) -> list[str]:
+        """Entity names ordered by degree, most connected first.
+
+        The graph page's opening view. A backend that can order by degree asks
+        the store to; one that cannot counts edges itself, so the two agree on
+        what the list means even when their costs differ.
+        """
         ...
 
     def search(self, query: str, limit: int = 30) -> list[str]:

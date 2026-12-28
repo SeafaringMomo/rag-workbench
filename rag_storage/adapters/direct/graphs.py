@@ -42,11 +42,17 @@ class DirectGraphAdapter:
         """The workspace as a node label; LightRAG's default is `base`."""
         return self._workspace or "base"
 
-    def _quoted_label(self) -> str:
+    def _quoted_label(self, workspace: str = "") -> str:
         # Backticks are escaped by doubling, the way Cypher does; a workspace
         # name is configuration, not user input, but a label injects by design
         # and this keeps it from injecting anything else.
-        return "`" + self.label.replace("`", "``") + "`"
+        name = (workspace or self.label).replace("`", "``")
+        return "`" + name + "`"
+
+    def with_workspace(self, workspace: str) -> "DirectGraphAdapter":
+        """A copy bound to another namespace, sharing the driver factory."""
+        return DirectGraphAdapter(self._driver_factory, database=self._database,
+                                  workspace=workspace)
 
     def _run(self, work):
         """Drive one async Neo4j call from this synchronous port."""
@@ -185,6 +191,90 @@ class DirectGraphAdapter:
                         "truncated": False}
 
         return self._run(work)
+
+    def whole_graph(self, limit: int = 400) -> dict:
+        """Every entity and relation up to `limit`, in the canvas shape.
+
+        The label is the adapter's own workspace; `with_workspace()` picks
+        another for the graph page's selector.
+        """
+        label = self._quoted_label()
+        wanted = max(1, int(limit))
+
+        async def work() -> dict:
+            driver = self._driver_factory()
+            async with driver.session(database=self._database) as session:
+                node_result = await session.run(
+                    f"MATCH (n:{label}) RETURN n LIMIT $limit", limit=wanted + 1)
+                nodes = []
+                async for record in node_result:
+                    properties = dict(record["n"])
+                    nodes.append({
+                        "id": str(properties.get("entity_id", "")),
+                        "label": str(properties.get("entity_id", "")),
+                        "type": properties.get("entity_type") or "UNKNOWN",
+                        "properties": properties,
+                    })
+                edge_result = await session.run(
+                    f"MATCH (a:{label})-[r:DIRECTED]-(b:{label}) "
+                    f"WHERE a <> b AND elementId(a) < elementId(b) "
+                    f"RETURN a.entity_id AS source, b.entity_id AS target, r "
+                    f"LIMIT $limit", limit=wanted + 1)
+                edges = []
+                async for record in edge_result:
+                    properties = dict(record["r"])
+                    source, target = canonical_pair(record["source"], record["target"])
+                    edges.append({
+                        "id": f"{source}|{target}",
+                        "source": source,
+                        "target": target,
+                        "description": properties.get("description", ""),
+                        "keywords": properties.get("keywords", ""),
+                        "weight": float(properties.get("weight", 1.0) or 1.0),
+                    })
+            return {"nodes": nodes[:wanted], "edges": edges[:wanted],
+                    "truncated": len(nodes) > wanted or len(edges) > wanted}
+
+        return self._run(work)
+
+    def popular(self, limit: int = 60) -> list[str]:
+        """Entity names ordered by degree, counted inside one workspace."""
+        label = self._quoted_label()
+        wanted = max(1, int(limit))
+
+        async def work() -> list[str]:
+            driver = self._driver_factory()
+            async with driver.session(database=self._database) as session:
+                result = await session.run(
+                    f"MATCH (n:{label}) "
+                    f"OPTIONAL MATCH (n)-[r:DIRECTED]-(m:{label}) "
+                    f"RETURN n.entity_id AS id, count(DISTINCT r) AS degree "
+                    f"ORDER BY degree DESC, id LIMIT $limit", limit=wanted)
+                return [record["id"] async for record in result]
+
+        return self._run(work)
+
+    def workspaces(self) -> dict:
+        """A Neo4j label scan: every namespace and its node count.
+
+        The same query the store answers from `health`, so the selector offers
+        the same names whichever backend serves the reads.
+        """
+        async def work() -> dict:
+            driver = self._driver_factory()
+            async with driver.session(database=self._database) as session:
+                result = await session.run(
+                    "MATCH (n) UNWIND labels(n) AS l "
+                    "RETURN l AS workspace, count(*) AS c ORDER BY c DESC")
+                rows = [{"workspace": record["workspace"], "c": record["c"]}
+                        async for record in result]
+            return rows
+
+        rows = self._run(work())
+        names = [row["workspace"] for row in rows if row.get("workspace")]
+        return {"workspaces": names, "default": self.label,
+                "counts": {row["workspace"]: row["c"] for row in rows
+                           if row.get("workspace")}}
 
     def search(self, query: str, limit: int = 30) -> list[str]:
         """Entity ids matching `query`."""

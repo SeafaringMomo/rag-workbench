@@ -466,7 +466,7 @@ def _slice_key(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def get_engine() -> LightRAGEngine:
+def get_engine(workspace: str | None = None) -> LightRAGEngine:
     """The engine reads and ingest share.
 
     Deliberately delegates to `ingest.query_engine()`: a standalone engine here
@@ -474,9 +474,13 @@ def get_engine() -> LightRAGEngine:
     never saw what ingest wrote (the bug that made an indexed document answer
     with "no-context"). Tests replace either this function or
     `ingest.query_engine`.
+
+    `workspace` asks for a namespace other than the deployment's own (the graph
+    page's picker); the pool then returns a sibling engine with its own backing
+    directory. `None` is the deployment's workspace, unchanged.
     """
     from rag_ingest import ingest
-    return ingest.query_engine()
+    return ingest.query_engine(workspace)
 
 
 def shutdown_engine() -> None:

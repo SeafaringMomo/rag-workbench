@@ -80,11 +80,15 @@ class GraphRequest(BaseModel):
     label: str = "*"
     max_depth: int = 2
     max_nodes: int = 200
+    # The graph page's namespace picker. `None` means the deployment's own
+    # workspace (`LIGHTRAG_WORKSPACE`), so an older caller is unaffected.
+    workspace: str | None = None
 
 
 class LabelSearchRequest(BaseModel):
     query: str
     limit: int = 30
+    workspace: str | None = None
 
 
 @router.get("/v1/healthz")
@@ -371,27 +375,52 @@ def _lightrag_query(req: QueryRequest) -> dict:
             "embedding_model": binding.embedding_model}
 
 
+def _graph_port(workspace: str = ""):
+    """The graph read port, bound to `workspace` when one is named.
+
+    The graph page reads through `rag_storage`'s graph port rather than the
+    LightRAG engine: the port is what knows the gateway's `/v1/graph` contract
+    (workspace on every read, the query-parameter form for ids containing `/`,
+    degree ordering), and both backends answer the same canvas shape. Reading
+    through the engine meant the page could only ever see one namespace and
+    depended on LightRAG's Pydantic objects.
+
+    A named workspace produces a *derived* adapter, never a mutated shared one:
+    the runtime holds a single port and two requests may name different
+    workspaces at once, so rebinding it in place would let one request read the
+    other's namespace.
+    """
+    from rag_storage.runtime import runtime
+    port = runtime().graphs()
+    return port if not workspace else port.with_workspace(workspace)
+
+
 @router.post("/v1/graph/labels/popular")
 def graph_popular(req: dict | None = None):
     """The graph page's opening view: entities by degree."""
-    from rag_ingest.lightrag import engine as lightrag_engine
-    limit = int((req or {}).get("limit") or 60)
-    return {"labels": lightrag_engine.get_engine().popular_labels(limit)}
+    body = req or {}
+    limit = int(body.get("limit") or 60)
+    return {"labels": _graph_port(body.get("workspace") or "").popular(limit)}
 
 
 @router.post("/v1/graph/labels/search")
 def graph_label_search(req: LabelSearchRequest):
-    from rag_ingest.lightrag import engine as lightrag_engine
-    return {"labels": lightrag_engine.get_engine().search_labels(req.query, req.limit)}
+    return {"labels": _graph_port(req.workspace or "").search(req.query, req.limit)}
 
 
 @router.post("/v1/graph/subgraph")
 def graph_subgraph(req: GraphRequest):
-    """The bounded subgraph, normalized to the shape the canvas renders."""
-    from rag_ingest.lightrag import engine as lightrag_engine
-    result = lightrag_engine.get_engine().graph(req.label, req.max_depth,
-                                                req.max_nodes)
-    return _normalize_graph(result, req.label)
+    """Nodes and edges around `label`, in the shape the canvas renders.
+
+    `*` means「全图」: the store has no unbounded subgraph on purpose
+    (`docs/RAG-STORE-FEEDBACK.md` S4), so the port pages the listings and
+    assembles the same shape.
+    """
+    port = _graph_port(req.workspace or "")
+    if req.label == "*":
+        return {"label": req.label, **port.whole_graph(limit=req.max_nodes)}
+    return {"label": req.label,
+            **port.subgraph(req.label, req.max_depth, req.max_nodes)}
 
 
 @router.get("/v1/graph/status")
@@ -413,6 +442,94 @@ def graph_status():
             "working_dir": str(engine.working_dir),
             "workspace": engine.workspace,
             "collections": engine.collection_names()}
+
+
+@router.get("/v1/graph/workspaces")
+def graph_workspaces():
+    """The workspaces (Neo4j label namespaces) this deployment can read.
+
+    The graph page's picker is populated from this, so an operator sees what
+    actually exists instead of typing a name and getting an empty canvas. The
+    deployment's own workspace (`LIGHTRAG_WORKSPACE`, or LightRAG's `base` when
+    that is unset) is always first, even before anything is indexed, so the
+    picker has a valid default.
+
+    Read through the storage layer, not the engine: when `STORAGE_BACKEND` is
+    `store` the namespaces come from the gateway's own `/v1/graph/health`
+    `workspaces` list, so the picker and the reads it drives are served by the
+    same backend. A direct backend falls back to a Neo4j label scan. Either way
+    an outage answers `503` rather than an empty list, because "no workspaces"
+    and "cannot see them" must not look the same in a picker; S6 of
+    `docs/RAG-STORE-FEEDBACK.md` is exactly that failure for a bare
+    `?workspace=`, so it is not repeated here.
+    """
+    from rag_core import engines
+    from rag_storage.ports.errors import UpstreamError
+    from rag_storage.runtime import runtime
+
+    own = engines.lightrag_workspace() or "base"
+
+    def from_store() -> dict:
+        """The gateway's own listing; the store is the source of truth then."""
+        port = runtime().graphs()
+        payload = port.workspaces()
+        names = [str(name) for name in payload.get("workspaces") or [] if name]
+        return {"workspaces": [own] + [n for n in names if n != own],
+                "default": own,
+                "counts": payload.get("counts") or {}}
+
+    try:
+        return from_store()
+    except UpstreamError as exc:
+        # A gateway error is an outage, not "there are no namespaces". The
+        # picker must say it cannot list rather than render empty.
+        raise HTTPException(503, f"graph store is unavailable: {exc}") from exc
+    except Exception as exc:
+        # A runtime that cannot even be built (bad CA path, a store client that
+        # fails to construct) is the same class of failure: the picker cannot
+        # know what exists. Falling through to the label scan below would hide
+        # it, and the direct scan cannot answer while the store client is the
+        # one that failed.
+        logger.warning("graph workspaces listing failed: %s", exc)
+        raise HTTPException(503, f"graph store is unavailable: {exc}") from exc
+
+    return _workspaces_from_neo4j(own)
+
+
+def _workspaces_from_neo4j(own: str) -> dict:
+    """The label scan, for a direct backend or a gateway without the listing."""
+    import os
+
+    uri = os.getenv("NEO4J_URI", "")
+    if not uri:
+        # No graph backend configured: the picker still needs its own default.
+        return {"workspaces": [own], "default": own, "counts": {}}
+
+    from neo4j import GraphDatabase
+
+    database = os.getenv("NEO4J_DATABASE", "")
+    try:
+        driver = GraphDatabase.driver(
+            uri, auth=(os.getenv("NEO4J_USERNAME", "neo4j"),
+                       os.getenv("NEO4J_PASSWORD", "")))
+        try:
+            with driver.session(database=database or "neo4j") as session:
+                rows = session.run(
+                    "MATCH (n) UNWIND labels(n) AS l "
+                    "RETURN l AS workspace, count(*) AS c "
+                    "ORDER BY c DESC").data()
+        finally:
+            driver.close()
+    except Exception as exc:
+        raise HTTPException(503, f"Neo4j is unavailable: {exc}") from exc
+
+    names = [row["workspace"] for row in rows if row.get("workspace")]
+    # Own workspace first: the picker's default must be present even before an
+    # index exists, and a workspace merged into LightRAG's `base` label should
+    # not disappear because its count is zero.
+    ordered = [own] + [name for name in names if name != own]
+    return {"workspaces": ordered, "default": own, "counts": {
+        row["workspace"]: row["c"] for row in rows if row.get("workspace")}}
 
 
 def _normalize_graph(result, label: str) -> dict:

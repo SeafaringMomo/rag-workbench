@@ -437,7 +437,7 @@ def default_profile() -> str:
     return PROFILE_FULL
 
 
-def query_engine():
+def query_engine(workspace: str | None = None):
     """The engine a read-only query should use.
 
     It must be the *same* engine `ingest` writes through: its working directory
@@ -445,6 +445,14 @@ def query_engine():
     resolved Milvus database and workspace. Building a second, defaulted
     `LightRAGEngine` (as the old `get_engine()` did) reads a different directory
     and an empty index, so a successful ingest was still unqueryable.
+
+    `workspace` selects a *different* namespace than the one ingest writes by
+    default -- the graph page's picker. It takes the same pool path on purpose:
+    the pool keys engines by `(milvus_database, neo4j_database, workspace, model
+    pair)` and gives each its own working directory (`dir_name`), so an engine
+    for another workspace is a sibling in the cache, never a competing instance
+    on the same backing file. `None` keeps the deployment's own workspace, so
+    every existing caller is unchanged.
     """
     from rag_ingest import settings as ingest_settings
 
@@ -457,5 +465,5 @@ def query_engine():
         profile=default_profile(),
         milvus_database=targets.resolved_milvus_database,
         neo4j_database=targets.resolved_neo4j_database,
-        workspace=targets.resolved_workspace,
+        workspace=targets.resolved_workspace if workspace is None else workspace,
         model_pair=ingest_settings.ingest_model())

@@ -23,6 +23,7 @@ def test_ingest_surface() -> None:
         "/v1/targets",
         "/v1/query",
         "/v1/graph/status",
+        "/v1/graph/workspaces",
     } <= paths
     # The control plane's browser contract is not this service's surface.
     assert not {p for p in paths if p.startswith("/api/")}

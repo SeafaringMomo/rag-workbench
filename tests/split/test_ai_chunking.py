@@ -192,10 +192,18 @@ def test_failure_without_fallback_raises(monkeypatch) -> None:
 
     monkeypatch.setattr(registry_module.registry, "chat", broken)
 
-    with pytest.raises(ai_chunking.SemanticChunkError):
+    with pytest.raises(ai_chunking.SemanticChunkError) as raised:
         ai_chunking.split_semantic(document(), options={
             "window_chars": 200, "max_chars": 500, "min_chars": 50,
             "workers": 1, "fallback_fixed": False})
+
+    # The message must carry the cause and the knob that would have absorbed it:
+    # the bare "every semantic window failed" left an operator with no next step
+    # when the real cause was a model-gateway timeout on every window.
+    text = str(raised.value)
+    assert "model down" in text, "the last error must be carried through"
+    assert "AI_CHUNK_FALLBACK_FIXED" in text, "name the knob that would have helped"
+    assert "of 3" in text, "say how many windows failed"
 
 
 # ---------------------------------------------------------------- manifest

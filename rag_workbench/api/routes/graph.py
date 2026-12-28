@@ -57,29 +57,53 @@ async def _call(method: str, path: str, **request) -> dict:
 
 
 @router.post("/api/graph/labels/popular")
-async def popular_labels(limit: int = Query(60, ge=1, le=1000)):
+async def popular_labels(limit: int = Query(60, ge=1, le=1000),
+                         workspace: str = Query("", max_length=64)):
     """Most connected entities first, so the page opens on something useful."""
-    return await _call("POST", "/v1/graph/labels/popular", json={"limit": limit})
+    body = {"limit": limit}
+    if workspace:
+        body["workspace"] = workspace
+    return await _call("POST", "/v1/graph/labels/popular", json=body)
 
 
 @router.post("/api/graph/labels/search")
 async def search_labels(q: str = Query(..., max_length=200),
-                        limit: int = Query(30, ge=1, le=100)):
-    return await _call("POST", "/v1/graph/labels/search",
-                       json={"query": q, "limit": limit})
+                        limit: int = Query(30, ge=1, le=100),
+                        workspace: str = Query("", max_length=64)):
+    body = {"query": q, "limit": limit}
+    if workspace:
+        body["workspace"] = workspace
+    return await _call("POST", "/v1/graph/labels/search", json=body)
 
 
 @router.post("/api/graph/subgraph")
 async def subgraph(label: str = Query(..., min_length=1, max_length=200),
                    max_depth: int = Query(2, ge=1, le=5),
-                   max_nodes: int = Query(200, ge=1, le=2000)):
+                   max_nodes: int = Query(200, ge=1, le=2000),
+                   workspace: str = Query("", max_length=64)):
     """Nodes and edges around `label`; `*` means the whole graph.
 
-    The service normalizes LightRAG's Pydantic objects into the plain shape the
-    canvas renders, so the frontend never depends on LightRAG internals:
+    The service normalizes the graph into the plain shape the canvas renders,
+    so the frontend never depends on LightRAG internals:
     `{nodes: [{id, label, type, properties}], edges: [{id, source, target,
     description, weight}], truncated, label}`.
+
+    `workspace` picks the namespace the graph page's selector names; empty
+    means the deployment's own (`LIGHTRAG_WORKSPACE`), so an older caller is
+    unchanged and an unset workspace does not appear in the forwarded body.
     """
-    return await _call("POST", "/v1/graph/subgraph",
-                       json={"label": label, "max_depth": max_depth,
-                             "max_nodes": max_nodes})
+    body = {"label": label, "max_depth": max_depth, "max_nodes": max_nodes}
+    if workspace:
+        body["workspace"] = workspace
+    return await _call("POST", "/v1/graph/subgraph", json=body)
+
+
+@router.get("/api/graph/workspaces")
+async def graph_workspaces():
+    """The namespaces the graph page's selector offers, own one first.
+
+    A `503` from the service (Neo4j unreachable) is carried through as `503` by
+    `_call`, so the page can say "cannot list" instead of showing an empty
+    selector that looks like "there is nothing to show".
+    """
+    return await _call("GET", "/v1/graph/workspaces")

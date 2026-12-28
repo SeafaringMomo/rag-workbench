@@ -64,9 +64,33 @@ def test_the_query_key_uses_the_resolved_ingest_targets(recording_pool) -> None:
 def test_lightrag_get_engine_is_the_pool_engine(monkeypatch) -> None:
     """Callers of the old singleton-style accessor get the pooled engine."""
     sentinel = object()
-    monkeypatch.setattr(ingest, "query_engine", lambda: sentinel)
+    monkeypatch.setattr(ingest, "query_engine", lambda *a, **k: sentinel)
 
     assert lightrag_engine.get_engine() is sentinel
+
+
+def test_a_workspace_override_reaches_the_pool_as_a_different_namespace(
+        recording_pool) -> None:
+    """The graph page's picker must not be silently ignored.
+
+    `query_engine(workspace=...)` is what lets the page read `lightrag` while the
+    deployment defaults to `base`. If the override were dropped, the page would
+    show an empty graph for a workspace that has 268 entities -- the exact
+    "wrong namespace looks like an empty graph" failure the picker exists to
+    remove. Passing `None` must keep the deployment's own workspace.
+    """
+    from rag_core.config import settings
+
+    own = settings.lightrag_workspace
+    other = "base" if own != "base" else "elsewhere"
+    ingest.query_engine(workspace=other)
+    ingest.query_engine()                 # None -> the deployment's own
+
+    override, default = recording_pool[-2], recording_pool[-1]
+    assert override[2] == other, "the override did not reach the pool key"
+    assert default[2] == own
+    assert override[:2] == default[:2], "only the workspace should differ"
+    assert override != default, "the two keys must not collapse into one entry"
 
 
 def test_shutdown_engine_closes_the_pool(monkeypatch) -> None:

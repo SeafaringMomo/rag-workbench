@@ -146,6 +146,7 @@ def test_chat_graph_and_status_are_http_forwards_to_the_ingest_plane() -> None:
         ("POST", "/api/graph/labels/popular"),
         ("POST", "/api/graph/labels/search"),
         ("POST", "/api/graph/subgraph"),
+        ("GET", "/api/graph/workspaces"),
     } <= endpoint_pairs()
 
 

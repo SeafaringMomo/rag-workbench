@@ -6,6 +6,7 @@ import forceAtlas2 from 'graphology-layout-forceatlas2'
 import Sigma from 'sigma'
 import { post } from '@rag-workbench/ui'
 import { Card, Empty } from '@rag-workbench/ui'
+import { fetchGraphWorkspaces } from '../api/endpoints'
 
 interface GraphNode {
   id: string
@@ -44,19 +45,35 @@ export default function GraphPage() {
   const [label, setLabel] = useState('*')
   const [search, setSearch] = useState('')
   const [depth, setDepth] = useState(2)
+  // Which workspace (LightRAG's Neo4j label namespace) to read. `''` means
+  // "whatever the deployment uses", which is what the labelled default renders;
+  // choosing `lightrag` here is what makes the workbench's own 268 entities
+  // visible when the deployment's default namespace is `base`.
+  const [workspace, setWorkspace] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
   const sigmaRef = useRef<Sigma | null>(null)
 
+  // The picker's options. A failed call leaves it empty and `workspace` at `''`,
+  // so the page still reads the deployment's own graph rather than breaking.
+  const spaces = useQuery({
+    queryKey: ['graph', 'workspaces'],
+    queryFn: fetchGraphWorkspaces,
+    retry: 0,
+  })
+  const workspaceOptions = useMemo(() => spaces.data?.workspaces ?? [], [spaces.data])
+  // Sent on every graph read; an empty string means "the deployment's own".
+  const ws = workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''
+
   const popular = useQuery({
-    queryKey: ['graph', 'popular'],
-    queryFn: () => post<{ labels: string[] }>('/api/graph/labels/popular?limit=60'),
+    queryKey: ['graph', 'popular', workspace],
+    queryFn: () => post<{ labels: string[] }>(`/api/graph/labels/popular?limit=60${ws}`),
     retry: 0,
   })
 
   const graph = useQuery({
-    queryKey: ['graph', 'subgraph', label, depth],
+    queryKey: ['graph', 'subgraph', label, depth, workspace],
     queryFn: () => post<Subgraph>(
-      `/api/graph/subgraph?label=${encodeURIComponent(label)}&max_depth=${depth}&max_nodes=400`),
+      `/api/graph/subgraph?label=${encodeURIComponent(label)}&max_depth=${depth}&max_nodes=400${ws}`),
     retry: 0,
   })
 
@@ -130,6 +147,24 @@ export default function GraphPage() {
           : "从常用实体进入，或定位一个实体名；「全图」取整张图（受节点上限约束）。"}
       >
         <div className="toolbar">
+          <label className="field">
+            <span className="field__label">Workspace</span>
+            <select className="select" value={workspace}
+                    onChange={event => { setWorkspace(event.target.value); setLabel('*') }}>
+              {/* A default option first, chosen before `/workspaces` answers, so
+                  the page never renders a blank select while it loads. */}
+              <option value="">{spaces.data?.default || '默认'}</option>
+              {workspaceOptions
+                .filter(name => name !== spaces.data?.default)
+                .map(name => (
+                  <option key={name} value={name}>
+                    {name}
+                    {spaces.data?.counts?.[name] != null
+                      ? `（${spaces.data.counts[name]} 个实体）` : ''}
+                  </option>
+                ))}
+            </select>
+          </label>
           <label className="field" style={{ width: 90, flex: '0 0 auto' }}>
             <span className="field__label">深度</span>
             <input className="input" type="number" min={1} max={5} value={depth}

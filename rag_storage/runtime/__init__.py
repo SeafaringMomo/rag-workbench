@@ -142,8 +142,17 @@ def _build() -> _BoundRuntime:
                else direct_objects.objects())
     vectors = (store_vectors.vectors(client) if vector_backend == BACKEND_STORE
                else direct_vectors.vectors())
-    graphs = (store_graphs.graphs(client) if graph_backend == BACKEND_STORE
-              else direct_graphs.graphs())
+    # The graph adapters carry the deployment's workspace: the gateway's own
+    # default namespace is usually `base`, while the workbench writes
+    # `lightrag`, and an omitted `?workspace=` reads an empty graph that still
+    # answers 200 (see `docs/RAG-STORE-FEEDBACK.md` S6). Passing it here means
+    # no call site has to remember it.
+    from rag_core import engines as engine_names
+
+    workspace = engine_names.lightrag_workspace()
+    graphs = (store_graphs.graphs(client, workspace=workspace)
+              if graph_backend == BACKEND_STORE
+              else direct_graphs.graphs(workspace=workspace))
     kv = direct_kv.JsonKVAdapter(settings.rag_store_token_file.rsplit("/", 1)[0]
                                  + "/kv")
     return _BoundRuntime(objects=objects, vectors=vectors, graphs=graphs, kv=kv)

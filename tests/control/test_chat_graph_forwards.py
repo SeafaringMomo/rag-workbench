@@ -366,3 +366,33 @@ def test_a_graph_read_outlives_a_cold_engine_start() -> None:
         "a cold engine start took ~30s; the ceiling must leave room for it")
     assert graph_routes._GRAPH_TIMEOUT < 30 * 60, (
         "it must stay well below the ingest path's SERVICE_CALL_TIMEOUT")
+
+
+def test_the_workspace_is_forwarded_only_when_named(client, services) -> None:
+    """An empty workspace must not appear in the forwarded body at all.
+
+    The ingest service treats a missing `workspace` as "the deployment's own",
+    which is what an unset picker means. Sending `workspace: null` instead would
+    make the service's own defaulting the only thing standing between a UI bug
+    and a read of the wrong namespace.
+    """
+    services.ingest.overrides[("POST", "/v1/graph/subgraph")] = {
+        "label": "A", "nodes": [], "edges": []}
+
+    client.post("/api/graph/subgraph",
+                params={"label": "A", "max_depth": 2, "max_nodes": 50})
+    assert "workspace" not in json_body(_last(services, "/v1/graph/subgraph"))
+
+    client.post("/api/graph/subgraph",
+                params={"label": "A", "max_depth": 2, "max_nodes": 50,
+                        "workspace": "lightrag"})
+    assert json_body(_last(services, "/v1/graph/subgraph"))["workspace"] == "lightrag"
+
+
+def test_the_workspaces_listing_is_forwarded(client, services) -> None:
+    services.ingest.overrides[("GET", "/v1/graph/workspaces")] = {
+        "workspaces": ["base", "lightrag"], "default": "base", "counts": {}}
+
+    assert client.get("/api/graph/workspaces").json()["workspaces"] == [
+        "base", "lightrag"]
+    assert "/v1/graph/workspaces" in services.ingest.paths("GET")

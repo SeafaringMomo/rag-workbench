@@ -71,3 +71,9 @@ export const startService = (name: ServiceRow['name']) =>
 /** `force` is a query flag, written so the endpoint scanner can still see the path. */
 export const stopService = (name: ServiceRow['name'], force = false) =>
   post<ServiceRow>(`/api/services/${name}/stop` + (force ? '?force=true' : ''))
+
+// ------------------------------------------------------------------ graph
+/** The graph page's namespace picker. `default` is the deployment's own. */
+export const fetchGraphWorkspaces = () =>
+  get<{ workspaces: string[]; default: string; counts?: Record<string, number> }>(
+    '/api/graph/workspaces')

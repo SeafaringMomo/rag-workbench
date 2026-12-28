@@ -202,6 +202,23 @@ that will talk to it — `LightRAG/lightrag/kg/rest_store_client.py`, inside the
 vendored tree so it never imports this package — is written and tested; the
 storages above it wait on the store.
 
+**The graph page reads the graph port, not the engine.** `rag_ingest`'s
+`/v1/graph/*` handlers call `runtime().graphs()` — the same `GraphPort` every
+other storage read uses — rather than `LightRAGEngine.popular_labels/graph`.
+Reading through the engine could only ever see the deployment's own namespace
+and tied the page to LightRAG's Pydantic objects; the port knows the gateway's
+contract (a `?workspace=` on every read, the query-parameter form for entity ids
+containing `/`, `order=degree`) and both backends answer the same canvas shape
+`{nodes:[{id,label,type,properties}], edges:[{id,source,target,description,
+keywords,weight}], truncated}`. The port carries the workspace it was built for,
+and `with_workspace()` returns a **copy** for the page's selector: the runtime
+holds one adapter and two concurrent requests may name different namespaces, so
+rebinding it in place would let each read the other's. `whole_graph()` is
+「全图」: the store has no unbounded subgraph on purpose, so it pages the node and
+edge listings. `STORAGE_BACKEND=store` therefore also serves the graph page,
+while LightRAG's own index writes stay on the SDK storages above — the two are
+separate paths over the same Neo4j, which is why the page needs the selector.
+
 **Engines are exclusive, not layered.** `rag_core/engines.py` owns the
 engine → storage map: `native` writes `MINIO_BUCKET` + `MILVUS_COLLECTION`,
 `lightrag` writes `MINIO_BUCKET_LIGHTRAG` + LightRAG's collections + Neo4j.
@@ -259,7 +276,10 @@ on a path no deployment uses. Each service owns its ledger (`data/split.sqlite3`
 `usage.sqlite3` and the browser contract. `/api/chat`'s retrieval branch,
 `/api/lightrag/status` and `/api/graph/*` are HTTP forwards to `rag-ingest`'s
 `/v1` — a second engine built here would be a second working directory for the
-same namespace. `/api/jobs` merges the two services' ledgers and this process's
+same namespace, and a second set of storage connections for the graph. The graph
+forwards carry the page's optional `workspace` and, when it is absent, leave the
+field out of the body entirely so the service's own defaulting stays the only
+place that decides. `/api/jobs` merges the two services' ledgers and this process's
 own; a service that did not answer is named in `X-Unavailable-Services`, and the
 pages that list jobs render that as a non-blocking notice rather than an empty
 page. `/api/health` gives the two planes a row each, probed with its own short
