@@ -307,16 +307,31 @@ def normalize_content_list(content: list[dict], markdown: str | None = None,
 
 def build_mineru_document(filename: str, raw: bytes | None, content_list: list[dict],
                           markdown: str, *, backend: str = "", version: str = "",
-                          images: dict[str, str] | None = None) -> dict:
+                          images: dict[str, str] | None = None,
+                          middle_json: str = "",
+                          model_output: str = "") -> dict:
     pages, markdown_out = normalize_content_list(content_list, markdown, images)
     image_entries = [{"name": name, "data_uri": uri} for name, uri in (images or {}).items()]
-    return build_document(
+    document = build_document(
         filename, raw, pages, markdown_out,
         converter="mineru",
         converter_version=version or backend or "mineru",
         images=image_entries,
         metadata={"backend": backend, "mineru_version": version},
     )
+    # Everything MinerU itself returned, kept verbatim so a download carries the
+    # same material its own UI exports. `build_document` only records file
+    # metadata under `source`, so these have to be attached here — without it
+    # `_capture_mineru` read an empty `content_list` and the bundle shipped
+    # markdown alone (the reported "smaller than MinerU's own export").
+    # Nothing in the pipeline reads them back.
+    source = document.setdefault("source", {})
+    source["content_list"] = list(content_list or [])
+    if middle_json:
+        source["middle_json"] = middle_json
+    if model_output:
+        source["model_output"] = model_output
+    return document
 
 
 def dump_json(document: dict) -> bytes:

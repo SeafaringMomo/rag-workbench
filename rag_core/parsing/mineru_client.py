@@ -94,8 +94,12 @@ def _params(overrides: dict | None = None,
         "return_md": "true",
         "return_content_list": "true",
         "return_images": "true",
-        "return_middle_json": "false",
-        "return_model_output": "false",
+        # MinerU's own UI exports the layout/model JSON alongside the markdown;
+        # a workbench download that only carried markdown + content_list was
+        # therefore smaller than the same document exported from that UI. These
+        # are stored for inspection only — indexing still reads the chunk set.
+        "return_middle_json": "true",
+        "return_model_output": "true",
     }
 
 
@@ -105,10 +109,14 @@ def _files(path: str, filename: str) -> dict:
     return {"files": (os.path.basename(filename), payload, "application/octet-stream")}
 
 
-def _parse_entry(entry, filename: str) -> tuple[str, list[dict], dict[str, str]]:
-    """Extract (markdown, content_list, images) from one MinerU result entry."""
+def _parse_entry(entry, filename: str) -> tuple[str, list[dict], dict[str, str], str, str]:
+    """Extract (markdown, content_list, images, middle_json, model_output).
+
+    The last two are MinerU's own layout/model JSON. They are carried so the
+    download can match what that service's UI exports; nothing reads them back.
+    """
     if not isinstance(entry, dict):
-        return "", [], {}
+        return "", [], {}, "", ""
     markdown = entry.get("md_content") or ""
     raw_list = entry.get("content_list")
     if isinstance(raw_list, str):
@@ -120,7 +128,20 @@ def _parse_entry(entry, filename: str) -> tuple[str, list[dict], dict[str, str]]
     if not isinstance(raw_list, list):
         raw_list = []
     images = entry.get("images") if isinstance(entry.get("images"), dict) else {}
-    return markdown, [item for item in raw_list if isinstance(item, dict)], images
+    return (markdown, [item for item in raw_list if isinstance(item, dict)], images,
+            _as_text(entry.get("middle_json")), _as_text(entry.get("model_output")))
+
+
+def _as_text(value) -> str:
+    """MinerU returns these as JSON text; keep whatever it sent, as text."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return ""
 
 
 def _result_entry(body: dict, filename: str):
@@ -143,7 +164,8 @@ def _result_entry(body: dict, filename: str):
 
 def _document_from_body(body: dict, filename: str, raw: bytes | None, started: float,
                         snapshot: RunSettings) -> dict:
-    markdown, content_list, images = _parse_entry(_result_entry(body, filename), filename)
+    (markdown, content_list, images,
+     middle_json, model_output) = _parse_entry(_result_entry(body, filename), filename)
     if not markdown and not content_list:
         raise MinerUError("MinerU returned neither markdown nor content_list")
     document = build_mineru_document(
@@ -151,6 +173,8 @@ def _document_from_body(body: dict, filename: str, raw: bytes | None, started: f
         backend=body.get("backend") or snapshot.mineru.backend,
         version=str(body.get("version") or ""),
         images=images,
+        middle_json=middle_json,
+        model_output=model_output,
     )
     logger.info("MinerU parsed filename=%s pages=%d blocks=%d chars=%d images=%d backend=%s latency_ms=%d",
                 filename, document["metadata"]["page_count"], document["metadata"]["block_count"],

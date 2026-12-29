@@ -30,6 +30,7 @@ import logging
 import os
 import shutil
 import zipfile
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -143,10 +144,38 @@ def build_manifest(*, doc_id: str, filename: str, chunker: str, chunk_unit: str,
     return manifest
 
 
+def name_chunks(doc_id: str, chunks: list[Chunk], manifest: dict) -> list[Chunk]:
+    """Give each slice the identifiers a LightRAG export of it would carry.
+
+    `id` / `chunk_order_index` / `file_path` / `full_doc_id` are LightRAG's own
+    names for a slice. A download that omits them cannot be diffed against an
+    export from that tool, and a citation naming a chunk has no id to resolve
+    against. They are assigned here, at write time, because only here are the
+    document id and the original filename both known — the chunkers produce
+    slices before either exists.
+
+    The id shape matches LightRAG's: `<full_doc_id>-chunk-<index, 3 digits>`.
+    """
+    filename = manifest.get("filename") or ""
+    named: list[Chunk] = []
+    for chunk in chunks:
+        # `index` is authoritative; a set written before this existed keeps the
+        # order it already had rather than being renumbered.
+        order = chunk.index if chunk.order_index is None else chunk.order_index
+        named.append(replace(
+            chunk,
+            chunk_id=chunk.chunk_id or f"{doc_id}-chunk-{order:03d}",
+            order_index=order,
+            file_path=chunk.file_path if chunk.file_path is not None else filename,
+            full_doc_id=chunk.full_doc_id or doc_id))
+    return named
+
+
 def save_chunkset(*, doc_id: str, chunks: list[Chunk], manifest: dict,
                   text: str = "") -> str:
     """Write the slice artifacts; returns the staging key recorded on the row."""
     directory = ensure_document_dir(doc_id)
+    chunks = name_chunks(doc_id, chunks, manifest)
     (directory / "chunks.jsonl").write_text(render_jsonl(chunks), encoding="utf-8")
     (directory / "chunks.md").write_text(render_markdown(chunks, manifest),
                                          encoding="utf-8")
@@ -290,16 +319,30 @@ def parse_dir(doc_id: str) -> Path:
 
 
 def save_parse_bundle(doc_id: str, *, markdown: str, content_list: list[dict],
-                      images: dict[str, bytes] | None = None) -> Path:
+                      images: dict[str, bytes] | None = None,
+                      middle_json: str = "", model_output: str = "") -> Path:
     """Store MinerU's raw output so the user can download and inspect it.
 
     The bundle is a convenience, never an input: indexing reads the chunk set.
+
+    `middle_json` and `model_output` are the layout/model JSON that MinerU's own
+    UI exports. They are written only when the service returned them, and they
+    are what makes this download comparable to that UI's export — without them
+    the same document downloaded here was visibly smaller.
     """
     directory = parse_dir(doc_id)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "markdown.md").write_text(markdown or "", encoding="utf-8")
     (directory / "content_list.json").write_text(
         json.dumps(content_list or [], ensure_ascii=False, indent=2), encoding="utf-8")
+    extras: list[tuple[Path, str]] = []
+    for name, payload in (("middle.json", middle_json),
+                          ("model_output.json", model_output)):
+        if not payload:
+            continue
+        target = directory / name
+        target.write_text(payload, encoding="utf-8")
+        extras.append((target, name))
     for name, payload in (images or {}).items():
         image_dir = directory / "images"
         image_dir.mkdir(exist_ok=True)
@@ -308,6 +351,8 @@ def save_parse_bundle(doc_id: str, *, markdown: str, content_list: list[dict],
     with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(directory / "markdown.md", arcname="markdown.md")
         archive.write(directory / "content_list.json", arcname="content_list.json")
+        for target, arcname in extras:
+            archive.write(target, arcname=arcname)
         for image in sorted((directory / "images").glob("*")) if (directory / "images").is_dir() else []:
             archive.write(image, arcname=f"images/{image.name}")
     return bundle

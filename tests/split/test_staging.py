@@ -143,3 +143,37 @@ def test_the_manifest_records_the_chunker_and_parse_engine(root) -> None:
     assert manifest["parse_engine"] == "mineru"
     assert manifest["llm_calls"] == 3
     assert manifest["chunk_count"] == 2
+
+
+def test_mineru_raw_artifacts_reach_the_download(root) -> None:
+    """The bundle must carry what MinerU's own UI exports, not a subset.
+
+    The request used to send `return_middle_json=false` / `return_model_output=
+    false`, so the same document downloaded here was visibly smaller than the
+    export from MinerU's UI. The layout and model JSON are inspection artifacts —
+    indexing never reads them — but a download that silently omits them looks
+    like a broken conversion.
+    """
+    staging.save_parse_bundle(
+        "d1", markdown="# m", content_list=[{"type": "text"}],
+        middle_json='{"pdf_info": []}', model_output='{"layout": []}')
+
+    with zipfile.ZipFile(io.BytesIO(staging.build_parse_zip("d1"))) as archive:
+        names = set(archive.namelist())
+        middle = archive.read("middle.json").decode()
+        model = archive.read("model_output.json").decode()
+
+    assert {"markdown.md", "content_list.json", "middle.json",
+            "model_output.json"} <= names
+    assert middle == '{"pdf_info": []}'
+    assert model == '{"layout": []}'
+
+
+def test_a_bundle_without_raw_artifacts_still_works(root) -> None:
+    """A MinerU build that does not return them must not break the download."""
+    staging.save_parse_bundle("d1", markdown="# m", content_list=[])
+
+    with zipfile.ZipFile(io.BytesIO(staging.build_parse_zip("d1"))) as archive:
+        names = set(archive.namelist())
+
+    assert names == {"markdown.md", "content_list.json"}
