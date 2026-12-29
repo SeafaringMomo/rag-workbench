@@ -2,14 +2,14 @@
 
 A document is indexed into exactly one engine:
 
-* ``native``  — the workbench chunker (character counts) writes the workbench
-  MinIO bucket and its own Milvus collection;
-* ``lightrag`` — LightRAG's token chunker and graph extraction write the
-  LightRAG MinIO bucket, LightRAG's Milvus collections and Neo4j.
+LightRAG's token chunker and graph extraction write the LightRAG MinIO bucket,
+LightRAG's Milvus collections and Neo4j. It is the only engine: the workbench's
+own character chunker and `MILVUS_COLLECTION` were retired, because that path
+duplicated a write LightRAG already makes and the two disagreed about which
+storage switches they honoured.
 
-Choosing the engine therefore chooses both the splitting strategy and every
-storage location. The mapping lives here so ingest, conversion, deletion, the
-API and the UI all read one definition instead of re-deriving names.
+The mapping lives here so ingest, conversion, deletion, the API and the UI all
+read one definition instead of re-deriving names.
 """
 from __future__ import annotations
 
@@ -17,9 +17,8 @@ import re
 
 from rag_core.config import settings
 
-ENGINE_NATIVE = "native"
 ENGINE_LIGHTRAG = "lightrag"
-ENGINES = (ENGINE_NATIVE, ENGINE_LIGHTRAG)
+ENGINES = (ENGINE_LIGHTRAG,)
 
 # A LightRAG workspace is a single path component and prefixes its Milvus
 # collections and Neo4j labels. Empty means LightRAG's shared namespace
@@ -33,26 +32,26 @@ class EngineError(ValueError):
 
 
 def normalize_engine(value: str | None) -> str:
-    """Map a request value to an engine name; empty means the native engine."""
-    engine = (value or "").strip().lower() or ENGINE_NATIVE
-    if engine not in ENGINES:
-        raise EngineError(
-            f"unknown engine {value!r}; expected one of {', '.join(ENGINES)}")
-    return engine
+    """Map a request value to an engine name; empty means LightRAG.
+
+    LightRAG is the only engine, so an older caller that sends `native` is
+    mapped onto it rather than refused: the storage it wrote to no longer
+    exists, and failing the request would only leave the caller stuck.
+    """
+    engine = (value or "").strip().lower()
+    if engine in ("", ENGINE_LIGHTRAG, "native"):
+        return ENGINE_LIGHTRAG
+    raise EngineError(
+        f"unknown engine {value!r}; expected {ENGINE_LIGHTRAG}")
 
 
 def document_engine(row) -> str:
-    """Engine of a stored document row.
+    """Engine of a stored document row. Always LightRAG now.
 
-    Rows created before the column existed carry no engine and were all built
-    by the native path, so they fall back to it without raising on legacy junk.
+    Kept so callers do not have to know the engine count; a legacy row saying
+    `native` describes a collection that is no longer written or read.
     """
-    try:
-        value = row["engine"]
-    except (KeyError, IndexError, TypeError):
-        value = ""
-    return ENGINE_LIGHTRAG if str(value or "").strip().lower() == ENGINE_LIGHTRAG \
-        else ENGINE_NATIVE
+    return ENGINE_LIGHTRAG
 
 
 def lightrag_workspace() -> str:
@@ -76,8 +75,7 @@ def lightrag_bucket() -> str:
 
 
 def minio_bucket(engine: str) -> str:
-    return lightrag_bucket() if normalize_engine(engine) == ENGINE_LIGHTRAG \
-        else settings.minio_bucket
+    return lightrag_bucket()
 
 
 def _safe_model_name(model: str) -> str:
@@ -103,10 +101,8 @@ def lightrag_collection(namespace: str = "chunks", *, model: str | None = None,
 
 def collection_name(engine: str, *, model: str | None = None,
                     dim: int | None = None) -> str:
-    """The Milvus collection a document of `engine` lives in."""
-    if normalize_engine(engine) == ENGINE_LIGHTRAG:
-        return lightrag_collection("chunks", model=model, dim=dim)
-    return settings.collection
+    """The Milvus chunk collection a document lives in."""
+    return lightrag_collection("chunks", model=model, dim=dim)
 
 
 def describe() -> dict:
@@ -125,19 +121,8 @@ def describe() -> dict:
     else:
         lightrag_display = f"{lightrag_chunks}_{model}_<dim>d"
     return {
-        "default": ENGINE_NATIVE,
+        "default": ENGINE_LIGHTRAG,
         "engines": [
-            {
-                "name": ENGINE_NATIVE,
-                "label": "rag-workbench 原生",
-                "chunk_unit": "char",
-                "chunk_size": settings.chunk_size,
-                "chunk_overlap": settings.chunk_overlap,
-                "chunker": f"字符切分（{settings.chunk_size} / {settings.chunk_overlap}）",
-                "minio_bucket": settings.minio_bucket,
-                "milvus_collection": settings.collection,
-                "graph": None,
-            },
             {
                 "name": ENGINE_LIGHTRAG,
                 "label": "LightRAG 图谱",

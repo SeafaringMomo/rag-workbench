@@ -5,8 +5,10 @@ the same fixed splitter, so the slices a user downloads are exactly the slices
 the chosen engine would index. The splitters themselves live below both planes
 in `rag_core.chunkers`:
 
-* ``native`` — the workbench character chunker (`rag_core.chunkers.char`);
-* ``lightrag`` — LightRAG's own token chunker (`rag_core.chunkers.token`).
+* ``lightrag`` — LightRAG's own token chunker (`rag_core.chunkers.token`), the
+  only engine this build indexes with. The workbench character chunker
+  (`rag_core.chunkers.char`) is kept for `content_hash` and for
+  `rag_core.chunkers.document`'s dispatch, but no engine selects it.
 
 The fixed dispatch is `rag_core.chunkers.document.chunk_document`; this module
 re-exports it and adds the AI method, which is a split-plane concern (it asks a
@@ -34,8 +36,7 @@ def chunk_document(engine: str, document: dict, chunk_size: int | None = None,
 
     `method` selects the splitter:
 
-    * ``fixed`` — the engine's own window chunker (LightRAG's token chunker, or
-      the workbench character chunker for historical `native` calls);
+    * ``fixed`` — LightRAG's token window chunker;
     * ``ai``    — boundary anchors proposed by an LLM, slices cut from the
       original text (see `rag_split.ai_chunking`).
 

@@ -70,7 +70,7 @@ class QueryRequest(BaseModel):
     collection_name: str | None = None
     # The LightRAG branch: the control plane's chat page sends these, and the
     # engine in this process is the one that can answer them.
-    engine: str = "native"
+    engine: str = "lightrag"
     mode: str = "mix"
     chunk_top_k: int | None = None
     conversation_history: list[dict[str, str]] = []
@@ -193,7 +193,6 @@ async def create_ingest_job(req: IngestJob, background_tasks: BackgroundTasks = 
     update_job(job_id, status="running", message="已加入入库队列")
     background_tasks.add_task(ingest_jobs.run_ingest_job, job_id=job_id,
                               doc_ids=req.doc_ids, targets=targets, plan=plan,
-                              engine=settings_module.ingest_engine(),
                               snapshot=RunSettings.snapshot())
     return {"job_id": job_id, "status": "queued", "profile": plan.profile,
             "retrievable": plan.retrievable, "warnings": plan.warnings}
@@ -314,12 +313,12 @@ def delete_document(doc_id: str):
 
 @router.post("/v1/query")
 def query(req: QueryRequest):
-    """The chat page's answer, against this process's index.
+    """The chat page's answer, against this process's graph index.
 
-    `engine=lightrag` answers through the graph index with sources and entities
-    (`answer_with_sources`); anything else uses the native chunk store. The
-    response carries `model` and `usage` in both branches so the control plane's
-    `/api/chat` can forward it unchanged instead of re-deriving them.
+    LightRAG is the only retrieval engine, so this always answers through the
+    graph (`answer_with_sources`): sources and entities come back together, and
+    the response carries `model` and `usage` so the control plane's `/api/chat`
+    can forward it unchanged.
 
     The model call is attributed to the `chat` domain: the chat page's cost is
     this process's to record now, and without the scope the row would land in
@@ -328,37 +327,7 @@ def query(req: QueryRequest):
     from rag_core import usage_scope
 
     with usage_scope.scoped(usage_scope.DOMAIN_CHAT):
-        if req.engine == "lightrag":
-            return _lightrag_query(req)
-
-        from rag_ingest import chat
-        # The fallback model is this service's own `ingest-model` setting, not
-        # the deployment's `.env` (D9): this process is where the generation
-        # happens, so its saved value is what the answer must use and report.
-        # `chat.answer` would otherwise default to `settings.chat_model`.
-        default_chat, default_embedding = settings_module.ingest_model()
-        chat_model = req.chat_model or default_chat
-        embedding_model = req.embedding_model or default_embedding
-        kwargs: dict = {}
-        if req.top_k is not None:
-            kwargs["top_k"] = req.top_k
-        if req.temperature is not None:
-            kwargs["temperature"] = req.temperature
-        if req.max_tokens is not None:
-            kwargs["max_tokens"] = req.max_tokens
-        kwargs["chat_model"] = chat_model
-        kwargs["embedding_model"] = embedding_model
-        if req.collection_name:
-            kwargs["collection_name"] = req.collection_name
-        try:
-            result = chat.answer(req.message, **kwargs)
-        except ValueError as exc:
-            # `chat.retrieve` refuses a collection built with another embedding
-            # model. That is a conflict between the chosen model and the index,
-            # not a server fault, so it answers 409 with the sentence naming the
-            # mismatch instead of letting the `ValueError` become a bare 500.
-            raise HTTPException(409, str(exc)) from exc
-        return {**result, "model": chat_model, "embedding_model": embedding_model}
+        return _lightrag_query(req)
 
 
 def _lightrag_query(req: QueryRequest) -> dict:

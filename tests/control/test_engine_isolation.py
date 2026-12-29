@@ -20,15 +20,22 @@ from rag_core import engines
 
 
 # ------------------------------------------------------------ name mapping
-def test_native_engine_uses_the_workbench_stores(monkeypatch) -> None:
+def test_the_retired_native_engine_maps_onto_lightrag(monkeypatch) -> None:
+    """`native` no longer has stores of its own.
+
+    The workbench's character chunker and `MILVUS_COLLECTION` were retired, so a
+    caller still sending `native` — an old client, a stored setting — must land
+    on LightRAG rather than be refused or reach a collection nothing writes.
+    """
     monkeypatch.setattr(engines, "settings",
                         SimpleNamespace(minio_bucket="bucket1", collection="native_coll",
                                         lightrag_minio_bucket="bucket2",
                                         lightrag_workspace="ws", embedding_model="m",
                                         embedding_dimension=3))
 
-    assert engines.minio_bucket("native") == "bucket1"
-    assert engines.collection_name("native") == "native_coll"
+    assert engines.normalize_engine("native") == "lightrag"
+    assert engines.minio_bucket("native") == "bucket2"
+    assert engines.collection_name("native") == "ws_chunks_m_3d"
 
 
 def test_lightrag_engine_uses_its_own_bucket_and_collection(monkeypatch) -> None:
@@ -53,9 +60,11 @@ def test_unknown_engine_is_rejected() -> None:
         engines.normalize_engine("neo4j")
 
 
-def test_a_legacy_row_without_engine_is_native() -> None:
-    assert engines.document_engine({"id": "d1"}) == "native"
-    assert engines.document_engine({"engine": ""}) == "native"
+def test_every_document_row_answers_lightrag() -> None:
+    """A legacy row saying `native` described a collection that is gone."""
+    assert engines.document_engine({"id": "d1"}) == "lightrag"
+    assert engines.document_engine({"engine": ""}) == "lightrag"
+    assert engines.document_engine({"engine": "native"}) == "lightrag"
     assert engines.document_engine({"engine": "lightrag"}) == "lightrag"
 
 

@@ -11,10 +11,8 @@ It imports `rag_core` and `rag_storage`; it never imports `rag_split` or
 """
 from __future__ import annotations
 
-from rag_ingest import (chat, embedding, ingest, jobs, prefetch, routes, settings,
-                        strategies)
+from rag_ingest import ingest, jobs, prefetch, routes, settings, strategies
 
 APP_NAME = "rag-ingest"
 
-__all__ = ["chat", "embedding", "ingest", "jobs", "prefetch", "routes",
-           "settings", "strategies"]
+__all__ = ["ingest", "jobs", "prefetch", "routes", "settings", "strategies"]

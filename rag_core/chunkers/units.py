@@ -1,7 +1,10 @@
-"""Which unit each engine measures `chunk_size` in.
+"""Which unit a chunker measures `chunk_size` in.
 
-The native collection chunks characters; LightRAG chunks tokens. A caller that
-mixed them would change a document's index without changing any setting.
+LightRAG chunks tokens and is the only engine this build indexes with; the
+character chunker is kept for `content_hash` and for the dispatch in
+`document.py`, which a legacy `native` caller can still reach. A caller that
+mixed the two units would change a document's index without changing any
+setting.
 """
 from __future__ import annotations
 

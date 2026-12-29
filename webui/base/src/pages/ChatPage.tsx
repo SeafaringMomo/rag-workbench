@@ -45,30 +45,27 @@ const MODES = [
   { value: 'naive', label: '仅向量' },
 ] as const
 
-type Engine = 'lightrag' | 'native'
-
 /**
  * Ask an indexed store.
  *
- * `lightrag` uses the graph index; `native` uses the workbench chunk store and
- * takes `use_rag` instead of a retrieval mode. The two engines are exclusive,
- * so the controls switch with the selected one. Answers render as sanitised
- * Markdown in both cases.
+ * LightRAG is the only retrieval engine — the workbench chunk store was
+ * retired — so this asks the graph index and picks a retrieval mode. Answers
+ * render as sanitised Markdown.
  */
 export default function ChatPage() {
   const [message, setMessage] = useState('')
-  const [engine, setEngine] = useState<Engine>('lightrag')
   const [mode, setMode] = useState<(typeof MODES)[number]['value']>('mix')
-  const [useRag, setUseRag] = useState(true)
   const [topK, setTopK] = useState(5)
   const [turns, setTurns] = useState<Turn[]>([])
 
   const ask = useMutation({
     mutationFn: (question: string) => post<ChatResponse>('/api/chat', {
       message: question,
-      use_rag: engine === 'native' ? useRag : false,
-      engine,
-      lightrag_mode: engine === 'lightrag' ? mode : 'mix',
+      // `use_rag` is the retired native branch's switch; LightRAG answers from
+      // its own index either way, so it stays off.
+      use_rag: false,
+      engine: 'lightrag',
+      lightrag_mode: mode,
       top_k: topK,
       conversation_history: turns.slice(-10).map(turn => ({
         role: turn.role, content: turn.content,
@@ -107,33 +104,14 @@ export default function ChatPage() {
       <Card title="对话" hint="选择引擎与检索参数；清空只影响本次会话的对话记录。">
         <div className="toolbar">
           <label className="field">
-            <span className="field__label">引擎</span>
-            <select className="select" value={engine}
-                    onChange={event => setEngine(event.target.value as Engine)}>
-              <option value="lightrag">LightRAG 图谱</option>
-              <option value="native">原生检索</option>
+            <span className="field__label">检索模式</span>
+            <select className="select" value={mode}
+                    onChange={event => setMode(event.target.value as typeof mode)}>
+              {MODES.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
             </select>
           </label>
-          {engine === 'lightrag' ? (
-            <label className="field">
-              <span className="field__label">检索模式</span>
-              <select className="select" value={mode}
-                      onChange={event => setMode(event.target.value as typeof mode)}>
-                {MODES.map(option => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label className="field">
-              <span className="field__label">检索</span>
-              <span className="checkbox" title="关闭后不检索，直接由模型回答">
-                <input type="checkbox" checked={useRag}
-                       onChange={event => setUseRag(event.target.checked)} />
-                <span className="checkbox__title">使用检索</span>
-              </span>
-            </label>
-          )}
           <label className="field" style={{ width: 90, flex: '0 0 auto' }}>
             <span className="field__label">Top K</span>
             <input className="input" type="number" min={1} max={30} value={topK}

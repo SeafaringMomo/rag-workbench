@@ -147,33 +147,6 @@ def test_an_archived_document_is_recorded_as_chunked(client, staged, monkeypatch
     assert row["status"] == "chunked"
 
 
-def test_the_embedding_model_guard_reads_the_rows_this_service_writes(
-        client, monkeypatch) -> None:
-    """`chat.retrieve` refuses a collection indexed with another embedding model.
-
-    The guard reads `documents WHERE status='ready' AND embedding_model<>''`; with
-    nothing writing those rows it was always empty and never fired. Seed two
-    `ready` rows on one collection with two models, and the mismatch must raise.
-    """
-    import rag_core.model_registry as models
-    from rag_core.usage_store import connection
-    from rag_ingest import chat
-
-    monkeypatch.setattr(models.registry, "embed",
-                        lambda texts, model=None: [[0.1]] * len(texts))
-    with connection() as db:
-        db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
-                   "collection_name,embedding_model) VALUES(?,?,?,?,?,?,?)",
-                   ("d-a", "a", "ready", "x", "t", "c1", "m-a"))
-        db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
-                   "collection_name,embedding_model) VALUES(?,?,?,?,?,?,?)",
-                   ("d-b", "b", "ready", "x", "t", "c1", "m-b"))
-
-    with pytest.raises(ValueError, match="m-a"):
-        chat.retrieve("问", collection_name="c1", embedding_model="m-c")
-
-
-# ---------------------------------------------------------------- deletion
 def test_deleting_an_indexed_document_reaches_its_engine(client, monkeypatch) -> None:
     """The route must hand `delete_document` the profile its row recorded.
 
@@ -362,69 +335,3 @@ def test_an_empty_target_set_is_refused(client) -> None:
 
 
 # --------------------------------------------------- native query uses the setting
-def test_native_query_honours_the_saved_chat_model(client, monkeypatch) -> None:
-    """The native answer uses this service's `ingest-model`, not the .env default.
-
-    `/v1/query`'s native branch ran `chat.answer` without naming a model, so the
-    answer would use the deployment's `CHAT_MODEL` while the response reported
-    the saved one. Both must be the saved value (D9).
-    """
-    from rag_ingest import chat
-
-    client.put("/v1/settings/ingest-model",
-               json={"values": {"chat_model": "m-native"}})
-    seen: dict = {}
-    monkeypatch.setattr(chat, "answer",
-                        lambda message, **kw: seen.update(kw) or {
-                            "answer": "ok", "sources": []})
-
-    body = client.post("/v1/query", json={"message": "hi"}).json()
-
-    assert body["model"] == "m-native"
-    assert seen["chat_model"] == "m-native"
-
-
-# ------------------------------------------------------- query error contract
-def test_a_model_mismatch_is_a_409_not_an_unhandled_500(client, monkeypatch) -> None:
-    """`chat.retrieve` refuses a collection built with another model.
-
-    That refusal used to escape as an unhandled `ValueError` → HTTP 500, which
-    the chat page rendered as a generic "server error". A 409 names the conflict
-    so the control plane's `/api/chat` forward can carry the sentence through.
-    """
-    from rag_ingest import chat
-
-    def mismatch(*_a, **_k):
-        raise ValueError("collection was built with bge-m3")
-
-    monkeypatch.setattr(chat, "answer", mismatch)
-
-    response = client.post("/v1/query", json={"message": "hi"})
-
-    assert response.status_code == 409
-    assert "bge-m3" in response.json()["detail"]
-
-
-def test_a_native_query_is_recorded_in_the_chat_domain(client, monkeypatch) -> None:
-    """The chat process is the ingest service now, so its call is a chat cost.
-
-    Without the scope the row would land in `other`, and the usage page's chat
-    row would stay empty however much was asked.
-    """
-    from rag_core import usage_store
-    from rag_ingest import chat
-
-    def answer(message, **kw):
-        # A model call inside the request; its domain must be `chat`.
-        usage_store.record_usage("recorded-model", "rag_chat", input_tokens=1,
-                                 output_tokens=1)
-        return {"answer": "ok", "sources": []}
-
-    monkeypatch.setattr(chat, "answer", answer)
-
-    client.post("/v1/query", json={"message": "hi"})
-
-    with usage_store.connection() as db:
-        domains = {row["domain"] for row in db.execute(
-            "SELECT DISTINCT domain FROM usage")}
-    assert domains == {"chat"}

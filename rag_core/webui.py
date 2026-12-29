@@ -156,3 +156,43 @@ def install_cors(app: FastAPI, origins: Sequence[str]) -> None:
         return
     app.add_middleware(CORSMiddleware, allow_origins=allowed,
                        allow_methods=["*"], allow_headers=["*"])
+
+
+# --------------------------------------------------------------- service auth
+SERVICE_TOKEN_HEADER = "X-Service-Token"
+
+
+def install_service_token(app: FastAPI, token: str,
+                          *, exempt_paths: Sequence[str] = ("/v1/healthz",)) -> None:
+    """Refuse a request that does not carry the control plane's token.
+
+    The two services have no authentication of their own, so a bound-to-LAN
+    deployment was open to anything that could reach port 8101/8102. `SERVICE_TOKEN`
+    used to be sent by the control plane and ignored here — a guard that only
+    looked configured. With a token set, every request must carry it; health
+    checks are exempt so a probe can still tell "refused" from "not running".
+
+    An **empty** token leaves the service open, on purpose: it keeps a loopback
+    deployment (the default) working without configuration. Exposure is then
+    bounded by the bind address and firewall, which the README says.
+    """
+    if not token:
+        return
+
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request as StarletteRequest
+    from starlette.responses import JSONResponse
+
+    exempt = set(exempt_paths)
+
+    class _ServiceTokenMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: StarletteRequest, call_next):
+            if request.url.path in exempt:
+                return await call_next(request)
+            if request.headers.get(SERVICE_TOKEN_HEADER) != token:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "missing or invalid service token"})
+            return await call_next(request)
+
+    app.add_middleware(_ServiceTokenMiddleware)

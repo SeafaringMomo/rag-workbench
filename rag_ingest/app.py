@@ -26,7 +26,7 @@ from rag_ingest import jobs
 from rag_ingest.routes import router
 from rag_core.logging_config import configure_logging
 from rag_core.proxy.client import ServiceError
-from rag_core.webui import install_cors, register_spa
+from rag_core.webui import install_cors, install_service_token, register_spa
 from rag_ingest.strategies import register_builtin
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,9 @@ app = FastAPI(title="rag-ingest", version=APP_VERSION, lifespan=lifespan)
 # The browser loads this page from the base UI's origin and calls this service
 # cross-origin, so only that origin needs allowing. Empty list → no middleware.
 install_cors(app, settings.webui_base_origin_list)
+# With `SERVICE_TOKEN` set, only a caller carrying it is served (health
+# checks stay open so a probe can tell "refused" from "not running").
+install_service_token(app, settings.service_token)
 
 
 @app.exception_handler(ServiceError)

@@ -23,8 +23,10 @@ def chunk_document(engine: str, document: dict, chunk_size: int | None = None,
                    chunk_overlap: int | None = None) -> list[Chunk]:
     """Split `document` with the fixed window chunker for `engine`.
 
-    Empty when it has no text. LightRAG measures in tokens and the native engine
-    in characters; the caller passes the size in that engine's own unit.
+    Empty when it has no text. LightRAG measures in tokens and the character
+    chunker in characters; the caller passes the size in that engine's own unit.
+    Only `lightrag` is selected by the pipeline — the character branch survives
+    for a caller that names it explicitly.
     """
     unit_engine = (engine or "").strip().lower()
     text = document_text(document)

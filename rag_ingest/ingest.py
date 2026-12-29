@@ -146,24 +146,16 @@ def plan(*, minio: bool, milvus: bool, neo4j: bool) -> IngestPlan:
                       warnings=warnings)
 
 
-def strategy_for(profile: str, engine: str | None = None) -> str:
-    """Which strategy owns a profile, for the engine the caller selected.
+def strategy_for(profile: str) -> str:
+    """Which strategy owns a profile.
 
     `archive` writes no index, so it has no strategy to run: the dispatcher
-    archives and stops.
-
-    Otherwise `engine` decides, and it must: the ingest page records the engine
-    on every document (`ingest_engine()`, D11), the chat page's native branch
-    reads `MILVUS_COLLECTION`, and `char_chunk` is the only writer of that
-    collection. Returning `lightrag-graph` unconditionally — which it did until
-    now — meant the native collection was never created, so "原生检索" always
-    answered 「知识库中还没有可用的相关内容」 no matter how many documents had
-    been ingested. `None` keeps LightRAG, which is what every caller predating
-    the engine switch meant.
+    archives and stops. Everything else is LightRAG's — it is the only engine
+    this build indexes with, since the workbench's own Milvus collection was
+    retired (it duplicated a write that LightRAG already does, and the two
+    disagreed about which storage switches they honoured).
     """
-    if profile == PROFILE_ARCHIVE:
-        return "none"
-    return "char-chunk" if (engine or "").strip().lower() == "native" else "lightrag-graph"
+    return "none" if profile == PROFILE_ARCHIVE else "lightrag-graph"
 
 
 def _index_request(doc_id: str, filename: str, chunks, text: str, manifest: dict,
@@ -179,17 +171,12 @@ def _index_request(doc_id: str, filename: str, chunks, text: str, manifest: dict
 
 def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
                     plan: IngestPlan, strategy: str | None = None,
-                    engine: str | None = None,
                     snapshot: RunSettings | None = None,
                     progress=None) -> dict:
     """Write one staged document to the selected stores.
 
     Raises after recording the failure on the job item, so a batch can carry on
     with the next document.
-
-    `engine` is the selected index family (`native` / `lightrag`); it picks the
-    strategy when `strategy` is not given. Without it the native collection was
-    never written — see `strategy_for`.
     """
     from rag_ingest import strategies
 
@@ -199,7 +186,7 @@ def ingest_document(*, job_id: str, doc_id: str, targets: Targets,
     # Idempotent: the app registers at startup, but a direct caller (a test, a
     # script, a worker process) would otherwise see an empty registry.
     strategies.register_builtin()
-    chosen = strategy or strategy_for(plan.profile, engine)
+    chosen = strategy or strategy_for(plan.profile)
     # Looked up *before* the first write: a typo must not archive half a document
     # and then discover the strategy does not exist.
     registered = (None if chosen == "none" else strategies.get(chosen))

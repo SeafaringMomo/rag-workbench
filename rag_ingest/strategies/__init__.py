@@ -65,10 +65,9 @@ def register_builtin() -> None:
     be imported first, and a test could observe a half-populated registry.
     Idempotent.
     """
-    from rag_ingest.strategies.char_chunk import CharChunkStrategy
     from rag_ingest.strategies.lightrag_graph import LightRAGGraphStrategy
 
-    for strategy in (CharChunkStrategy(), LightRAGGraphStrategy()):
+    for strategy in (LightRAGGraphStrategy(),):
         register(strategy)
 
 
