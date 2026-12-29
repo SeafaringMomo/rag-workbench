@@ -1,7 +1,6 @@
 """Chat, embedding and LightRAG-status routes.
 
-Two retrieval engines answer through one endpoint: `native` (chunk store + chat)
-and `lightrag` (graph index). The engine and the index live in `rag-ingest`, so
+LightRAG is the only retrieval engine, and its index lives in `rag-ingest`, so
 `/api/chat` and `/api/lightrag/status` are thin HTTP forwards to that service —
 building an engine here would be a second instance on the same namespace.
 
@@ -26,7 +25,7 @@ from rag_workbench.api.model_guard import validate_model_selection
 
 router = APIRouter()
 
-# A native answer runs a retrieval plus a generation; a LightRAG answer may run
+# A LightRAG answer runs a retrieval plus a generation, and may run
 # entity extraction. Both are bounded so a stuck service does not hold a slot
 # for the whole `SERVICE_CALL_TIMEOUT` (30 minutes).
 _QUERY_TIMEOUT = 300
@@ -34,6 +33,8 @@ _QUERY_TIMEOUT = 300
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=30000)
+    # `False` means "answer without retrieving": the plain-chat path below, a
+    # pure model call that stays in this process. Retrieval is lightrag's.
     use_rag: bool = False
     top_k: int = Field(default=5, ge=1, le=30)
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -41,11 +42,12 @@ class ChatRequest(BaseModel):
     chat_model: str | None = None
     embedding_model: str | None = None
     collection_name: str | None = None
-    # "native" uses the workbench chunk store; "lightrag" uses the graph index.
-    engine: str = Field(default="native", pattern="^(native|lightrag)$")
+    # Only LightRAG retrieves now; `native` is still accepted so an old client
+    # is not refused, and is mapped onto it below.
+    engine: str = Field(default="lightrag", pattern="^(native|lightrag)$")
     lightrag_mode: str = Field(default="mix", pattern="^(local|global|hybrid|naive|mix)$")
-    # Completed question/answer turns. Only LightRAG forwards them to the
-    # answering LLM; the native branch builds its own single-turn prompt.
+    # Completed question/answer turns, forwarded to the answering LLM. The
+    # plain-chat path builds its own single-turn prompt instead.
     conversation_history: list[dict[str, str]] = Field(default_factory=list, max_length=40)
 
 
@@ -57,7 +59,7 @@ class EmbedRequest(BaseModel):
 async def chat(req: ChatRequest):
     try:
         history = _clean_history(req.conversation_history)
-        if req.engine == "lightrag" or req.use_rag:
+        if req.use_rag or req.engine == "lightrag":
             return await _forward_query(req, history)
         return _plain_chat(req, history)
     except HTTPException:
@@ -71,10 +73,9 @@ async def chat(req: ChatRequest):
 async def _forward_query(req: ChatRequest, history: list[dict[str, str]]) -> dict:
     """Ask `rag-ingest`'s `/v1/query`, mapping `ChatRequest` → `QueryRequest`.
 
-    Both engines reach retrieval here; the service is where the index and the
-    engine live. The service already reports `model` and `usage` in both
-    branches, so the body comes back unchanged apart from the engine/mode echo
-    the chat page renders. The service call is blocking (`httpx` sync client),
+    The service is where the index and the engine live, and it reports `model`
+    and `usage` itself, so the body comes back unchanged apart from the
+    engine/mode echo the chat page renders. The service call is blocking (`httpx` sync client),
     so it runs in a worker thread and is bounded: extraction or a long retrieval
     must not hold the request loop.
     """
@@ -83,7 +84,7 @@ async def _forward_query(req: ChatRequest, history: list[dict[str, str]]) -> dic
     validate_model_selection(chat_model, embedding_model)
     payload: dict = {
         "message": req.message,
-        "engine": req.engine,
+        "engine": "lightrag",
         "top_k": req.top_k,
         "temperature": req.temperature,
         "max_tokens": req.max_tokens,
@@ -92,12 +93,11 @@ async def _forward_query(req: ChatRequest, history: list[dict[str, str]]) -> dic
         "collection_name": req.collection_name,
         "conversation_history": history,
     }
-    if req.engine == "lightrag":
-        # The graph retriever is asked for a wider candidate pool than it
-        # returns; `chunk_top_k` is how many of them end up in the answer.
-        payload["mode"] = req.lightrag_mode
-        payload["top_k"] = min(max(req.top_k * 10, 20), 200)
-        payload["chunk_top_k"] = req.top_k
+    # The graph retriever is asked for a wider candidate pool than it returns;
+    # `chunk_top_k` is how many of them end up in the answer.
+    payload["mode"] = req.lightrag_mode
+    payload["top_k"] = min(max(req.top_k * 10, 20), 200)
+    payload["chunk_top_k"] = req.top_k
     try:
         result = await asyncio.wait_for(
             asyncio.to_thread(lambda: ingest_client().request(
@@ -105,9 +105,7 @@ async def _forward_query(req: ChatRequest, history: list[dict[str, str]]) -> dic
             timeout=_QUERY_TIMEOUT)
     except asyncio.TimeoutError:
         raise HTTPException(504, "The chat request timed out") from None
-    if req.engine == "lightrag":
-        return {**result, "engine": "lightrag", "mode": req.lightrag_mode}
-    return result
+    return {**result, "engine": "lightrag", "mode": req.lightrag_mode}
 
 
 def _plain_chat(req: ChatRequest, history: list[dict[str, str]]) -> dict:

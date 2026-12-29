@@ -1,9 +1,8 @@
 # rag-workbench — a document split and ingest workbench
 
 A single-user RAG workbench that keeps parsing, splitting, indexing and
-question answering as separate, individually repeatable steps — and can index
-the same source text into either of two mutually exclusive retrieval engines:
-the workbench's own **native** vector store, or a **LightRAG** graph index.
+question answering as separate, individually repeatable steps. Indexing and
+retrieval both run on **LightRAG**, the graph-capable engine.
 
 > Version `v0.2.0`. 中文文档: [README.md](README.md)
 
@@ -29,9 +28,6 @@ writes. The steps are partitioned accordingly:
 - **Three stores, independently controlled.** MinIO (objects), Milvus
   (vectors) and Neo4j (graph) are orthogonal; graph extraction can be skipped
   per document.
-- **Two engines, mutually exclusive.** A document is indexed by exactly one
-  engine, which determines the chunking strategy and every storage location,
-  so a document cannot diverge between two indexes.
 - **A single storage selection point.** Business code references ports and
   never the backend; switching the storage path requires one environment
   variable.
@@ -56,7 +52,7 @@ parsing. One of `rag-split`'s two tabs, beside Conversion |
 | Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode |
 | Conversion | Batch MinerU conversion to a unified JSON schema + Markdown, downloadable as ZIP; artifacts are local first, optionally mirrored to MinIO |
 | Token usage | Calls and tokens per model, counted per domain (split / ingest / chat) |
-| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown. `engine` does take effect (see §3); the per-job target inputs decide which stores are written only under `engine=lightrag`. The control plane keeps only the model picker and the storage endpoints |
+| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown, and `engine` has exactly one valid value, `lightrag`. The control plane keeps only the model picker and the storage endpoints |
 
 **Chunkers**
 
@@ -147,34 +143,22 @@ rag_core      -> none
 - Every write records a row through `rag_storage/audit/storage_ops.py`, keeping
   the direct path comparable with the gateway's own audit log.
 
-**Engine → storage map** (defined once, in `rag_core/engines.py`):
+**Storage map** (defined once, in `rag_core/engines.py`):
 
-| engine | Chunking | MinIO | Milvus | Graph |
-| --- | --- | --- | --- | --- |
-| `native` | workbench character chunker (see note) | `MINIO_BUCKET` | `MILVUS_COLLECTION` | none |
-| `lightrag` | LightRAG token chunker | `MINIO_BUCKET_LIGHTRAG` | `<workspace>_chunks_<model>_<dim>d` etc. | Neo4j, label `<workspace>` |
+| Chunking | MinIO | Milvus | Graph |
+| --- | --- | --- | --- |
+| LightRAG token chunker | `MINIO_BUCKET_LIGHTRAG` | `<workspace>_chunks_<model>_<dim>d` etc. | Neo4j, label `<workspace>` |
 
-Characters and tokens are not interchangeable, so the two parameter sets stay
-separate.
+LightRAG is the only retrieval engine. The workbench's own character chunker and
+`MILVUS_COLLECTION` were removed: that path duplicated a write LightRAG already
+makes, and the two disagreed about which storage switches they honoured.
+`CHUNK_SIZE` / `CHUNK_OVERLAP` survive for old configuration only and have no
+caller. A stale caller that still sends `native` is mapped onto `lightrag` by
+`normalize_engine()` rather than refused — the storage it named no longer
+exists, and failing the request would only leave the caller stuck.
 
-> **Note:** the `native` row's "workbench character chunker" is the *designed*
-> mapping. A document staged through the split service is always sliced by
-> LightRAG's token chunker (`rag_split/split.py` passes `"lightrag"`), and
-> `char-chunk` only embeds and writes those slices — it never re-chunks, so
-> `CHUNK_SIZE` / `CHUNK_OVERLAP` do not take effect on that path.
-
-> **Current state:** the ingest service's `engine` setting (the `ingest-model`
-> group) selects the storage family — `rag_ingest.ingest.strategy_for()` returns
-> `char-chunk` when the engine is `native` (writing `MILVUS_COLLECTION`) and
-> `lightrag-graph` otherwise. The page has no control for it yet; set it through
-> `/v1/settings/ingest-model` or `DEFAULT_ENGINE` in `.env`.
->
-> **`native` ignores the three storage switches.** `char-chunk` writes only
-> `MILVUS_COLLECTION`: it never writes Neo4j (ticked or not), and it writes
-> vectors whether or not Milvus is ticked. The profile matrix above therefore
-> holds only for `engine=lightrag`. Native retrieval needs at least one document
-> ingested as `native`; with LightRAG-only ingests `MILVUS_COLLECTION` does not
-> exist and the native branch keeps answering 「知识库中还没有可用的相关内容」.
+`/v1/query` therefore has no engine branch: it always answers through LightRAG,
+and `QueryRequest.engine` already defaults to `"lightrag"`.
 
 **One LightRAG engine, and only in `rag-ingest`.** Its working directory holds
 the document/entity KV shards and its storages are bound to the resolved Milvus

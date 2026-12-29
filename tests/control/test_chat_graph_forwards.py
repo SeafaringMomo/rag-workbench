@@ -41,22 +41,20 @@ def _query_call(services) -> tuple:
 
 
 # --------------------------------------------------------------------- chat
-def test_chat_forwards_the_native_query(client, services) -> None:
+def test_a_stale_native_engine_still_retrieves_through_lightrag(client, services) -> None:
+    """`native` no longer has an index, but an old client must not break.
+
+    The engine it names was deleted, so the request is forwarded as LightRAG —
+    answering with a "no such engine" error would only strand the caller.
+    """
     body = client.post("/api/chat", json={
         "message": "q?", "engine": "native", "use_rag": True, "top_k": 5,
-        "temperature": 0.2, "max_tokens": 64,
-        "chat_model": "cm", "embedding_model": "em",
-        "collection_name": "coll"}).json()
+        "chat_model": "cm", "embedding_model": "em"}).json()
 
     sent = json_body(_query_call(services))
     assert sent["message"] == "q?"
-    assert sent["engine"] == "native"
-    assert sent["top_k"] == 5
-    assert sent["temperature"] == 0.2
-    assert sent["max_tokens"] == 64
-    assert sent["chat_model"] == "cm"
-    assert sent["embedding_model"] == "em"
-    assert sent["collection_name"] == "coll"
+    assert sent["engine"] == "lightrag"
+    assert body["engine"] == "lightrag"
     # The service's own answer is passed through, model included.
     assert body["answer"] == "forwarded answer"
 
