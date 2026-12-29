@@ -15,10 +15,10 @@
 | 1 | **模型端点**（OpenAI 兼容） | 原文片段（提示词与切片正文） | AI 切分、问答对、图谱抽取、问答 | 停用对应功能 |
 | 2 | **模型端点**（embedding） | 切片正文 | 入库写入向量、直接 embedding | 不执行入库 |
 | 3 | **MinerU** | **整份原始文件** | 解析 PDF / Office / 图片 | 文本类文件不触发；或停用 MinerU 回退 |
-| 4 | **存储网关**（rag-store） | 切分产物、向量、图节点与边 | 入库、删除、查询 | `STORAGE_BACKEND=direct` |
-| 5 | **Milvus / MinIO / Neo4j 直连** | 同出口 4 | 同上，后端为 direct 时 | 无法关闭；需保证网络可达或停用对应功能 |
-| 6 | **MinIO 预签名直传** | 对象字节 | 读取超过内联上限的对象 | 提高 `RAG_STORE_MAX_INLINE_KB` |
-| 7 | **LightRAG → Milvus / Neo4j** | 向量、图谱 | LightRAG 入库与查询 | **不经过网关**，直连数据库 |
+| 4 | **存储网关**（rag-store） | 切分产物（归档）、图谱读取请求 | 勾选 MinIO 的入库、图谱页读取、健康检查 | `STORAGE_BACKEND=direct` |
+| 5 | **Milvus / MinIO / Neo4j 直连** | 同出口 4，外加 LightRAG 的索引写入 | 同上，后端为 direct 时；LightRAG 的写入永远直连 | 无法关闭；需保证网络可达或停用对应功能 |
+| 6 | **MinIO 预签名直读** | 对象字节 | 读取超过内联上限的对象 | 提高 `RAG_STORE_MAX_INLINE_KB` |
+| 7 | **LightRAG → Milvus / Neo4j** | 向量、图谱 | LightRAG 入库 | **不经过网关**，直连数据库 |
 
 各端点地址均取自 `.env`：`AI_BASE_URL`（1、2）、`MINERU_URL`（3）、
 `RAG_STORE_PUBLIC_URL` 或 host/port（4、6）、`MILVUS_URI` / `NEO4J_URI`（5、7）。
@@ -83,7 +83,7 @@ LightRAG 自己的抽取提示词，每次处理一批切片。
 | 实体/关系抽取指令（LightRAG 内置英文提示词） | 是 |
 
 **成本与外发规模**：勾选 Neo4j 时每个切片至少触发一次调用，是本系统中规模最大的一类
-外发。无需图谱时采用 `vectors` profile 可完全避免。
+外发。不抽取图谱时采用 `vectors` profile（`skip_kg`）可完全避免。
 
 ### 2.4 问答
 
@@ -147,18 +147,24 @@ form: backend, effort, parse_method, lang_list, formula_enable, table_enable, ..
 
 | 操作 | 发送内容 |
 |---|---|
-| 归档 | 原件字节（base64）+ 四个切分产物 + 文件名（object key） |
-| 写向量 | 切片正文、向量（base64 float32）、页码、章节、标题、URL、doc_name、embedding 模型 |
-| 读向量 | 查询向量、`top_k`、过滤条件 |
-| 写图 | 实体 id、类型、描述、来源切片 id、文件路径；边的两端与描述 |
-| 删除 | 文档 / 集合 / 节点 / 边的标识 |
+| 归档（入库） | 原件字节（base64）+ 四个切分产物 + 文件名（object key） |
+| 列对象（入库前探测） | bucket 名与前缀，无业务数据 |
+| 读图谱 | `workspace`、实体 id / 名称、深度与节点上限；返回节点与边 |
+| 列工作区 | `workspace` 参数；返回命名空间与计数 |
 | 健康检查 | 无业务数据 |
 
 **不发送**：模型 API key、`.env` 的其他内容、其他文档的内容（每次请求仅针对一份文档或一次
 查询）。
 
+**写向量与写图两行已从这张表移除**：`VectorPort.upsert` 与 `GraphPort.upsert_nodes` /
+`upsert_edges` 都已没有调用方——往 Milvus 与 Neo4j 写索引的是 LightRAG 自己的 SDK
+存储（出口 7），不经过网关。**删除亦然**：入库服务的删除只让 LightRAG 的
+`adelete_by_doc_id` 清索引并删本地暂存，既不调用 `objects().remove` 也不调用
+`vectors().delete_document`，所以网关收不到删除请求。
+
 **审计**：网关自行记录每次请求；工作台另记一行 `storage_ops`（后端、操作、目标、字节数、
-耗时、状态），两条路径均可查。
+耗时、状态）。目前只有对象写入（`objects.put`）与向量写入（`vectors.upsert`）会写这一行，
+后者已无调用方；图谱读取不写审计行。
 
 ---
 
@@ -178,10 +184,10 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 
 ---
 
-## 7. 出口 6：预签名直传（不经过网关）
+## 7. 出口 6：预签名直读（不经过网关）
 
-读取超过 `RAG_STORE_MAX_INLINE_KB` 的对象时，网关返回 413 并给出预签名 URL；工作台随后
-**直接向 MinIO 获取字节**。
+**只读方向上存在预签名**：读取超过 `RAG_STORE_MAX_INLINE_KB` 的对象时，网关返回 413 并
+给出预签名 URL；工作台随后**直接向 MinIO 获取字节**。
 
 ```
 工作台 ──413+presign──► 网关
@@ -192,10 +198,12 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 |---|---|
 | 网关审计 | **不包含此次读取** |
 | 网络策略 | 工作台须能访问 MinIO 的 9000 端口 |
-| 工作台记录 | 自行写入一行 `storage_ops`（`operation=objects.get`，含实际字节数） |
 | 避免方式 | 提高 `RAG_STORE_MAX_INLINE_KB`，使对象经内联读取 |
 
-写入方向同理：超过内联上限的上传亦经预签名 PUT。
+**写入没有预签名。** `StoreObjectAdapter.put()` 一律把字节 base64 内联在请求体里
+（`rag_storage/adapters/store/objects.py:put`），超过内联上限的上传也走同一条路，不会
+改道直传 MinIO。因此"原件的上传经预签名绕过网关审计"并不成立——原件字节总是经过网关，
+并由网关审计。
 
 ---
 
@@ -203,11 +211,15 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 
 **LightRAG 的向量与图谱不经过存储网关**，而是按 `MILVUS_URI` / `NEO4J_URI` 直连。因此：
 
-- 网关的权限与审计**不覆盖** LightRAG 的入库与查询；
-- 同一份数据可经两条路径到达数据库（工作台 native 路径经网关，LightRAG 路径直连）；
-- 网络策略上，工作台主机须能直连 Milvus 与 Neo4j。
+- 网关的权限与审计**不覆盖** LightRAG 的入库写入；
+- 图谱**读取**走的是存储端口（`STORAGE_BACKEND=store` 时即网关），与写入是两条路径：
+  同一份图数据由 LightRAG 直连写入，由网关读出；
+- 网络策略上，工作台主机须能直连 Milvus 与 Neo4j（写入）；若要让图谱页经网关读取，
+  还须能访问网关。
 
-工作台对 LightRAG 的审计采用事后核对（切片哈希、入库前后计数），而非逐请求审计。
+工作台对 LightRAG 的写入没有逐请求审计：请求由 LightRAG 的 SDK 存储发出，不经过
+`rag_storage/audit/storage_ops.py`。可核对的是入库账本里每个文档的写入记录（`status`、
+集合名、数据库名、`embedding_model`），而不是每次 Milvus/Neo4j 调用的明细。
 
 ---
 
@@ -225,14 +237,14 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 ### 9.2 只写向量（`vectors`）
 
 ```
-外发：模型端点（embedding）；存储网关或 Milvus 直连
-不外发：图谱抽取相关的 LLM 调用（由 skip_kg 跳过）
+外发：模型端点（embedding）；Milvus / Neo4j 直连（LightRAG 的存储）
+不外发：图谱抽取相关的 LLM 调用（由 skip_kg 跳过）；不选 MinIO 时不写对象存储
 ```
 
 ### 9.3 全量（`full`）
 
 ```
-外发：embedding + 图谱抽取 LLM + 存储
+外发：embedding + 图谱抽取 LLM + Milvus / Neo4j 直连 +（勾选 MinIO 时）存储网关
 ```
 
 ### 9.4 只归档（`archive`）
@@ -241,6 +253,10 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 外发：存储网关（对象写入）
 不外发：模型端点（不向量化、不抽取）
 ```
+
+> 注：与 profile 名字不符的是，引擎缓存目前一律按 `full` 的存储组合构造
+> （`rag_ingest/strategies/engine_cache.py:_build()`），所以选了 `graph` 也会写向量、
+> 产生 embedding 外发；`archive` 不构造引擎，仍然只写对象。
 
 ### 9.5 问答
 
@@ -256,9 +272,9 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 |---|---|
 | 模型端点 | AI 切分、问答对、入库（需向量或图谱）、问答均不可用；固定切分与本地解析仍可用 |
 | MinerU | PDF / Office / 图片解析失败，或回退 MarkItDown；文本类文件不受影响 |
-| 存储网关（`STORAGE_BACKEND=store`） | 入库、删除、向量查询不可用；切分不受影响 |
-| 网关不可用但 `direct` 可用 | 入库继续，改经 SDK |
-| Milvus / Neo4j | 对应的读写与图谱功能不可用 |
+| 存储网关（`STORAGE_BACKEND=store`） | 勾选 MinIO 的入库归档、图谱页读取不可用（报错或按 `direct` 回退）；LightRAG 的索引写入走 SDK 直连，不受影响；切分不受影响 |
+| 网关不可用但 `direct` 可用 | 归档与图谱读取改经 SDK，入库继续 |
+| Milvus / Neo4j | 对应的索引写入与图谱功能不可用；`archive` 入库仍可用 |
 
 ---
 
@@ -274,6 +290,8 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 | MinerU 发送整份文件 | `rag_core/parsing/mineru_client.py` `_files` |
 | MinerU 的触发规则 | `rag_core/parsing/convert.py` `parse_document` |
 | 存储请求的字段 | `rag_storage/adapters/store/{objects,vectors,graphs}.py` |
-| 预签名路径 | `rag_storage/adapters/store/objects.py` `_get_presigned` |
+| 预签名只用于读取 | `rag_storage/adapters/store/objects.py` `put` / `_get_presigned` |
+| 写入走 LightRAG 的 SDK 存储 | `rag_ingest/strategies/engine_cache.py` `_build`（`vector_storage` / `graph_storage`） |
+| 图谱读取走存储端口 | `rag_ingest/routes.py` `_graph_port` / `graph_workspaces` |
 | LightRAG 直连 | `rag_ingest/lightrag/engine.py` 构造参数 |
-| 审计记录 | `rag_storage/audit/storage_ops.py` |
+| 审计记录 | `rag_storage/audit/storage_ops.py`（对象写入与向量写入） |

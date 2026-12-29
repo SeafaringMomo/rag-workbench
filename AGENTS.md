@@ -3,10 +3,11 @@
 ## Project Overview
 
 rag-workbench is a single-user RAG workbench: it converts documents, indexes them,
-and answers questions over them. There are two retrieval engines over the same
-source text — a **native** chunk store (chunk → embed → Milvus) and an optional
-**LightRAG** graph index (chunk → LLM entity/relation extraction → graph +
-vectors).
+and answers questions over them. **LightRAG** is the only engine — a document is
+indexed into its graph + vector stores (chunk → LLM entity/relation extraction →
+graph + vectors). The workbench's own chunk store (character chunker → embed →
+`MILVUS_COLLECTION`) was retired: it duplicated a write LightRAG already makes,
+and the two disagreed about which storage switches they honoured.
 
 Storage (Milvus, MinIO, Neo4j) is reached through a **storage port layer**, backed
 either by rag-store — a separate service in its own repository (`rag-store`,
@@ -30,7 +31,7 @@ rag_core/              contracts and the storage-free shared layer (imports no s
   usage_scope.py       the Token-domain ContextVar (split / ingest / chat / other)
   runtime_settings.py  knob resolution: app_settings > .env
   model_registry.py    model list, calls and accounting
-  engines.py           engine -> storage names (native / lightrag)
+  engines.py           engine -> storage names (LightRAG is the only engine)
   object_keys.py       reversible key naming; the user's filename is kept verbatim
   lightrag_runtime.py  imports the vendored LightRAG tree
   shared/              settings.py (RunSettings snapshot), chunks.py, staging.py
@@ -67,11 +68,9 @@ rag_ingest/            the ingest service (:8102)
   routes.py            /v1 documents, jobs, targets, query, graph, settings, usage
   ingest.py            targets -> profile, dispatch to a strategy, this service's rows
   jobs.py              the job pool and its progress rows
-  chat.py              retrieval answers, with the model-consistency check
   prefetch.py          handoff-package verification (contract + tests kept)
-  embedding.py         ensure collection / insert chunks / delete vectors
   settings.py          ingest / ingest-model
-  strategies/          base (protocol + request), registry, char_chunk, lightrag_graph,
+  strategies/          base (protocol + request), registry, lightrag_graph,
                        engine_cache
   lightrag/            bridge, engine (one event-loop thread), ingest (pre-chunked C)
 rag_workbench/         the control plane (same name, smaller contents)
@@ -188,11 +187,11 @@ name is refused before either backend sees it, and
 `rag_storage/audit/storage_ops.py` records every write so the direct path stays
 comparable with the gateway's own audit log.
 
-**Two engines, one model layer.** `rag_ingest/lightrag/bridge.py` adapts
+**One engine, one model layer.** `rag_ingest/lightrag/bridge.py` adapts
 `rag_core.model_registry` to LightRAG's `llm_model_func` / `EmbeddingFunc`
 contracts, so model selection and token accounting stay single-sourced. LightRAG
-names its Milvus collections `<workspace>_<namespace>_<model>_<dim>d` and therefore
-never reads or writes the workbench's own collection.
+names its Milvus collections `<workspace>_<namespace>_<model>_<dim>d` and is
+therefore the only writer of the chunk vector store.
 
 **LightRAG's storages are the SDK ones, for now.** `LIGHTRAG_VECTOR_STORAGE` /
 `LIGHTRAG_GRAPH_STORAGE` select `MilvusVectorDBStorage` / `Neo4JStorage`, so
@@ -203,7 +202,9 @@ them (2026-12-21; 记录见 rag-store 仓库的
 `RAG-WORKBENCH-API-FEEDBACK.md`). The self-contained client
 that will talk to it — `LightRAG/lightrag/kg/rest_store_client.py`, inside the
 vendored tree so it never imports this package — is written and tested; the
-storages above it wait on the store.
+storages above it wait on the store. This is the one place the write path and the
+read path differ: reads (the graph page, the graph workspace list) go through the
+port, the index write stays on LightRAG's SDK storages.
 
 **The graph page reads the graph port, not the engine.** `rag_ingest`'s
 `/v1/graph/*` handlers call `runtime().graphs()` — the same `GraphPort` every
@@ -222,20 +223,25 @@ edge listings. `STORAGE_BACKEND=store` therefore also serves the graph page,
 while LightRAG's own index writes stay on the SDK storages above — the two are
 separate paths over the same Neo4j, which is why the page needs the selector.
 
-**Engines are exclusive, not layered.** `rag_core/engines.py` owns the
-engine → storage map: `native` writes `MINIO_BUCKET` + `MILVUS_COLLECTION`,
-`lightrag` writes `MINIO_BUCKET_LIGHTRAG` + LightRAG's collections + Neo4j.
-Ingest, retrieval and delete all branch on the `engine` recorded in the ingest
-service's document row, and the workbench chunk sizes are characters while
-LightRAG's are tokens — never copy one into the other.
+**One engine, one storage map.** `rag_core/engines.py` owns the engine →
+storage map: LightRAG writes `MINIO_BUCKET_LIGHTRAG` + its own Milvus collections
++ Neo4j. `ENGINES` holds one entry, and a stale caller that sends `native` is
+mapped onto `lightrag` by `normalize_engine()` rather than refused — the storage
+it named is no longer written or read. Ingest chooses what to write from the
+job's *profile* (the three target switches), retrieval always answers from
+LightRAG (`/v1/query` has no second branch), and delete re-opens the engine named
+by the `ingest_profile` on the document row. Workbench chunk sizes are tokens,
+because LightRAG's are; the character chunker survives only for `content_hash`
+and `rag_core.chunkers.document`'s dispatch, and no engine selects it.
 
-**Chunking is a step of its own.** `rag_core/chunkers/` holds both splitters:
-`char.py` is the workbench character chunker and `token.py` is LightRAG's own
-`chunking_by_fixed_token` (with its `TiktokenTokenizer` and its pre-chunk text
-normalisation); `document.py` dispatches, `units.py` says which unit each engine
-measures in. They live in the contract layer because both planes need the same
-slices. Never re-implement either — a lookalike tokenizer would make the
-downloaded slices differ from the indexed ones.
+**Chunking is a step of its own.** `rag_core/chunkers/` holds the splitters:
+`token.py` is LightRAG's own `chunking_by_fixed_token` (with its
+`TiktokenTokenizer` and its pre-chunk text normalisation) and is the one the
+pipeline uses; `char.py` keeps only `content_hash` and a character splitter that
+`document.py` can still dispatch to but no engine selects; `units.py` says which
+unit a chunker measures in. They live in the contract layer because both planes
+need the same slices. Never re-implement the token chunker — a lookalike
+tokenizer would make the downloaded slices differ from the indexed ones.
 
 **The AI splitter returns positions, not text.** `rag_split/ai_chunking.py` asks
 the model for verbatim anchors and locates them with `str.find` in the original,
@@ -247,23 +253,31 @@ allows it.
 **One chunk-set layout exists.** The legacy upload path's MinIO chunk-set package
 (`chunksets.py`) was retired with the control plane's `documents` table.
 `rag_core/shared/staging.py` is the only layout now: the four artifacts under
-`data/staging/<doc_id>/`, plus `artifacts.json` with per-file digests that the
-ingest side verifies.
+`data/staging/<doc_id>/`, plus `artifacts.json` with per-file digests, which
+`build_handoff_zip()` also ships in the `chunkset.zip` download. The two planes
+share one filesystem, so nothing verifies those digests on the real ingest path;
+`rag_ingest/prefetch.py:verify_zip` is kept as the handoff contract (and exercised
+by `tests/ingest/test_handoff_package.py`) for a deployment where the package
+actually crosses a host boundary.
 
 **Split and ingest are separate steps, deliberately.** `rag_split/split.py` writes
 `data/staging/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` and the
 original; splitting touches no storage, so it works while MinIO, Milvus and the
 gateway are all down. `rag_ingest/ingest.py` then maps the three independent
-switches (MinIO, Milvus, Neo4j) to a profile — `full`, `vectors` (skip KG),
-`graph` (`NoopVectorDBStorage`) or `archive`, and dispatches the write to one
-registered strategy. Both services use the same `jobs` / `job_items` /
-`job_steps` schema; never add a second progress mechanism.
+switches (MinIO, Milvus, Neo4j) to a profile — `full`, `vectors` (skip the entity
+extraction), `graph` (graph only, not retrievable) or `archive` (no index) — and
+dispatches the write to one registered strategy. Known code gap: the profiles
+differ only by `skip_kg`, because `engine_cache._build()` constructs every engine
+from `PROFILE_FULL` (`NetworkXStorage` for `vectors` and `NoopVectorDBStorage` for
+`graph` are declared in `PROFILES` but never built). Both services use the same
+`jobs` / `job_items` / `job_steps` schema; never add a second progress mechanism.
 
 **A destination is a strategy, not a branch.** `rag_ingest/strategies/` holds the
-`IndexStrategy` protocol and a registry; `char_chunk` writes the native Milvus
-collection and `lightrag_graph` writes LightRAG's index. The dispatcher
-(`rag_ingest/ingest.py`) looks a name up and hands it one `IndexRequest` — it
-names neither strategy. A new destination is a class plus one `register()` call,
+`IndexStrategy` protocol and a registry; `lightrag_graph` is the only built-in and
+writes LightRAG's index. The dispatcher (`rag_ingest/ingest.py`) looks a name up
+from the profile (`strategy_for()` returns `"none"` for `archive` and
+`"lightrag-graph"` for everything else) and hands it one `IndexRequest` — it names
+no strategy. A new destination is a class plus one `register()` call,
 and `tests/ingest/test_ingest_targets.py` proves it by registering a probe and
 watching it run. Built-ins register at app startup and, idempotently, at
 dispatch, because a direct caller has never run the lifespan hook.
@@ -318,7 +332,12 @@ calling `127.0.0.1`: the processes were running and every probe said
 "unreachable", so `/api/services` reported `stopped`, the job list said the
 services were disconnected, and the micro-apps rendered blank. A LAN deployment
 sets `SPLIT_HOST=0.0.0.0`/`INGEST_HOST=0.0.0.0` and opens 8101/8102 — the
-services have no authentication, so that exposure is a deliberate act.
+services have no authentication of their own, so that exposure is a deliberate
+act. `SERVICE_TOKEN` is a guard rail on top, not an authentication system:
+`install_service_token()` (`rag_core/webui.py`) makes both services answer 401 to
+a tokenless request when it is set (`/v1/healthz` is exempt so a probe can still
+tell "refused" from "not running"), and an **empty** token leaves them open, which
+is what keeps the loopback default working without configuration.
 
 **Three frontends, one shell that embeds the other two.** `webui/base` is the
 control plane's SPA at `/`; `webui/split` and `webui/ingest` are served at `/` by
@@ -334,17 +353,19 @@ control plane down, `:8101` and `:8102` are still complete pages.
 **A page's settings belong to the process that serves it.** The split page's
 groups (`chunking`, `ai-chunking`, `qa`, `mineru`, `split-model`) live in
 `rag_split/settings.py` and `split.sqlite3`; the ingest page's (`ingest`,
-`ingest-model`, including `engine`) live in `rag_ingest/settings.py` and
-`ingest.sqlite3`. The ingest page presents only `ingest-model`'s
-`chat_model`/`embedding_model`; the `ingest` group and `engine` stay in the
-backend table but are not shown, because nothing reads them back yet (the
-dispatcher ignores `engine`, and the ingest defaults are resolved from `.env`) —
-do not surface a setting the code does not honour. The control plane keeps only
-its own model selection
+`ingest-model`) live in `rag_ingest/settings.py` and `ingest.sqlite3`. The ingest
+page presents only `ingest-model`'s `chat_model`/`embedding_model`: the `ingest`
+group stays in the backend table unshown because the page's per-job target inputs
+are the values a write actually uses, and `engine` has no selector because
+LightRAG is the only engine — it is still stored, validated and recorded on the
+job, and every accepted value (`lightrag`, a legacy `native`) resolves to
+`lightrag`. The control plane keeps only its own model selection
 (`/api/settings/models`) and the storage endpoints. The embedding model and the
 resulting collection name are the ingest service's, because it is the process
-that calls the embedder and names the LightRAG collection; `chat.retrieve`'s
-consistency check reads the `embedding_model` recorded on its document row.
+that calls the embedder and names the LightRAG collection; the model is recorded
+on the document row, and the collection name embeds the model and its dimension,
+so changing the model points both write and read at a new, empty collection
+rather than a stale one with the wrong embedding space.
 
 **Public addresses follow the bind address.** `_public_url()` / `_control_url()` in
 `rag_core/config.py` derive a browser-facing URL from `HOST` (falling back to the
@@ -488,15 +509,15 @@ Each service's settings are editable at runtime through its own
 `/v1/settings/<group>`: `rag_split/settings.py` owns `chunking`, `ai-chunking`,
 `qa`, `mineru`, `split-model`; `rag_ingest/settings.py` owns `ingest` and
 `ingest-model` (the latter includes `engine` and `embedding_model`).
-`ingest-model`'s `engine` selects the storage family: `rag_ingest.ingest.
-strategy_for(profile, engine)` returns `char-chunk` when the engine is `native`
-(which writes `MILVUS_COLLECTION`) and `lightrag-graph` otherwise, so a document
-ingested as `native` is what makes the chat page's native branch retrievable.
-The `engine` value is recorded on the job and threaded route → job runner →
-`ingest_document`, so a settings save mid-job cannot move a running batch to a
-different store. The ingest page shows only `ingest-model`'s `chat_model` /
-`embedding_model`; the `ingest` group stays in the backend table but is not
-presented, because the per-job target inputs are the real values.
+`ingest-model`'s `engine` is stored, validated against `engines.ENGINES` and
+recorded on the job and document rows, but it selects nothing: LightRAG is the
+only engine, so `strategy_for(profile)` returns `"none"` for `archive` and
+`"lightrag-graph"` otherwise, and the three target switches are what decide which
+storages are written. A stored `native` (or an empty value) is normalised onto
+`lightrag` rather than refused. The ingest page therefore shows only
+`ingest-model`'s `chat_model` / `embedding_model`; the `ingest` group stays in the
+backend table without a control, because the per-job target inputs are the real
+values.
 The group
 table in each module holds the ranges and the coercion; a value written there
 overrides `.env` without a restart, and deleting the group restores the

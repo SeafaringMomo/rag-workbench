@@ -5,17 +5,13 @@
 Neo4j。文中所有路径都是仓库内的真实实现（五包结构：`rag_core` / `rag_storage` /
 `rag_split` / `rag_ingest` / `rag_workbench`），行号以当前分支为准。
 
-> 先说明一个容易误解的前提：**同一个文档只进一个引擎**。`engine`
-> 设置（`ingest-model` 组）决定写哪一套：`native` 走工作台自己的字符切片 +
-> `MILVUS_COLLECTION`，`lightrag` 走 LightRAG 的 token 切片 + 图谱索引。默认是
-> `lightrag`，所以下文以它为主线；原生那条在 §5.1 单列，`engine=native` 时才走到。
-> 切分页（`rag_split`，:8101 的 `/v1/*`）产出的切片是 LightRAG 的 **token**
-> 切片，与 `lightrag` 这条入库路径对应。
-> **原生引擎**（字符切片 + 工作台自己的 Milvus collection）的写入策略
-> `char_chunk` 在 `rag_ingest/strategies/` 里注册。`ingest.strategy_for()` 按
-> `ingest-model` 组的 `engine` 选择：`native` 时选 `char-chunk`（写
-> `MILVUS_COLLECTION`），否则选 `lightrag-graph`。只在 LightRAG 入库的话，
-> `MILVUS_COLLECTION` 不存在，原生检索会一直回「知识库中还没有可用的相关内容」。
+> 先说明一个容易误解的前提：**LightRAG 是本构建唯一的索引引擎**。入库写入的永远是
+> LightRAG 的 token 切片 + 图谱索引；工作台自己那套字符切片 + `MILVUS_COLLECTION` 的
+> "原生引擎"已删除（`char_chunk` 策略、`rag_ingest/embedding.py` 与检索分支一起下线）。
+> `ingest-model` 组的 `engine` 仍然存在，但只有 `lightrag` 一个有效值，旧的 `native`
+> 会被 `rag_core/engines.normalize_engine()` 映射到 `lightrag`，不会被拒绝。
+> 切分页（`rag_split`，:8101 的 `/v1/*`）产出的切片就是 LightRAG 的 **token** 切片，
+> 与入库路径一一对应。
 
 ```
                       ┌──────────────────────────────────────────────┐
@@ -158,9 +154,9 @@ MinerU 客户端（`rag_core/parsing/mineru_client.py`）在 `MINERU_ASYNC=true`
 
 切分页调用的是 `chunk_document("lightrag", document, size, overlap, method=...)`
 （`rag_core/chunkers/document.py:22`），所以即使选“固定切分”，用的也是 LightRAG
-的 token 切分器，而不是工作台的字符切分器（`rag_core/chunkers/char.py`，供
-`engine=native` 的原生引擎使用）。默认 `size=1200`、`overlap=100`
-（`LIGHTRAG_CHUNK_TOKEN_SIZE` / `LIGHTRAG_CHUNK_OVERLAP_SIZE`）。
+的 token 切分器。工作台的字符切分器（`rag_core/chunkers/char.py`）只剩
+`content_hash` 和一个没有任何引擎会选中的分派分支，不参与这条链路。默认
+`size=1200`、`overlap=100`（`LIGHTRAG_CHUNK_TOKEN_SIZE` / `LIGHTRAG_CHUNK_OVERLAP_SIZE`）。
 
 `validate_limits`（`rag_split/split.py:40`）在读取文件前就拒绝非法值：token 切分
 的下限是 LightRAG 硬性要求的 **64**，上限 20000，且 `overlap < size`。
@@ -193,6 +189,11 @@ class Chunk:          # rag_core/shared/chunks.py:20
     section: str | None
     start: int | None
     end: int | None
+    # 写入时由 staging.name_chunks() 补上，切分器产片时为 None
+    chunk_id: str | None = None        # 序列化为 `id`：<full_doc_id>-chunk-<index, 3 位>
+    order_index: int | None = None     # 序列化为 `chunk_order_index`（LightRAG 的字段名）
+    file_path: str | None = None       # 序列化为 `file_path`：原始文件名
+    full_doc_id: str | None = None     # 序列化为 `full_doc_id`：文档 id
 ```
 
 `page` / `section` 由 `document_parser.chunk_provenance(document, contents)`
@@ -314,47 +315,15 @@ data/staging/<doc_id>/
 
 ## 5. 向量化与写入 Milvus
 
-两条引擎线的向量化完全不同，必须分开看。默认 `engine=lightrag`，所以
-`lightrag` 那条是主线；把 `engine` 设为 `native` 才走到 §5.1 这条。
+向量化只有一条路：**LightRAG 自己嵌入、自己写库**，工作台只提供模型函数。旧的
+"原生引擎"（工作台 `registry.embed` → `insert_chunks` → 存储端口 →
+`MILVUS_COLLECTION`）已随 `char_chunk` 策略一起删除，因此下面不再有第二条线可对照。
 
-### 5.1 原生引擎（`engine=native`）
-
-原生写入策略是 `rag_ingest/strategies/char_chunk.py` 里的 `char_chunk`，经
-`rag_ingest/embedding.py:insert_chunks` 写工作台自己的 Milvus collection。它在
-`strategies/` 注册表里可见，`ingest.strategy_for()`（`rag_ingest/ingest.py`）在
-`engine=native` 时选中它；默认的 `engine=lightrag` 选 `lightrag-graph`。
-
-它做的步骤（阅读代码时对照）：
-
-1. **嵌入**：`registry.embed(chunks, embedding_model)` 一次批量调用 OpenAI 兼容
-   的 embeddings 接口（`rag_core/model_registry.py`）。返回条数必须与输入一致；
-   同一批向量的维度必须唯一，否则报错。
-2. **维度校验**：若配置了 `EMBEDDING_DIMENSION` 且与模型返回不一致，报错而不是
-   静默写入（`rag_ingest/embedding.py:47` 起）。
-3. **写入**：`insert_chunks` 构造 `VectorRow`，经存储端口
-   `runtime().vectors().upsert(collection_name, doc_id, rows, replace=...)` 写入——
-   **不直连 SDK**，走 `rag_storage` 的端口层。
-4. **行结构**（`VectorRow`，`rag_storage/ports/vectors.py`）：`content`（正文）、
-   `vector`（float32）、`page`、`section`、`title`、`url`、`doc_name`、
-   `embedding_model`。
-5. **集合**：`settings.collection`（`MILVUS_COLLECTION`，默认 `tmp_documents`），
-   由 `ensure_collection`（`rag_ingest/embedding.py:12`）先建表并建 `AUTOINDEX`
-   （`COSINE`）再写入。
-6. **替换语义**：`replace=True` 先 upsert 新行，再删除
-   `doc_id == X and chunk_index >= len(new)` 的旧行，避免重切后残留尾巴。
-
-> 注：旧版文档写的 `apptest_collection` 与 `clients/vector_store.py`、
-> `documents.py:489` 等都是**旧单体**的名字；当前默认集合是 `tmp_documents`，
-> 写入走端口层，上传/转换线本身已随 D 清单删除。
-
-### 5.2 LightRAG 引擎（唯一可达的入库路径）
-
-LightRAG 自己嵌入、自己写库，工作台只提供模型函数：
-
-- `rag_ingest/lightrag/bridge.py:make_embedding_func`（`:85`）包装
-  `registry.embed`，返回一个 `EmbeddingFunc`，声明 `embedding_dim`（未配置时启动
-  时探测一次）和 `max_token_size=8192`。
-- 维度不一致时桥接层直接抛错，而不是让 Milvus 报偏移错误。
+LightRAG 用 `rag_ingest/lightrag/bridge.py:make_embedding_func`（`:85`）包装
+`registry.embed`，返回一个 `EmbeddingFunc`，声明 `embedding_dim`（未配置时启动时探测
+一次）和 `max_token_size=8192`；维度不一致时桥接层直接抛错，而不是让 Milvus 报偏移
+错误。写入由 LightRAG 的 `MilvusVectorDBStorage` 直连 SDK 完成，**不经过**工作台的存储
+端口层（端口层负责的是图谱页读取与对象归档，见 §6.4）。
 
 LightRAG 在 Milvus 里维护**三个向量集合**（外加本地 JSON 的 doc_status）：
 
@@ -390,28 +359,17 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
      自己的 token 切分，因此对并发文档透明（`_make_chunking_func`，`:266`）。
   3. 入队 `process_options="C"`（跳过图谱时 `"C!"`），处理完立即注销。
 
-`ingest._write_targets`（`rag_ingest/ingest.py`）的 `prechunked=` 只在
-`manifest["chunker"] == "llm_semantic"` 时非空，就是这个道理。
+`lightrag_graph` 策略只在 `manifest["chunker"] == "llm_semantic"` 时传
+`prechunked=`，就是这个道理。
 
 `chunking_func` 必须是闭包而不是绑定方法：LightRAG 构造时会
 `asdict(self)` 深拷贝字段，绑定方法会把引擎的 `threading.Lock` 一起拷进去，
 报 `cannot pickle '_thread.lock' object`。
 
-### 5.3 两条线的对照
-
-| | 原生（`char_chunk`） | LightRAG（唯一可达） |
-|---|---|---|
-| 切分单位 | 字符（`CHUNK_SIZE=900`/`CHUNK_OVERLAP=120`） | token（`1200`/`100`） |
-| 嵌入调用方 | 工作台 `registry.embed` | LightRAG 经桥接调用 `registry.embed` |
-| 写入调用方 | 工作台 `insert_chunks` → 存储端口层 | LightRAG 的 `MilvusVectorDBStorage`（直连 SDK） |
-| 集合 | `MILVUS_COLLECTION`（默认 `tmp_documents`） | `<ws>_<namespace>_<model>_<dim>d` |
-| 图谱 | 无 | 有 |
-| HTTP 可达 | 是（`engine=native` 时） | 是 |
-
-> **为什么界面上还没有 `engine` 选择器**：`engine` 已经真正决定写哪套存储——
-> `strategy_for()` 在 `native` 时选 `char-chunk`，否则选 `lightrag-graph`。目前
-> 入库页的 `ingest-model` 组只展示对话模型与嵌入模型，把 `engine` 暴露到界面上是
-> 待做的 UI 工作，不再是"开关不生效"的问题。
+> **为什么界面上没有 `engine` 选择器**：LightRAG 是唯一引擎，`engine` 选择器没有可选项。
+> `ingest-model` 组的 `engine` 键仍在，会校验并记录到任务与文档行，但每个合法值
+> （`lightrag`，或遗留的 `native`）都解析成 `lightrag`；决定写哪套存储的是入库页的三个
+> 目标开关。
 
 ---
 
@@ -491,35 +449,43 @@ Neo4j 数据库由 `NEO4J_DATABASE` 决定（本机 `neo4j`）；LightRAG 在连
 
 - **doc_status**：默认 `JsonDocStatusStorage`，落在引擎工作目录下再按 LightRAG 的
   workspace 分一层：
-  `data/lightrag/<profile>/<milvus_db>/<neo4j_db>/<pool_workspace>/<lightrag_workspace>/kv_store_doc_status.json`。
-  前者来自池键（`ingest._dir_name`，空值写 `default`/`base`），后者来自
-  `LIGHTRAG_WORKSPACE`（本机即 `lightrag`），所以实机路径形如
-  `data/lightrag/full/apptest_database/neo4j/lightrag/lightrag/kv_store_doc_status.json`。
+  `data/lightrag/<milvus_db>/<neo4j_db>/<pool_workspace>/<lightrag_workspace>/kv_store_doc_status.json`。
+  前三级来自池键（`engine_cache.dir_name()`，空值写 `default`/`base`；**没有 profile
+  这一级**），最后一级来自 `LIGHTRAG_WORKSPACE`（本机即 `lightrag`），所以实机路径形如
+  `data/lightrag/apptest_database/neo4j/lightrag/lightrag/kv_store_doc_status.json`。
   它记录每个文档处理到了哪一步（`pending/processing/processed/failed`），不是
-  Milvus 也不是 Neo4j，而是本地 JSON；同目录遗留的 `base/` 是早期未设 workspace
-  时留下的。
+  Milvus 也不是 Neo4j，而是本地 JSON。
 - **KV 文件**：全文、切片、实体、关系、LLM 缓存同样落在该目录
   （`kv_store_*.json`、`kv_store_llm_response_cache.json`）。工作目录按
-  `(profile, milvus_database, neo4j_database, workspace)` 分目录（`_dir_name`
-  `/`→`_`），保证不同配置的引擎互不污染；这也是查询与写入必须共用同一个引擎实例
-  的原因。
+  `(milvus_database, neo4j_database, workspace)` 分目录（`_dir_name` `/`→`_`），
+  **不含 profile 与模型对**：LightRAG 只允许一个实例打开同一命名空间的同一份文件，所以同一命名空间
+  下 profile 或模型不同的引擎共用一个目录，而不同命名空间绝不共用。这也是查询与写入
+  必须共用同一个引擎实例的原因。
 
 ### 6.4 读回图谱
 
-图谱页三个接口都走**同一个池化引擎**：中台的 `/api/graph/*` 是 HTTP 转发，落到
-`rag_ingest` 的 `/v1/graph/*`（`rag_ingest/routes.py`），后者经
-`lightrag_engine.get_engine()` → `ingest.query_engine()` 拿到同一实例：
+图谱页的读取**不走引擎**，走存储端口。中台的 `/api/graph/*` 是 HTTP 转发，落到
+`rag_ingest` 的 `/v1/graph/*`（`rag_ingest/routes.py`），后者经 `_graph_port()` →
+`runtime().graphs()` 拿到 `GraphPort`；`STORAGE_BACKEND=store` 时它就是 rag-store 的
+`/v1/graph` 适配器，`direct` 时是 Neo4j SDK 适配器，两者回答同一种画布形状：
 
-| 中台转发（`/api/graph/…`） | `rag_ingest` 的 `/v1/graph/…` | 底层 | 用途 |
+| 中台转发（`/api/graph/…`） | `rag_ingest` 的 `/v1/graph/…` | 底层（`GraphPort`） | 用途 |
 |---|---|---|---|
-| `POST /api/graph/labels/popular` | `/v1/graph/labels/popular` | `graph_storage.get_popular_labels` | 按度排序的实体名 |
-| `POST /api/graph/labels/search` | `/v1/graph/labels/search` | `graph_storage.search_labels` | 模糊找实体 |
-| `POST /api/graph/subgraph` | `/v1/graph/subgraph` | `rag.get_knowledge_graph(node_label, max_depth, max_nodes)` | 子图，`*` 表示全图 |
+| `POST /api/graph/labels/popular` | `/v1/graph/labels/popular` | `popular(limit)` | 按度排序的实体名 |
+| `POST /api/graph/labels/search` | `/v1/graph/labels/search` | `search(query, limit)` | 模糊找实体 |
+| `POST /api/graph/subgraph` | `/v1/graph/subgraph` | `subgraph()` / `whole_graph()` | 子图，`*` 表示全图 |
+| `GET /api/graph/workspaces` | `/v1/graph/workspaces` | `workspaces()`（或直连时的 Neo4j 标签扫描） | 命名空间选择器的选项 |
 
 返回前统一归一化成 `{nodes:[{id,label,type,properties}], edges:[{id,source,target,
 description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部对象。
 
-> 图谱读取**不经过任何存储客户端**：LightRAG 直接用 `NEO4J_URI` 连接。
+选择 `workspace` 时端口返回的是一个**副本**（`with_workspace()`），不是就地重绑：
+运行时只持有一个适配器，两个并发请求可能指定不同命名空间。`whole_graph()` 之所以存在，
+是因为存储网关刻意不提供无界的子图，所以「全图」是分页读取节点与边后拼出来的。
+
+方向上是分开的：**写入**由 LightRAG 直连 Milvus 与 Neo4j（它的 SDK 存储，§5），**读取**
+（图谱页、工作区列表）经 `rag_storage` 的存储端口，`STORAGE_BACKEND=store` 时即网关。
+同一个 Neo4j、两套客户端，这正是图谱页需要工作区选择器的原因。
 
 ---
 
@@ -530,28 +496,36 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 | 勾选 | profile | 向量库 | 图库 | 可检索 |
 |---|---|---|---|---|
 | Milvus + Neo4j（MinIO 可选） | `full` | Milvus | Neo4j | 是 |
-| Milvus | `vectors` | Milvus | 不抽取（`skip_kg`，图存储配成 NetworkX 但从不写入） | 是 |
-| Neo4j（无 Milvus） | `graph` | Noop（不存向量） | Neo4j | 否 |
+| Milvus | `vectors` | Milvus | 不抽取（`skip_kg`） | 是 |
+| Neo4j（无 Milvus） | `graph` | 按 `full` 构造（见下方说明） | Neo4j | 否 |
 | 只选 MinIO | `archive` | — | — | 否 |
 
 `plan()`（`rag_ingest/ingest.py`）只看 `milvus` / `neo4j` 两个开关决定 profile；
 MinIO 只决定原件与切片包是否归档。
 
+> **已知实现差距**：`engine_cache._build()` 构造引擎时把 profile 固定成
+> `PROFILE_FULL`，所以 `PROFILES` 里为 `vectors` 声明的 `NetworkXStorage`、为 `graph`
+> 声明的 `NoopVectorDBStorage` 都没有真正生效。实际差别只有 `skip_kg`：`vectors` 跳过
+> 实体抽取，`graph` 的文档行记作不可检索但向量仍按 `full` 写入。
+
 `_write_targets`（`rag_ingest/ingest.py`）的顺序：
 
 1. `_archive`：原件 → `documents/<doc_id>/<原文件名>`；四件套 →
-   `chunksets/<doc_id>/…`，全部写入**该引擎的 bucket**（LightRAG 是
-   `apptest-bucket-lightrag`，见 `rag_core/engines.py:lightrag_bucket`；写前会
-   确保 bucket 存在）。
-2. 标记 `milvus` / `neo4j` 两个步骤为 `processing`。
+   `chunksets/<doc_id>/…`，全部写入 LightRAG 的 bucket（`apptest-bucket-lightrag`，
+   见 `rag_core/engines.py:lightrag_bucket`；写前会确保 bucket 存在）。未选 MinIO
+   时这一步记 `minio=skipped`。
+2. 策略以 `minio` → `lightrag` 的顺序上报进度：这两个步骤先被标成 `processing`
+   （`minio` 由 `_archive` 自己置位、完成时置 `completed`；`lightrag` 由策略的
+   `progress` 回调置位），`milvus` / `neo4j` **不会**经过 `processing`。
 3. 从引擎池取引擎，`rag_ingest/lightrag/ingest.py:index_document_lightrag`（`:39`）：
    AI 切片按 `C` 策略注入，固定切片按 `F` 策略重切 → 抽取 → 写 Milvus + Neo4j。
-4. 成功：`milvus` / `neo4j` / `lightrag` 三步置 `completed`；
-   `_mark_ready`（`rag_ingest/ingest.py`）**upsert** 一行到本进程
-   `data/ingest.sqlite3` 的 `documents` 表（`status='ready'`、profile、数据库名、
-   集合名、`embedding_model`）。这一行既是去重依据（`/v1/documents` 据此把已写
-   文档从待入库列表里剔除），也是删除时定位引擎的依据。
-5. 失败：失败记在**正在执行的那一步**（`lightrag`），文档行与 job item 都置
+4. 成功：`lightrag` 先置 `completed`，随后按所选目标补记 `milvus` / `neo4j` 两个
+   `completed` 步骤（只在本进程确知写了哪边时出现）；`_mark_ready`
+   （`rag_ingest/ingest.py`）**upsert** 一行到本进程 `data/ingest.sqlite3` 的
+   `documents` 表（`status='ready'`、profile、数据库名、集合名、`embedding_model`）。
+   这一行既是去重依据（`/v1/documents` 据此把已写文档从待入库列表里剔除），也是删除
+   时定位引擎的依据。
+5. 失败：失败记在策略自己的那一步（`lightrag`），文档行与 job item 都置
    `failed`，作业汇总按失败条数给出 `failed`/`partial`。
 
 引擎是按 `(milvus_database, neo4j_database, workspace, model_pair)` 缓存的 LRU
@@ -559,8 +533,8 @@ MinIO 只决定原件与切片包是否归档。
 构造 LightRAG 时它会读 `MILVUS_DB_NAME`/`NEO4J_DATABASE`/`*_WORKSPACE` 环境变量，
 因此构造过程由全局锁串行化，构造前后保存/恢复环境。
 `MILVUS_DATABASE=apptest-database` 这种含连字符的名字会先被清洗成
-`apptest_database`（`rag_ingest/ingest.py` 里 `Targets.resolved_*`），与原生路径的
-清洗保持一致——否则同一个目标会产生两个引擎。
+`apptest_database`（`rag_ingest/ingest.py` 里 `Targets.resolved_*`），否则同一个目标
+会产生两个引擎。
 
 ---
 
@@ -570,12 +544,11 @@ MinIO 只决定原件与切片包是否归档。
 |---|---|---|---|
 | 原件 | MinIO（引擎 bucket） | `documents/<doc_id>/<原文件名>` | `_archive` |
 | 切片四件套 | MinIO（引擎 bucket） | `chunksets/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` | `_archive` |
-| 本地暂存 | `data/staging/<doc_id>/` | 同上 + `source.docx`、`qa/`、`parse/` | `rag_core/shared/staging.py` |
-| 原生向量（`engine=native`） | Milvus `MILVUS_COLLECTION`（默认 `tmp_documents`） | `id=<doc_id>-<i>` | `rag_ingest/embedding.py:insert_chunks` |
+| 本地暂存 | `data/staging/<doc_id>/` | 同上 + `source.docx`、`qa/`、`parse/`、`artifacts.json` | `rag_core/shared/staging.py` |
 | LightRAG 切片向量 | Milvus `<ws>_chunks_<model>_<dim>d` | LightRAG 生成 | LightRAG 检索 |
 | 实体 / 关系向量 | Milvus `<ws>_entities_*` / `<ws>_relationships_*` | 同上 | LightRAG 检索 |
-| 图谱 | Neo4j `(:lightrag)` 节点、`DIRECTED` 边 | `entity_id` | `rag_ingest` 的 `/v1/graph/*` |
-| 文档处理状态 | `data/lightrag/<profile>/<milvus_db>/<neo4j_db>/<pool_ws>/<lightrag_ws>/kv_store_doc_status.json` | 本地 JSON | `engine.document_status` |
+| 图谱 | Neo4j `(:lightrag)` 节点、`DIRECTED` 边 | `entity_id` | `rag_ingest` 的 `/v1/graph/*`（存储端口） |
+| 文档处理状态 | `data/lightrag/<milvus_db>/<neo4j_db>/<pool_ws>/<lightrag_ws>/kv_store_doc_status.json` | 本地 JSON | `engine.document_status` |
 | 切分文档行 | `data/split.sqlite3` 的 `documents` | — | `rag_split` |
 | 入库文档行 | `data/ingest.sqlite3` 的 `documents` | — | `rag_ingest` |
 | 问答对 | `data/staging/<doc_id>/qa/qa.jsonl` | — | `rag_split` 的 `/v1/documents/{id}/qa` |
@@ -598,18 +571,19 @@ MinIO 只决定原件与切片包是否归档。
 - **重复入库**：`rag_ingest` 用两重机制挡住重复——(a) `_in_flight()` 查本进程
   `ingest.sqlite3` 里 `running`/`queued` 的 job item，命中则 `POST /v1/jobs` 返回
   `409`；(b) 写完的文档在 `documents` 里是 `status='ready'`，`/v1/documents` 的待
-  入库列表据此把它剔除，所以它不会再出现在可提交清单里。原生策略 `char_chunk`
-  用 `replace=False`（重复写会翻倍），这正是不靠单层去重的原因。
+  入库列表据此把它剔除，所以它不会再出现在可提交清单里。这两层都不能省：LightRAG
+  按文档 id 落库，同一次写入重复提交并不会自动去重成一行。
 - **重新切分**：切分页删除后重传最干净。**没有** `POST /api/documents/{id}/reindex`
   之类的接口——旧的 reindex 随 D 清单一起删除了。
 - **删除顺序**（`rag_ingest` 的 `DELETE /v1/documents/{id}` → `ingest.delete_document`）：
-  先从 `ingest.sqlite3` 的 `documents` 行读出 `ingest_profile` / 数据库名，据此让
-  引擎 `adelete_by_doc_id` 移除该文档的切片、实体贡献与图谱边，再删本地暂存，最后
-  删 `documents` 行。没有文档行（只暂存、从未写入）时仍清暂存。引擎删除失败只记
-  日志、不阻塞——原件与暂存仍然可删，索引残留可以靠再次删除或重建清理。
-- **`graph` profile 的文档不可检索**：它刻意不写向量（`NoopVectorDBStorage`），
-  只写图谱。`/v1/targets` 对每个 profile 返回 `retrievable`，`graph` 为 `false`；
-  入库页在选择该组合时会显示“只写图谱，不支持向量检索（可后续补建向量）”。
+  先从 `ingest.sqlite3` 的 `documents` 行读出 `ingest_profile` / 数据库名，据此从引擎
+  池取出**同一个**实例并调用 `adelete_by_doc_id`，移除该文档的切片、实体贡献与图谱边，
+  再删本地暂存，最后删 `documents` 行。没有文档行（只暂存、从未写入）时仍清暂存；
+  `archive` 文档没有索引可取，只清暂存。引擎删除失败只记日志、不阻塞——暂存仍然可删，
+  索引残留可以靠再次删除或重建清理。**MinIO 里的原件与切片包不会被删除**，需要手动清理。
+- **`graph` profile 的文档不可检索**：文档行记 `retrievable=false`，
+  `/v1/targets` 对每个 profile 返回该值；入库页在选择该组合时会显示“只写图谱，不支持
+  向量检索（可后续补建向量）”。受上文已知差距影响，它实际仍按 `full` 的存储写入。
 
 ---
 
@@ -630,10 +604,10 @@ curl -s http://127.0.0.1:8101/v1/jobs/<job_id>
 # 3) 查看切片与清单（切分服务）
 curl -s "http://127.0.0.1:8101/v1/documents/<doc_id>/chunks?limit=5"
 
-# 4) 入库（打到入库服务 :8102；三目标全开 = full）
+# 4) 入库（打到入库服务 :8102；三目标全开 = full；targets 的三个字段都是布尔值）
 curl -s -X POST http://127.0.0.1:8102/v1/jobs \
   -H "Content-Type: application/json" \
-  -d '{"doc_ids":["<doc_id>"],"targets":{"minio":{"enabled":true},"milvus":{"enabled":true},"neo4j":{"enabled":true}}}'
+  -d '{"doc_ids":["<doc_id>"],"targets":{"minio":true,"milvus":true,"neo4j":true}}'
 
 # 5) 检索（可走中台的 /api/chat，它转发到入库服务；也可直接打 :8102/v1/query）
 curl -s -X POST http://127.0.0.1:1579/api/chat \
@@ -649,8 +623,9 @@ curl -s -X POST "http://127.0.0.1:1579/api/graph/subgraph?label=*&max_depth=2&ma
 
 判断成功的标志：
 
-- 切分作业的 `job_steps` 全部 `completed`；入库作业的 `staging/minio/milvus/
-  neo4j/lightrag` 步骤全为 `completed`，不再有停在 `processing` 的步骤。
+- 切分作业的 `job_steps` 全部 `completed`；入库作业的 `staging`/`minio`/`lightrag`
+  步骤全为 `completed`，所选目标对应的 `milvus`/`neo4j` 也是 `completed`，不再有停在
+  `processing` 的步骤。
 - MinIO 的 LightRAG bucket 里出现 `documents/<id>/<原文件名>` 与
   `chunksets/<id>/` 四件套，且对象名就是中文原名。
 - Milvus 的 `lightrag_chunks_bge_m3_1024d` 行数增加。
@@ -662,15 +637,16 @@ curl -s -X POST "http://127.0.0.1:1579/api/graph/subgraph?label=*&max_depth=2&ma
 
 ## 11. 常见误解澄清
 
-1. **“切分页的固定切分 = 字符切分”**：不是。切分页只有 token 切分；字符切分只在
-   原生引擎 `char_chunk` 里，而它要 `engine=native` 才会被选中。
-2. **“有两种引擎可以选”**：`engine` 决定调用库写哪套存储——`native` 选
-   `char-chunk`（写 `MILVUS_COLLECTION`），否则选 `lightrag-graph`。界面上暂未
-   展示 `engine` 选择器，需要经 `/v1/settings/ingest-model` 设置。
+1. **“切分页的固定切分 = 字符切分”**：不是。切分页只有 token 切分。工作台的字符
+   切分器（`rag_core/chunkers/char.py`）只剩 `content_hash` 与一条没有任何引擎会选中
+   的分派分支，不在任何产品链路里。
+2. **“有引擎可以选”**：没有。LightRAG 是唯一引擎，`ingest-model` 的 `engine` 键还在，
+   但只有 `lightrag` 一个有效值（旧的 `native` 被映射过来）；写哪套存储由入库页的三个
+   目标开关决定。
 3. **“问答对会被检索”**：不会。它们是导出物，不写任何索引。
-4. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：不。LightRAG 直连
-   Milvus 与 Neo4j（SDK 存储）；工作台的存储端口层服务原生引擎写入与图谱页读取
-   这两条路径。
+4. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：看方向。写入不经过——
+   LightRAG 直连 Milvus 与 Neo4j（SDK 存储）；**读取**（图谱页、工作区列表）经过
+   `rag_storage` 的存储端口，`STORAGE_BACKEND=store` 时即存储网关。
 5. **“切片下载和索引内容可能不一致”**：固定切分与 AI 切分都刻意保证一致——
    同一份归一化文本、同一套切分器、预切分通过内容哈希注入。
 6. **“模型生成的文本可能进索引”**：AI 切分只接受模型给出的、能在原文里找到的
@@ -678,3 +654,5 @@ curl -s -X POST "http://127.0.0.1:1579/api/graph/subgraph?label=*&max_depth=2&ma
 7. **“入库会回写中台的文档表”**：不会。各进程各写各的账本，入库行在
    `data/ingest.sqlite3`，切分行在 `data/split.sqlite3`；旧的 best-effort
    `/internal/.../state` 回调已删除。
+8. **“删除文档会连 MinIO 里的原件一起删掉”**：不会。删除只清 LightRAG 索引与本地
+   暂存，`documents/…`、`chunksets/…` 留在 bucket 里，需要手动清理。

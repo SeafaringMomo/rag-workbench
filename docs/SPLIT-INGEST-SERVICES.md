@@ -44,7 +44,7 @@ rag_core/             契约与不碰存储的共用层
   chunkers/           char.py、token.py、units.py、document.py
   proxy/client.py     ServiceClient + split_client / ingest_client
   zip_headers.py      RFC 5987 下载文件名头
-  webui.py            SPA 托管：index.html 的 <head> 注入、/assets、CORS
+  webui.py            SPA 托管：index.html 的 <head> 注入、/assets、CORS、SERVICE_TOKEN 校验
   vendor/tiktoken/    两套 tiktoken 词表（离线可用）
 
 rag_storage/          存储端口层
@@ -65,7 +65,7 @@ rag_split/            切分与转换服务（:8101，两个页签）
   split.py            解析 → 切分 → 写 staging → 写本服务 documents 行
   ai_chunking.py      锚点式语义切分
   qa.py               问答对生成
-  chunking.py         两种切分器在切分侧的入口（AI 切分叠在 chunkers 之上）
+  chunking.py         切分侧入口：固定切分即 LightRAG token 切分，AI 切分叠在 chunkers 之上
   jobs.py             任务池与进度记录
   settings.py         chunking / ai-chunking / qa / mineru / split-model 五组
   http.py             zip 响应（复用 rag_core.zip_headers）
@@ -75,11 +75,9 @@ rag_ingest/           入库服务（:8102）
   routes.py           `/v1` 的 documents / jobs / targets / query / graph / settings / usage
   ingest.py           目标组合 → profile，派发到策略；写本服务 documents 行
   jobs.py             任务池与进度记录
-  chat.py             检索回答（带模型一致性检查）
   prefetch.py         交接包校验（契约实现与测试保留）
-  embedding.py        集合建立、写切片、删向量
   settings.py         ingest / ingest-model 两组
-  strategies/         base（协议 + IndexRequest）、注册表、char_chunk、lightrag_graph、engine_cache
+  strategies/         base（协议 + IndexRequest）、注册表、lightrag_graph、engine_cache
   lightrag/           bridge、engine（一个事件循环线程）、ingest（预切片入库）
 
 rag_workbench/        中台（保留原包名，内容缩小）
@@ -153,6 +151,13 @@ rag_core      → 无内部依赖
 设置。带任务在跑的服务拒绝停止（409 带在跑任务数），除非显式 force——停止会取消
 这些任务。中台退出时只停自己启动的、当前空闲的服务。
 
+**`SERVICE_TOKEN` 现在两边都校验。** 中台的 `ServiceClient` 每次请求带
+`X-Service-Token`；两个服务在启动时调用 `install_service_token()`
+（`rag_core/webui.py`），token 非空时任何不带该头的请求得到 401，`/v1/healthz` 豁免
+（否则探针无法区分"被拒绝"与"没在跑"）。**留空则服务不设防**，这正是回环部署的默认：
+本地的访问边界由绑定地址与防火墙决定，而不是靠这个头。所以局域网部署必须同时设置
+`SERVICE_TOKEN` 并开放 8101/8102。
+
 `AUTO_START_SERVICES`（默认 true）让中台的 lifespan 把两个服务拉起来，所以日常
 只需一条命令。测试在 `tests/conftest.py` 里、`rag_core.config` 被 import 之前就把它
 钉成 false，所以没有测试会 spawn 子进程。
@@ -209,10 +214,11 @@ rag_core      → 无内部依赖
 | GET | `/v1/jobs`、`/v1/jobs/{job_id}` | 任务列表 / 详情（`in_`） |
 | POST | `/v1/jobs` | `{doc_ids, targets}`；同一文档在途时返回 409 并列出 id |
 | GET | `/v1/targets` | 目标解析 + 可用性（MinIO 可达、Milvus 数据库列表、集合名、profile 说明、当前生效的模型） |
-| DELETE | `/v1/documents/{doc_id}` | 删除索引 |
-| POST | `/v1/query` | 检索回答；响应带 `model` 与 `usage`，中台的 `/api/chat` 原样转发 |
-| POST | `/v1/graph/labels/popular`、`/v1/graph/labels/search`、`/v1/graph/subgraph` | 图谱读取 |
-| GET | `/v1/graph/status` | LightRAG 引擎配置（不启动引擎） |
+| DELETE | `/v1/documents/{doc_id}` | 删除索引（按 `ingest_profile` 取同一引擎实例）与本地暂存；不删 MinIO 里的原件与切片包 |
+| POST | `/v1/query` | 检索回答（只有 LightRAG 一条路径）；响应带 `model`，中台的 `/api/chat` 原样转发 |
+| POST | `/v1/graph/labels/popular`、`/v1/graph/labels/search`、`/v1/graph/subgraph` | 图谱读取（经存储端口 `runtime().graphs()`） |
+| GET | `/v1/graph/status` | LightRAG 引擎配置。**首次调用会构造并启动引擎**（实测 ~30s），中台因此给它两分钟的超时 |
+| GET | `/v1/graph/workspaces` | 图谱页命名空间选择器的选项（本部署自己的 workspace 永远在首位；网关不可用返回 503，而不是空列表） |
 | GET | `/v1/status` | 引擎缓存内容 |
 | GET | `/v1/settings/groups` | `ingest`、`ingest-model` 两组 |
 | GET / PUT / DELETE | `/v1/settings/{group}` | 读、写、重置一组（写进 `ingest.sqlite3`） |
@@ -230,6 +236,7 @@ rag_core      → 无内部依赖
 | POST | `/api/lightrag/status` | 转发 `rag-ingest` `/v1/graph/status` |
 | POST | `/api/embed` | 进程内一次 embedding 调用 |
 | POST | `/api/graph/labels/popular`、`/labels/search`、`/subgraph` | 转发 `rag-ingest` `/v1/graph/*` |
+| GET | `/api/graph/workspaces` | 转发 `rag-ingest` `/v1/graph/workspaces`（图谱页选择器） |
 | GET | `/api/jobs`、`/api/jobs/{job_id}` | 合并三份账本；未应答的服务写在 `X-Unavailable-Services` |
 | GET | `/api/usage`、`/api/usage/jobs/{job_id}` | 三库合并的 Token 用量 / 单任务用量 |
 | GET | `/api/logs/recent-errors` | 本进程日志里的错误行 |
@@ -365,9 +372,12 @@ npm run dev                # 基座 5173；/api 代理到 127.0.0.1:8000（见�
   LightRAG 集合名 `<workspace>_chunks_<model>_<dim>d` 的进程。`/v1/targets` 与
   `/v1/settings/ingest-model` 都返回当前生效的模型与解析后的集合名，入库页把它们
   显示在写入目标旁边；
-- `engine` 是入库服务自己的设置（D11），中台不再传——中台不 import 策略层；
-- `chat.retrieve` 的模型一致性检查保留，读的是入库账本 `documents` 行的
-  `embedding_model`；不记录这一列，检查会静默失效。
+- `engine` 是入库服务自己的设置（D11），中台不再传——中台不 import 策略层。它会被
+  校验（`engines.ENGINES`）并记录到任务与文档行，但不选存储：LightRAG 是唯一引擎，
+  写哪些存储由三个目标开关决定的 profile 决定；
+- `documents` 行仍记录 `embedding_model`，供排查与对账用；检索侧没有单独的
+  "模型与索引不一致"校验了——集合名 `<workspace>_chunks_<model>_<dim>d` 自带模型与
+  维度，换模型即读写另一个集合。
 
 **任务运行在快照上。** `rag_core.shared.settings.RunSettings.snapshot()` 在提交时
 读一次每个可调旋钮，任务带着这个对象跑到底；边界上 `None` 表示"现在拍一张"。
@@ -437,7 +447,7 @@ WEBUI_BASE_ORIGIN=                           # 空 = 由 HOST/PORT 推出中台�
 AUTO_START_SERVICES=true                     # 中台是否拉起两个服务
 SERVICE_START_TIMEOUT=90
 SERVICE_STOP_TIMEOUT=15
-SERVICE_TOKEN=                               # 回环护栏，不是认证体系
+SERVICE_TOKEN=                               # 留空则服务不校验；非空则要求 X-Service-Token（/v1/healthz 豁免）
 SERVICE_CALL_TIMEOUT=1800
 SPLIT_LEDGER=data/split.sqlite3
 INGEST_LEDGER=data/ingest.sqlite3
