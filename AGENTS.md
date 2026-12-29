@@ -488,10 +488,15 @@ Each service's settings are editable at runtime through its own
 `/v1/settings/<group>`: `rag_split/settings.py` owns `chunking`, `ai-chunking`,
 `qa`, `mineru`, `split-model`; `rag_ingest/settings.py` owns `ingest` and
 `ingest-model` (the latter includes `engine` and `embedding_model`).
-`ingest-model`'s `engine` is stored but does not yet choose the storage family
-(`strategy_for` always returns `lightrag-graph`; `char_chunk` is registered but
-never selected), so the ingest page hides the `engine` selector and the whole
-`ingest` group — wiring `engine` to the storage family is a known spec §8.2 gap.
+`ingest-model`'s `engine` selects the storage family: `rag_ingest.ingest.
+strategy_for(profile, engine)` returns `char-chunk` when the engine is `native`
+(which writes `MILVUS_COLLECTION`) and `lightrag-graph` otherwise, so a document
+ingested as `native` is what makes the chat page's native branch retrievable.
+The `engine` value is recorded on the job and threaded route → job runner →
+`ingest_document`, so a settings save mid-job cannot move a running batch to a
+different store. The ingest page shows only `ingest-model`'s `chat_model` /
+`embedding_model`; the `ingest` group stays in the backend table but is not
+presented, because the per-job target inputs are the real values.
 The group
 table in each module holds the ranges and the coercion; a value written there
 overrides `.env` without a restart, and deleting the group restores the

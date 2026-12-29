@@ -7,15 +7,17 @@ import {
 /**
  * The ingest app's settings, in a drawer rather than a page.
  *
- * Only the model group is presented. Two groups this service still stores are
- * deliberately *hidden* rather than shown as controls that do nothing:
+ * Only the model group is presented. One group this service still stores is
+ * deliberately *hidden* rather than shown as a control that does nothing:
  *
  * - `ingest` (bucket / Milvus database / workspace / Neo4j names): nothing reads
  *   these as defaults — the ingest page's per-job target inputs are the real
  *   values — so a "入库默认值" tab would look like it changed a write and not.
- * - `ingest-model`'s `engine`: it is recorded on the job but does not choose the
- *   storage family (the three targets do). Until engine→storage wiring is
- *   designed (spec §8.2 gap), a selector here would claim an effect it has not.
+ *
+ * `ingest-model`'s `engine` genuinely selects the storage family now —
+ * `strategy_for()` returns `char-chunk` for `native` and `lightrag-graph`
+ * otherwise — but it has no control here yet: exposing it is pending UI work,
+ * not the "selector would lie" problem the hidden groups had.
  *
  * The backend groups stay in `rag_ingest/settings.py`; this file only stops
  * presenting the lying controls. `embedding_model` stays: it names the collection

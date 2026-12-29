@@ -54,7 +54,7 @@ def test_capture_writes_the_artifacts_into_the_download(tmp_path, monkeypatch) -
         "a.pdf", b"raw", [{"type": "text", "text": "正文", "page_idx": 0}], "# 正文",
         middle_json='{"pdf_info": []}', model_output='{"layout": []}')
 
-    split_module._capture_mineru("d1", document, None)
+    split_module._capture_mineru("d1", document)
 
     with zipfile.ZipFile(io.BytesIO(staging.build_parse_zip("d1"))) as archive:
         names = set(archive.namelist())
@@ -63,3 +63,42 @@ def test_capture_writes_the_artifacts_into_the_download(tmp_path, monkeypatch) -
     assert {"markdown.md", "content_list.json", "middle.json",
             "model_output.json"} <= names
     assert "正文" in content_list
+
+
+def test_images_reach_the_download(tmp_path, monkeypatch) -> None:
+    """MinerU's images live on the parsed document, not on the request.
+
+    `_capture_mineru` used to read `options["images"]` — the MinerU *request*,
+    which never carries image bytes — so `images/` was always absent from the
+    bundle. The images are on `document["images"]` as `{name, data_uri}`.
+    """
+    import base64
+
+    class FakeSettings:
+        staging_dir = str(tmp_path / "staging")
+
+    monkeypatch.setattr(staging, "settings", FakeSettings)
+    png = b"\x89PNG\r\n\x1a\n fake image bytes"
+    document = document_parser.build_mineru_document(
+        "a.pdf", b"raw", [{"type": "text", "text": "正文", "page_idx": 0}], "# 正文",
+        images={"fig1.png": "data:image/png;base64," + base64.b64encode(png).decode()})
+
+    split_module._capture_mineru("d1", document)
+
+    with zipfile.ZipFile(io.BytesIO(staging.build_parse_zip("d1"))) as archive:
+        names = set(archive.namelist())
+        stored = archive.read("images/fig1.png")
+
+    assert "images/fig1.png" in names
+    assert stored == png
+
+
+def test_an_undecodable_image_is_skipped_not_written(tmp_path, monkeypatch) -> None:
+    """A corrupt image must not become a corrupt file in the bundle."""
+    class FakeSettings:
+        staging_dir = str(tmp_path / "staging")
+
+    monkeypatch.setattr(staging, "settings", FakeSettings)
+    image = {"name": "bad.png", "data_uri": "data:image/png;base64,!!!not-base64!!!"}
+
+    assert split_module._decode_images([image]) == {}

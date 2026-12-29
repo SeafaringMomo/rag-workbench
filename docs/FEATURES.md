@@ -27,7 +27,9 @@
 
 ```
 data/staging/<doc_id>/
-  chunks.jsonl    每行一个切片：正文、页码、章节、token 数、字符偏移
+  chunks.jsonl    每行一个切片：正文、页码、章节、token 数、字符偏移，
+                  以及 id / chunk_order_index / file_path / full_doc_id
+                  （与 LightRAG 自己的切片标识同形，供引用与对照）
   chunks.md       可读版本
   text.txt        入库时交给 LightRAG 的规范文本
   manifest.json   切分方式、参数、片数、锚点统计、解析引擎
@@ -132,7 +134,8 @@ data/staging/<doc_id>/
 
 - 页面上的 MinerU 勾选**优先于**设置页的默认值；
 - `fallback`（是否回退）可单独设置；
-- 解析产物可下载（`content_list.json` 与图片当前未写入，见 `docs/PIPELINE-DOCX.md`）。
+- 解析产物可下载（`markdown.md`、`content_list.json`、`middle.json`、
+  `model_output.json` 与图片；后两者仅在 MinerU 返回时存在）。
 
 ### 2.6 支持格式与限制
 

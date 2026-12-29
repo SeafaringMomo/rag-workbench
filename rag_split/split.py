@@ -119,7 +119,7 @@ def split_document(*, job_id: str, doc_id: str, filename: str, path: str,
     step("parse", "completed", f"已通过 {converter or '本地解析'} 解析，{len(text)} 字符")
 
     if use_mineru and converter == "mineru":
-        _capture_mineru(doc_id, document, mineru_options)
+        _capture_mineru(doc_id, document)
 
     step("split", "processing", "正在切分")
     semantic = None
@@ -306,7 +306,7 @@ def _parse_progress(progress):
     return report
 
 
-def _capture_mineru(doc_id: str, document: dict, options: dict | None) -> None:
+def _capture_mineru(doc_id: str, document: dict) -> None:
     """Store MinerU's raw output for download; failure is not fatal."""
     try:
         source = document.get("source") or {}
@@ -314,13 +314,39 @@ def _capture_mineru(doc_id: str, document: dict, options: dict | None) -> None:
             doc_id,
             markdown=document.get("markdown") or "",
             content_list=source.get("content_list") or [],
-            images=options.get("images") if options else None,
+            # The parsed document carries the images MinerU returned, as
+            # `{name, data_uri}`. `options` is the caller's MinerU *request*, which
+            # never holds image bytes — reading it here is why `images/` was
+            # always missing from the bundle.
+            images=_decode_images(document.get("images")),
             # MinerU's layout/model JSON, carried through so the download matches
             # what its own UI exports rather than being a strict subset.
             middle_json=source.get("middle_json") or "",
             model_output=source.get("model_output") or "")
     except Exception:
         logger.warning("MinerU bundle capture failed doc_id=%s", doc_id, exc_info=True)
+
+
+def _decode_images(entries: list[dict] | None) -> dict[str, bytes]:
+    """Turn the document's `{name, data_uri}` images into name -> bytes.
+
+    A `data:` URI is unpacked; anything else is skipped rather than written as a
+    corrupt file.
+    """
+    import base64
+
+    images: dict[str, bytes] = {}
+    for entry in entries or []:
+        name = (entry or {}).get("name")
+        uri = (entry or {}).get("data_uri") or ""
+        if not name or not uri.startswith("data:"):
+            continue
+        _, _, payload = uri.partition(",")
+        try:
+            images[name] = base64.b64decode(payload)
+        except (ValueError, TypeError):
+            logger.warning("Skipping undecodable image in the parse bundle name=%s", name)
+    return images
 
 
 def new_doc_id() -> str:

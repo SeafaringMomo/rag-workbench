@@ -151,12 +151,13 @@ rag_core      -> none
 Characters and tokens are not interchangeable, so the two parameter sets stay
 separate.
 
-> **Current state:** the table above is the designed mapping (defined once in
-> `rag_core/engines.py`). Today an HTTP ingest reaches **only** LightRAG —
-> `rag_ingest.ingest.strategy_for()` returns `lightrag-graph` for every
-> non-`archive` profile, so the `native`/`char_chunk` strategy is registered but
-> never selected. The ingest page therefore hides the `engine` selector; wiring
-> `engine` to the storage family is follow-up work (spec §8.2).
+> **Current state:** the ingest page's `engine` setting (the `ingest-model`
+> group) genuinely selects the storage family — `rag_ingest.ingest.
+> strategy_for()` returns `char-chunk` when the engine is `native` (writing
+> `MILVUS_COLLECTION`) and `lightrag-graph` otherwise. Native retrieval therefore
+> needs at least one document ingested as `native`; with LightRAG-only ingests
+> `MILVUS_COLLECTION` does not exist and the native branch keeps answering
+> 「知识库中还没有可用的相关内容」.
 
 **One LightRAG engine, and only in `rag-ingest`.** Its working directory holds
 the document/entity KV shards and its storages are bound to the resolved Milvus
@@ -551,5 +552,6 @@ and commit messages in English.
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — outbound data interfaces (Chinese)
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — end-to-end data path, docx as the example
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — the five-package layout, the three processes, the three frontends and the `/v1` surface
+- [`docs/RAG-STORE-FEEDBACK.md`](docs/RAG-STORE-FEEDBACK.md) — the issues the rag-store gateway still has to address (written to be forwarded as-is)
 - [`AGENTS.md`](AGENTS.md) — architecture rules and repository conventions
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — what was trimmed from LightRAG

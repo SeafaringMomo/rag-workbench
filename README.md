@@ -128,10 +128,11 @@ rag_core      → 无内部依赖
 
 字符数与 token 数不可互换，两套参数相互独立。
 
-> **现状提示**：上表是设计映射（`rag_core/engines.py` 的唯一定义）。当前经 HTTP 的
-> 入库**只走 LightRAG**——`rag_ingest.ingest.strategy_for()` 对所有非 `archive` 的
-> profile 都返回 `lightrag-graph`，`native`/`char_chunk` 策略已注册但不会被选中。
-> 因此入库页隐藏了 `engine` 选择器；把 `engine` 接到存储族是后续工作（spec §8.2）。
+> **现状**：入库页的 `engine` 设置（`ingest-model` 组）真正决定写入哪个存储族——
+> `rag_ingest.ingest.strategy_for()` 在 `engine=native` 时选 `char-chunk`（写
+> `MILVUS_COLLECTION`），否则选 `lightrag-graph`。原生检索因此依赖一篇以上以
+> `native` 入库的文档；只看 LightRAG 入库的话，`MILVUS_COLLECTION` 不存在，原生检索
+> 会一直回「知识库中还没有可用的相关内容」。
 
 **单一 LightRAG 实例，只在 `rag-ingest` 里。** 该实例的工作目录保存文档与实体的 KV
 分片，其存储也绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一
@@ -460,10 +461,10 @@ uv sync --all-packages --all-extras --inexact
 - 转换任务在进程内线程池执行；重启时未完成的任务标记为失败且可重试。转换产物默认
   只写本地 `data/conversions/<id>/`；`SPLIT_MINIO_ENABLED=true` 时另镜像到 MinIO。
 - 切分与入库各自是独立进程，各自托管自己的前端。中台停掉时，直接打开 `:8101` /
-  `:8102` 仍可完整使用；中台只转发 `/api/chat` 与 `/api/graph/*`。
-- 切分与入库各自是独立进程，各自托管自己的前端。中台默认自动拉起它们；若关闭
-  `AUTO_START_SERVICES` 且没有手动启动，中台里的切分 / 入库页面会显示「服务未运行」
-  与「直接打开」链接，而直接访问 `:8101` / `:8102` 的失败只影响该服务自己。
+  `:8102` 仍可完整使用；中台只转发 `/api/chat` 与 `/api/graph/*`。中台默认自动拉起
+  它们；若关闭 `AUTO_START_SERVICES` 且没有手动启动，中台里的切分 / 入库页面会显示
+  「服务未运行」与「直接打开」链接，而直接访问 `:8101` / `:8102` 的失败只影响该服务
+  自己。
 - 中台退出时会停掉**自己启动的、当前空闲的**服务；正在跑任务的服务会被留下继续完成
   （下次启动时识别为外部启动）。外部启动的进程不受影响。按钮不跨主机，也不能暂停
   服务内部的队列。
@@ -478,5 +479,6 @@ uv sync --all-packages --all-extras --inexact
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — 数据外发接口：各端点接收的数据内容与控制方式
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — 以 docx 为例的完整数据链路
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — 五包结构、三个进程、三个前端与 `/v1` 接口的参考文档
+- [`docs/RAG-STORE-FEEDBACK.md`](docs/RAG-STORE-FEEDBACK.md) — 需要 rag-store 网关处理的问题（可直接转发给维护者）
 - [`AGENTS.md`](AGENTS.md) — 架构约定与仓库规则
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — 裁剪版 LightRAG 的保留清单

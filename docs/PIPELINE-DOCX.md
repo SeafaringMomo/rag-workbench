@@ -5,15 +5,17 @@
 Neo4j。文中所有路径都是仓库内的真实实现（五包结构：`rag_core` / `rag_storage` /
 `rag_split` / `rag_ingest` / `rag_workbench`），行号以当前分支为准。
 
-> 先说明一个容易误解的前提：**同一个文档只进一个引擎**——但当前版本里，
-> **只有 LightRAG 这一条入库路径是可达的**。
-> 切分页（`rag_split`，:8101 的 `/v1/*`）产出的切片一定是 LightRAG 的 **token**
-> 切片，入库（`rag_ingest`，:8102 的 `/v1/*`）时也只会走 LightRAG 的存储组合。
+> 先说明一个容易误解的前提：**同一个文档只进一个引擎**。`engine`
+> 设置（`ingest-model` 组）决定写哪一套：`native` 走工作台自己的字符切片 +
+> `MILVUS_COLLECTION`，`lightrag` 走 LightRAG 的 token 切片 + 图谱索引。默认是
+> `lightrag`，所以下文以它为主线；原生那条在 §5.1 单列，`engine=native` 时才走到。
+> 切分页（`rag_split`，:8101 的 `/v1/*`）产出的切片是 LightRAG 的 **token**
+> 切片，与 `lightrag` 这条入库路径对应。
 > **原生引擎**（字符切片 + 工作台自己的 Milvus collection）的写入策略
-> `char_chunk` 仍在 `rag_ingest/strategies/` 里注册、可被测试直接调用，但
-> `ingest.strategy_for()` 对所有非 `archive` 的 profile 一律选择
-> `lightrag-graph`——也就是说，通过 HTTP 的入库永远不会选到原生引擎。这是
-> spec §8.2 尚未接线的缺口（`engine` 选择器因此不在界面上展示，见 §5.3）。
+> `char_chunk` 在 `rag_ingest/strategies/` 里注册。`ingest.strategy_for()` 按
+> `ingest-model` 组的 `engine` 选择：`native` 时选 `char-chunk`（写
+> `MILVUS_COLLECTION`），否则选 `lightrag-graph`。只在 LightRAG 入库的话，
+> `MILVUS_COLLECTION` 不存在，原生检索会一直回「知识库中还没有可用的相关内容」。
 
 ```
                       ┌──────────────────────────────────────────────┐
@@ -115,15 +117,13 @@ MinerU 客户端（`rag_core/parsing/mineru_client.py`）在 `MINERU_ASYNC=true`
 
 - `markdown` 是**唯一**喂给切分器的文本（`document_parser.document_text:125`）。
 - `pages/blocks` 保留版面，用于事后恢复页码和章节标题（引用要用）。
-- MinerU 的原始产物只保留 **Markdown**：页面勾选“使用 MinerU”且实际由 MinerU
-  解析时，`_capture_mineru`（`rag_split/split.py:309`）把 `markdown.md` 存到
-  `data/staging/<doc_id>/parse/`，可下载，但**从不作为索引输入**。
-  **已知缺口**：`content_list.json` 与图片目前写不进去——`build_mineru_document`
-  把 `content_list` 只用于生成 `pages/blocks`，没有挂到 `document["source"]`；
-  图片在 `document["images"]` 里，而 `_capture_mineru` 读的是
-  `mineru_options["images"]`，这个参数没有任何调用方传入。结果是 `parse.zip`
-  里的 `content_list.json` 恒为空、`images/` 恒不存在（README/DESIGN 中的描述
-  早于这次重构）。
+- MinerU 的原始产物：页面勾选“使用 MinerU”且实际由 MinerU 解析时，
+  `_capture_mineru`（`rag_split/split.py`）把 MinerU 自己返回的材料存到
+  `data/staging/<doc_id>/parse/`，可下载，但**从不作为索引输入**。产物是
+  `markdown.md`、`content_list.json`、`middle.json`、`model_output.json`，以及
+  `images/`。后两者是 MinerU 版面/模型 JSON，请求时由
+  `return_middle_json` / `return_model_output` 索取，只为让下载件与该服务自带 UI
+  的导出可比；某个 MinerU 版本不返回它们时，对应的文件不写入，下载仍正常。
 
 解析成功后 `job_steps` 记一行 `parse=completed`，消息里带字符数。
 
@@ -158,8 +158,8 @@ MinerU 客户端（`rag_core/parsing/mineru_client.py`）在 `MINERU_ASYNC=true`
 
 切分页调用的是 `chunk_document("lightrag", document, size, overlap, method=...)`
 （`rag_core/chunkers/document.py:22`），所以即使选“固定切分”，用的也是 LightRAG
-的 token 切分器，而不是工作台的字符切分器（`rag_core/chunkers/char.py`，目前只供
-不可达的原生引擎使用）。默认 `size=1200`、`overlap=100`
+的 token 切分器，而不是工作台的字符切分器（`rag_core/chunkers/char.py`，供
+`engine=native` 的原生引擎使用）。默认 `size=1200`、`overlap=100`
 （`LIGHTRAG_CHUNK_TOKEN_SIZE` / `LIGHTRAG_CHUNK_OVERLAP_SIZE`）。
 
 `validate_limits`（`rag_split/split.py:40`）在读取文件前就拒绝非法值：token 切分
@@ -214,6 +214,23 @@ data/staging/<doc_id>/
     qa/               问答对（可选，见下一节）
     parse/            MinerU 原始产物（可选）
 ```
+
+`chunks.jsonl` 每行的字段（`Chunk.as_dict()`，`rag_core/shared/chunks.py`）：
+
+| 字段 | 含义 |
+|---|---|
+| `index` | 片序号，0 起 |
+| `content` | 片正文 |
+| `tokens` | token 数（字符切分下为 `null`） |
+| `page` / `section` | 溯源：页码与章节标题 |
+| `id` | `<full_doc_id>-chunk-<index，3 位>`，与 LightRAG 自己的切片命名同形 |
+| `chunk_order_index` | 与 `index` 相同的顺序号，用 LightRAG 的字段名 |
+| `file_path` | 原始文件名，引用时要显示的那个 |
+| `full_doc_id` | 文档 id；图谱里的 `source_id` 指向它 |
+
+后四个由 `staging.name_chunks()` 在**写入时**补上——切分器产片时还不知道文档 id
+和文件名。与 LightRAG 导出对齐的意义在于：下载件能直接与该工具的输出对照，引用里
+的切片 id 两边都解析得到。
 
 `manifest.json` 的关键字段（`staging.build_manifest:119`）：
 
@@ -279,9 +296,16 @@ data/staging/<doc_id>/
 `<n>` 是该文档已生成问答对的流水号（`len(run.pairs)`），不是片内序号；同一片
 生成两对时两行的 `id` 不同、`chunk_index` 相同（`rag_split/qa.py`）。
 
-同目录 `qa/manifest.json` 记录模型、每片上限、对数、调用数、失败切片。
-下载走 `rag_split` 的 `GET /v1/documents/{doc_id}/qa.zip`，包含 `qa.jsonl`
-（程序用）、`qa.csv`（人工复核）、`manifest.json`（溯源）。
+同目录 `qa/manifest.json` 记录模型、每片上限、对数、调用数、失败切片，以及
+`status`（`ok` / `failed` / `empty`）。
+下载走 `rag_split` 的 `GET /v1/documents/{doc_id}/qa.zip`：有问答对时包含
+`qa.jsonl`（程序用）、`qa.csv`（人工复核）、`manifest.json`（溯源）；一对都没有时
+只带 `manifest.json` 和一份说明原因的 `README.txt`。
+
+**没有问答对时不写 `qa.jsonl`。** 一次调用都没成功、或模型把每一对都写成拒答，
+结果是 0 对——此时既不创建 `qa.jsonl`，也删掉上一轮遗留的那份（否则 manifest 的
+`pairs: 0` 会和它旁边有内容的文件自相矛盾）。这样的下载只带 `manifest.json` 和一份
+`README.txt`，说明是"调用失败"还是"回答被拒"，免得用户拿到一个空文件以为导出坏了。
 
 > **诚实说明**：问答对目前**不参与检索**。它们不会被写进 Milvus，也不会进
 > LightRAG。它们是评估/微调用的导出物，检索用的是下面两节的切片与向量。
@@ -290,16 +314,15 @@ data/staging/<doc_id>/
 
 ## 5. 向量化与写入 Milvus
 
-两条引擎线的向量化完全不同，必须分开看。**但只有 LightRAG 这条在当前可达**——
-原生引擎的代码保留了，走不到它的 HTTP 路径。
+两条引擎线的向量化完全不同，必须分开看。默认 `engine=lightrag`，所以
+`lightrag` 那条是主线；把 `engine` 设为 `native` 才走到 §5.1 这条。
 
-### 5.1 原生引擎（代码保留，HTTP 不可达）
+### 5.1 原生引擎（`engine=native`）
 
 原生写入策略是 `rag_ingest/strategies/char_chunk.py` 里的 `char_chunk`，经
 `rag_ingest/embedding.py:insert_chunks` 写工作台自己的 Milvus collection。它在
-`strategies/` 注册表里可见、测试可直接 `ingest.ingest_document(..., strategy="char-chunk")`
-调用，但 `ingest.strategy_for()`（`rag_ingest/ingest.py:149`）对每个非 `archive`
-profile 都返回 `lightrag-graph`，所以经 HTTP 的入库永远不会选它。
+`strategies/` 注册表里可见，`ingest.strategy_for()`（`rag_ingest/ingest.py`）在
+`engine=native` 时选中它；默认的 `engine=lightrag` 选 `lightrag-graph`。
 
 它做的步骤（阅读代码时对照）：
 
@@ -383,12 +406,12 @@ LightRAG 为不同命名空间建不同 schema（`LightRAG/lightrag/kg/milvus_im
 | 写入调用方 | 工作台 `insert_chunks` → 存储端口层 | LightRAG 的 `MilvusVectorDBStorage`（直连 SDK） |
 | 集合 | `MILVUS_COLLECTION`（默认 `tmp_documents`） | `<ws>_<namespace>_<model>_<dim>d` |
 | 图谱 | 无 | 有 |
-| HTTP 可达 | **否**（`strategy_for` 不选它） | 是 |
+| HTTP 可达 | 是（`engine=native` 时） | 是 |
 
-> **为什么界面上没有 `engine` 选择器**：`engine` 本应决定写哪套存储（spec §8.2），
-> 但当前 dispatcher 只选 LightRAG，`char-chunk` 走不到。上线一个不生效的开关等于
-> 撒谎，所以入库页的 `ingest-model` 组只展示对话模型与嵌入模型，`engine` 选择器
-> 隐藏。接线 engine→存储族是后续工作。
+> **为什么界面上还没有 `engine` 选择器**：`engine` 已经真正决定写哪套存储——
+> `strategy_for()` 在 `native` 时选 `char-chunk`，否则选 `lightrag-graph`。目前
+> 入库页的 `ingest-model` 组只展示对话模型与嵌入模型，把 `engine` 暴露到界面上是
+> 待做的 UI 工作，不再是"开关不生效"的问题。
 
 ---
 
@@ -548,7 +571,7 @@ MinIO 只决定原件与切片包是否归档。
 | 原件 | MinIO（引擎 bucket） | `documents/<doc_id>/<原文件名>` | `_archive` |
 | 切片四件套 | MinIO（引擎 bucket） | `chunksets/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` | `_archive` |
 | 本地暂存 | `data/staging/<doc_id>/` | 同上 + `source.docx`、`qa/`、`parse/` | `rag_core/shared/staging.py` |
-| 原生向量（不可达） | Milvus `MILVUS_COLLECTION`（默认 `tmp_documents`） | `id=<doc_id>-<i>` | `rag_ingest/embedding.py:insert_chunks` |
+| 原生向量（`engine=native`） | Milvus `MILVUS_COLLECTION`（默认 `tmp_documents`） | `id=<doc_id>-<i>` | `rag_ingest/embedding.py:insert_chunks` |
 | LightRAG 切片向量 | Milvus `<ws>_chunks_<model>_<dim>d` | LightRAG 生成 | LightRAG 检索 |
 | 实体 / 关系向量 | Milvus `<ws>_entities_*` / `<ws>_relationships_*` | 同上 | LightRAG 检索 |
 | 图谱 | Neo4j `(:lightrag)` 节点、`DIRECTED` 边 | `entity_id` | `rag_ingest` 的 `/v1/graph/*` |
@@ -640,12 +663,14 @@ curl -s -X POST "http://127.0.0.1:1579/api/graph/subgraph?label=*&max_depth=2&ma
 ## 11. 常见误解澄清
 
 1. **“切分页的固定切分 = 字符切分”**：不是。切分页只有 token 切分；字符切分只在
-   不可达的原生引擎 `char_chunk` 里（代码保留，HTTP 走不到）。
-2. **“有两种引擎可以选”**：当前**只有 LightRAG 可达**。`char_chunk` 已注册但
-   `strategy_for()` 不选它；`engine` 选择器因此隐藏（spec §8.2 待接线）。
+   原生引擎 `char_chunk` 里，而它要 `engine=native` 才会被选中。
+2. **“有两种引擎可以选”**：`engine` 决定调用库写哪套存储——`native` 选
+   `char-chunk`（写 `MILVUS_COLLECTION`），否则选 `lightrag-graph`。界面上暂未
+   展示 `engine` 选择器，需要经 `/v1/settings/ingest-model` 设置。
 3. **“问答对会被检索”**：不会。它们是导出物，不写任何索引。
 4. **“LightRAG 的向量与图谱也经过工作台的存储客户端”**：不。LightRAG 直连
-   Milvus 与 Neo4j；工作台的存储端口层只服务原生引擎那条不可达的路径。
+   Milvus 与 Neo4j（SDK 存储）；工作台的存储端口层服务原生引擎写入与图谱页读取
+   这两条路径。
 5. **“切片下载和索引内容可能不一致”**：固定切分与 AI 切分都刻意保证一致——
    同一份归一化文本、同一套切分器、预切分通过内容哈希注入。
 6. **“模型生成的文本可能进索引”**：AI 切分只接受模型给出的、能在原文里找到的
