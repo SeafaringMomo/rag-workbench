@@ -30,11 +30,28 @@ class Chunk:
     # are character positions and the slice body is cut from the original.
     start: int | None = None
     end: int | None = None
+    # LightRAG's own slice identifiers, filled when the set is written so the
+    # download uses the same names the index does. A citation that names a chunk
+    # by `id` has to resolve in both places, and `full_doc_id` is what the
+    # graph's `source_id` values point at. `None` means "not assigned yet": the
+    # chunker produces slices before a document id exists.
+    chunk_id: str | None = None
+    order_index: int | None = None
+    file_path: str | None = None
+    full_doc_id: str | None = None
 
     def as_dict(self) -> dict:
         item = {"index": self.index, "content": self.content,
                 "tokens": self.tokens, "page": self.page,
                 "section": self.section}
+        if self.chunk_id is not None:
+            item["id"] = self.chunk_id
+        if self.order_index is not None:
+            item["chunk_order_index"] = self.order_index
+        if self.file_path is not None:
+            item["file_path"] = self.file_path
+        if self.full_doc_id is not None:
+            item["full_doc_id"] = self.full_doc_id
         if self.start is not None:
             item["start"] = self.start
         if self.end is not None:

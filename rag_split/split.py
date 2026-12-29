@@ -314,7 +314,11 @@ def _capture_mineru(doc_id: str, document: dict, options: dict | None) -> None:
             doc_id,
             markdown=document.get("markdown") or "",
             content_list=source.get("content_list") or [],
-            images=options.get("images") if options else None)
+            images=options.get("images") if options else None,
+            # MinerU's layout/model JSON, carried through so the download matches
+            # what its own UI exports rather than being a strict subset.
+            middle_json=source.get("middle_json") or "",
+            model_output=source.get("model_output") or "")
     except Exception:
         logger.warning("MinerU bundle capture failed doc_id=%s", doc_id, exc_info=True)
 
