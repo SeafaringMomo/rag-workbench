@@ -413,8 +413,8 @@ def graph_label_search(req: LabelSearchRequest):
 def graph_subgraph(req: GraphRequest):
     """Nodes and edges around `label`, in the shape the canvas renders.
 
-    `*` means「全图」: the store has no unbounded subgraph on purpose
-    (`docs/RAG-STORE-FEEDBACK.md` S4), so the port pages the listings and
+    `*` means「全图」: the store has no unbounded subgraph on purpose (a
+    boundless subgraph grows without limit), so the port pages the listings and
     assembles the same shape.
     """
     port = _graph_port(req.workspace or "")
@@ -460,9 +460,9 @@ def graph_workspaces():
     `workspaces` list, so the picker and the reads it drives are served by the
     same backend. A direct backend falls back to a Neo4j label scan. Either way
     an outage answers `503` rather than an empty list, because "no workspaces"
-    and "cannot see them" must not look the same in a picker; S6 of
-    `docs/RAG-STORE-FEEDBACK.md` is exactly that failure for a bare
-    `?workspace=`, so it is not repeated here.
+    and "cannot see them" must not look the same in a picker. A bare
+    `?workspace=` reads `200` with an empty graph, which is exactly that
+    failure, so it is not repeated here.
     """
     from rag_core import engines
     from rag_storage.ports.errors import UpstreamError

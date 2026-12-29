@@ -7,14 +7,14 @@ turns into `None` -- "not there" is an answer, not a failure.
 
 Every read passes `?workspace=`, because the gateway's default namespace is its
 own `NEO4J_WORKSPACE` (usually `base`) and the workbench writes `lightrag`: an
-omitted parameter reads a different, empty graph and says `200` while doing it
-(`docs/RAG-STORE-FEEDBACK.md` S6). The adapter therefore carries the workspace
+omitted parameter reads a different, empty graph and says `200` while doing it.
+The adapter therefore carries the workspace
 it was built for and never leaves the parameter to a default.
 
 Reads are attached to the gateway's *query-parameter* form
 (`/v1/graph/node?entity_id=...`), not the path form. An `entity_id` may contain
 `/` (LightRAG derives it from a document name: 13 of 268 here), and the path
-form cannot address those (`docs/RAG-STORE-FEEDBACK.md` S3).
+form cannot address those.
 """
 from __future__ import annotations
 

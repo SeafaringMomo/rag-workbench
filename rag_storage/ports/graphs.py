@@ -91,9 +91,9 @@ class GraphPort(Protocol):
         `subgraph`.
 
         This is the graph page's「全图」. The store has no unbounded entry point
-        by design (`docs/RAG-STORE-FEEDBACK.md` S4: a boundless subgraph grows
-        without limit), so this pages the node and edge listings and assembles
-        the same `{nodes, edges, truncated}` shape. The namespace is whatever
+        by design (a boundless subgraph grows without limit), so this pages the
+        node and edge listings and assembles the same
+        `{nodes, edges, truncated}` shape. The namespace is whatever
         the adapter was built for (`with_workspace()` picks another).
         """
         ...
@@ -113,9 +113,8 @@ class GraphPort(Protocol):
         """`{workspaces: [...], counts: {...}}`, for the graph page's selector.
 
         A picker needs the namespaces that actually exist: with
-        `?workspace=<unknown>` the gateway answers `200` and an empty graph
-        (`docs/RAG-STORE-FEEDBACK.md` S6), so a free-text namespace field turns
-        a typo into "the graph is empty". Both backends answer this shape so the
+        `?workspace=<unknown>` the gateway answers `200` and an empty graph,
+        so a free-text namespace field turns a typo into "the graph is empty". Both backends answer this shape so the
         service never branches on which storage it is talking to.
         """
         ...

@@ -145,8 +145,7 @@ def _build() -> _BoundRuntime:
     # The graph adapters carry the deployment's workspace: the gateway's own
     # default namespace is usually `base`, while the workbench writes
     # `lightrag`, and an omitted `?workspace=` reads an empty graph that still
-    # answers 200 (see `docs/RAG-STORE-FEEDBACK.md` S6). Passing it here means
-    # no call site has to remember it.
+    # answers 200. Passing it here means no call site has to remember it.
     from rag_core import engines as engine_names
 
     workspace = engine_names.lightrag_workspace()

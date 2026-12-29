@@ -479,6 +479,5 @@ uv sync --all-packages --all-extras --inexact
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — 数据外发接口：各端点接收的数据内容与控制方式
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — 以 docx 为例的完整数据链路
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — 五包结构、三个进程、三个前端与 `/v1` 接口的参考文档
-- [`docs/RAG-STORE-FEEDBACK.md`](docs/RAG-STORE-FEEDBACK.md) — 需要 rag-store 网关处理的问题（可直接转发给维护者）
 - [`AGENTS.md`](AGENTS.md) — 架构约定与仓库规则
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — 裁剪版 LightRAG 的保留清单

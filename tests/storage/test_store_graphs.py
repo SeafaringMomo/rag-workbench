@@ -4,8 +4,7 @@ Two contract details are invisible until they break a page:
 
 - every read carries `?workspace=`, because the gateway's default namespace is
   its own (`base`) while the workbench writes `lightrag`, and an omitted
-  parameter reads an empty graph that still answers `200`
-  (docs/RAG-STORE-FEEDBACK.md S6);
+  parameter reads an empty graph that still answers `200`;
 - a node's canvas `label` is its entity name, not its Neo4j workspace label.
   Using `labels[0]` made every node read "lightrag" on the canvas.
 """

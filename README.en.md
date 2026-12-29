@@ -552,6 +552,5 @@ and commit messages in English.
 - [`docs/DATA-EGRESS.md`](docs/DATA-EGRESS.md) — outbound data interfaces (Chinese)
 - [`docs/PIPELINE-DOCX.md`](docs/PIPELINE-DOCX.md) — end-to-end data path, docx as the example
 - [`docs/SPLIT-INGEST-SERVICES.md`](docs/SPLIT-INGEST-SERVICES.md) — the five-package layout, the three processes, the three frontends and the `/v1` surface
-- [`docs/RAG-STORE-FEEDBACK.md`](docs/RAG-STORE-FEEDBACK.md) — the issues the rag-store gateway still has to address (written to be forwarded as-is)
 - [`AGENTS.md`](AGENTS.md) — architecture rules and repository conventions
 - [`LightRAG/VENDOR.md`](LightRAG/VENDOR.md) — what was trimmed from LightRAG
