@@ -500,13 +500,14 @@ description,keywords,weight}], truncated}`，前端不依赖 LightRAG 的内部�
 | Neo4j（无 Milvus） | `graph` | 按 `full` 构造（见下方说明） | Neo4j | 否 |
 | 只选 MinIO | `archive` | — | — | 否 |
 
-`plan()`（`rag_ingest/ingest.py`）只看 `milvus` / `neo4j` 两个开关决定 profile；
-MinIO 只决定原件与切片包是否归档。
+`plan()`（`rag_ingest/ingest.py`）只有两种结果：勾了 `milvus` 或 `neo4j` 就是 `full`
+（LightRAG 的完整索引），两个都没勾而勾了 MinIO 就是 `archive`。MinIO 另决定原件与
+切片包是否归档。
 
-> **已知实现差距**：`engine_cache._build()` 构造引擎时把 profile 固定成
-> `PROFILE_FULL`，所以 `PROFILES` 里为 `vectors` 声明的 `NetworkXStorage`、为 `graph`
-> 声明的 `NoopVectorDBStorage` 都没有真正生效。实际差别只有 `skip_kg`：`vectors` 跳过
-> 实体抽取，`graph` 的文档行记作不可检索但向量仍按 `full` 写入。
+> **为什么没有 `vectors` / `graph` 两个 profile**：引擎按 workspace 缓存，存储组合在
+> 构造时就固定了（`engine_cache._build()` 一律用 `PROFILE_FULL`），所以 `PROFILES` 里
+> 为它们声明的 `NetworkXStorage` / `NoopVectorDBStorage` 从来没被构造过——那两个选项
+> 只会承诺一件不会发生的事。现在只勾一侧时，`plan()` 给出警告说明另一侧也会被写入。
 
 `_write_targets`（`rag_ingest/ingest.py`）的顺序：
 

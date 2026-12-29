@@ -41,12 +41,11 @@ from rag_core.shared import staging
 from rag_core.shared.settings import RunSettings, resolve
 from rag_ingest.strategies.base import IndexRequest
 from rag_ingest.strategies.engine_cache import (
-    PROFILE_ARCHIVE, PROFILE_FULL, PROFILE_GRAPH, PROFILE_VECTORS, PROFILES)
+    PROFILE_ARCHIVE, PROFILE_FULL, PROFILES)
 
 logger = logging.getLogger(__name__)
 
-RETRIEVABLE = {PROFILE_FULL: True, PROFILE_VECTORS: True,
-               PROFILE_GRAPH: False, PROFILE_ARCHIVE: False}
+RETRIEVABLE = {PROFILE_FULL: True, PROFILE_ARCHIVE: False}
 
 
 class IngestTargetError(ValueError):
@@ -124,18 +123,30 @@ class IngestPlan:
 
 
 def plan(*, minio: bool, milvus: bool, neo4j: bool) -> IngestPlan:
-    """Resolve the three switches into a storage profile."""
+    """Resolve the three switches into a storage profile.
+
+    Any selection that writes an index resolves to `full`: the engine cache
+    builds one engine per workspace from `PROFILE_FULL`, so a `vectors` or
+    `graph` profile could only ever describe a storage combination that is never
+    constructed. Rather than accept a switch that silently does nothing, a
+    Milvus-or-Neo4j write is reported as what it is — LightRAG's full index —
+    and a warning says which extra stores that touches.
+
+    `archive` (MinIO only) is the one genuinely different outcome: it writes the
+    original and the chunk set and no index at all.
+    """
     if not (minio or milvus or neo4j):
         raise IngestTargetError("至少选择一个写入目标")
-    if neo4j and not milvus:
-        profile = PROFILE_GRAPH
-        warnings = ["未写入 Milvus 时只能浏览图谱，向量检索需要另行重建"]
-    elif milvus and neo4j:
+    if milvus or neo4j:
         profile = PROFILE_FULL
         warnings = []
-    elif milvus:
-        profile = PROFILE_VECTORS
-        warnings = []
+        if not neo4j:
+            # LightRAG extraction is not switched off per run, so a Milvus-only
+            # request still writes the graph. Say so instead of implying it was
+            # skipped.
+            warnings = ["LightRAG 一次写入同时产生向量与图谱；未勾选 Neo4j 也会写图谱"]
+        elif not milvus:
+            warnings = ["LightRAG 一次写入同时产生向量与图谱；未勾选 Milvus 也会写向量"]
     else:
         profile = PROFILE_ARCHIVE
         warnings = ["仅归档：原件与切片写入 MinIO，不生成索引"]
@@ -304,7 +315,12 @@ def strategy_step_key(strategy) -> str:
 
 def delete_document(doc_id: str, *, profile: str = "", milvus_database: str = "",
                     neo4j_database: str = "", workspace: str = "") -> None:
-    """Remove the index (when there is one) and the staged copy."""
+    """Remove the index (when there is one), the archived objects and staging.
+
+    Nothing here is fatal: an index that cannot be reached must not leave the
+    document listed, and an object store that is down must not either. Each step
+    logs and carries on, so a delete always retires the document row.
+    """
     from rag_ingest.lightrag import engine as lightrag_engine
 
     if profile and profile != PROFILE_ARCHIVE:
@@ -316,7 +332,37 @@ def delete_document(doc_id: str, *, profile: str = "", milvus_database: str = ""
         except Exception:
             logger.warning("Index deletion failed doc_id=%s profile=%s",
                            doc_id, profile, exc_info=True)
+    _remove_archived_objects(doc_id)
     staging.remove_document(doc_id)
+
+
+def _remove_archived_objects(doc_id: str) -> None:
+    """Drop this document's originals and chunk sets from MinIO.
+
+    Both live under a per-document prefix, so removing the prefix leaves nothing
+    of the document behind — which is what a user deleting it expects. Deleting
+    only the index (the old behaviour) left the uploaded file and its four
+    artifacts in the bucket forever, invisible from every page.
+    """
+    from rag_storage.runtime import runtime
+    from rag_core import engines
+
+    bucket = engines.lightrag_bucket()
+    try:
+        objects = runtime().objects()
+    except Exception:
+        logger.warning("Object store unavailable; skipping object removal doc_id=%s",
+                       doc_id, exc_info=True)
+        return
+    for prefix in (f"documents/{doc_id}/", f"chunksets/{doc_id}/"):
+        try:
+            removed = objects.remove_prefix(bucket, prefix)
+            if removed:
+                logger.info("Removed %d object(s) doc_id=%s prefix=%s",
+                            removed, doc_id, prefix)
+        except Exception:
+            logger.warning("Object removal failed doc_id=%s prefix=%s",
+                           doc_id, prefix, exc_info=True)
 
 
 # ------------------------------------------------------------------ helpers

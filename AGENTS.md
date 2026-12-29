@@ -264,13 +264,15 @@ actually crosses a host boundary.
 `data/staging/<doc_id>/{chunks.jsonl,chunks.md,text.txt,manifest.json}` and the
 original; splitting touches no storage, so it works while MinIO, Milvus and the
 gateway are all down. `rag_ingest/ingest.py` then maps the three independent
-switches (MinIO, Milvus, Neo4j) to a profile — `full`, `vectors` (skip the entity
-extraction), `graph` (graph only, not retrievable) or `archive` (no index) — and
-dispatches the write to one registered strategy. Known code gap: the profiles
-differ only by `skip_kg`, because `engine_cache._build()` constructs every engine
-from `PROFILE_FULL` (`NetworkXStorage` for `vectors` and `NoopVectorDBStorage` for
-`graph` are declared in `PROFILES` but never built). Both services use the same
-`jobs` / `job_items` / `job_steps` schema; never add a second progress mechanism.
+switches (MinIO, Milvus, Neo4j) to one of two profiles — `full` (LightRAG's whole
+index) or `archive` (MinIO only, no index) — and dispatches the write to one
+registered strategy. There is no `vectors` or `graph` profile: the engine cache
+builds one engine per workspace from `PROFILE_FULL`, so its storages are fixed at
+construction and those two combinations were never built. A selection that ticks
+only one of Milvus/Neo4j therefore gets `full` plus a warning saying the other
+store is written too — LightRAG does not switch extraction off per run. Both
+services use the same `jobs` / `job_items` / `job_steps` schema; never add a
+second progress mechanism.
 
 **A destination is a strategy, not a branch.** `rag_ingest/strategies/` holds the
 `IndexStrategy` protocol and a registry; `lightrag_graph` is the only built-in and

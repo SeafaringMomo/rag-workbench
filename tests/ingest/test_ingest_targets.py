@@ -1,9 +1,12 @@
 """Ingest targets, the storage profiles they map onto, and the engine pool.
 
-The three checkboxes are independent, so every combination has a defined
-outcome. The pool's job is to keep those outcomes apart: each storage
-configuration gets its own engine and working directory, and LightRAG's
-environment-driven database names are only in place while it constructs.
+The three checkboxes are independent, but only two outcomes exist: an index
+write (LightRAG's full index) or an archive. The `vectors` and `graph` profiles
+are gone because the engine cache builds every engine from `PROFILE_FULL`, so a
+"vectors only" run would only claim a difference that never happens. The pool's
+job is to keep storage configurations apart: each gets its own engine and working
+directory, and LightRAG's environment-driven database names are only in place
+while it constructs.
 """
 from __future__ import annotations
 
@@ -19,12 +22,12 @@ from rag_ingest.strategies import engine_cache
 # -------------------------------------------------------------------- plans
 @pytest.mark.parametrize("minio,milvus,neo4j,profile", [
     (True, True, True, ingest.PROFILE_FULL),
-    (True, True, False, ingest.PROFILE_VECTORS),
-    (True, False, True, ingest.PROFILE_GRAPH),
+    (True, True, False, ingest.PROFILE_FULL),
+    (True, False, True, ingest.PROFILE_FULL),
     (True, False, False, ingest.PROFILE_ARCHIVE),
     (False, True, True, ingest.PROFILE_FULL),
-    (False, True, False, ingest.PROFILE_VECTORS),
-    (False, False, True, ingest.PROFILE_GRAPH),
+    (False, True, False, ingest.PROFILE_FULL),
+    (False, False, True, ingest.PROFILE_FULL),
 ])
 def test_every_target_combination_has_a_profile(minio, milvus, neo4j, profile) -> None:
     result = ingest.plan(minio=minio, milvus=milvus, neo4j=neo4j)
@@ -40,16 +43,27 @@ def test_nothing_selected_is_refused() -> None:
         ingest.plan(minio=False, milvus=False, neo4j=False)
 
 
-def test_vectors_only_skips_extraction() -> None:
-    assert ingest.plan(minio=False, milvus=True, neo4j=False).skip_kg is True
+def test_an_index_write_always_runs_full_extraction() -> None:
+    """`vectors` and `graph` no longer exist; both are LightRAG's full index."""
+    for milvus, neo4j in ((True, False), (False, True), (True, True)):
+        result = ingest.plan(minio=False, milvus=milvus, neo4j=neo4j)
+        assert result.profile == ingest.PROFILE_FULL
+        assert result.skip_kg is False
 
 
-def test_a_graph_without_vectors_is_flagged_as_not_retrievable() -> None:
-    result = ingest.plan(minio=False, milvus=False, neo4j=True)
+def test_a_partial_index_selection_says_the_other_store_is_written_too() -> None:
+    """A user who unticks Neo4j must be told the graph is still written.
 
-    assert result.retrievable is False
-    assert result.skip_kg is False
-    assert any("重建" in warning for warning in result.warnings)
+    LightRAG produces vectors and a graph in one pass and the extraction is not
+    switched off per run, so silence here would read as "the graph was skipped".
+    """
+    milvus_only = ingest.plan(minio=False, milvus=True, neo4j=False)
+    graph_only = ingest.plan(minio=False, milvus=False, neo4j=True)
+
+    assert any("图谱" in w for w in milvus_only.warnings)
+    assert any("向量" in w for w in graph_only.warnings)
+    assert milvus_only.retrievable is True
+    assert graph_only.retrievable is True
 
 
 def test_archive_warns_that_no_index_is_built() -> None:
@@ -67,11 +81,11 @@ def test_full_ingest_has_no_warnings() -> None:
 
 
 def test_the_profile_table_and_the_planner_agree() -> None:
-    """A profile with volumes must not accidentally be archive-only."""
+    """Every profile the planner can produce must be one the table knows."""
+    assert set(ingest.RETRIEVABLE) == set(ingest.PROFILES)
     assert ingest.PROFILES[ingest.PROFILE_ARCHIVE][2] is False
     assert ingest.RETRIEVABLE[ingest.PROFILE_ARCHIVE] is False
-    assert ingest.RETRIEVABLE[ingest.PROFILE_GRAPH] is False
-    assert ingest.RETRIEVABLE[ingest.PROFILE_VECTORS] is True
+    assert ingest.RETRIEVABLE[ingest.PROFILE_FULL] is True
 
 
 # ------------------------------------------------------------- target names
@@ -568,8 +582,6 @@ def test_the_default_strategy_is_chosen_from_the_profile() -> None:
     """Without a name, the profile picks the strategy that owns it."""
     assert ingest.strategy_for(ingest.PROFILE_ARCHIVE) == "none"
     assert ingest.strategy_for(ingest.PROFILE_FULL) == "lightrag-graph"
-    assert ingest.strategy_for(ingest.PROFILE_VECTORS) == "lightrag-graph"
-    assert ingest.strategy_for(ingest.PROFILE_GRAPH) == "lightrag-graph"
 
 
 def test_a_non_archive_profile_without_a_strategy_is_refused(monkeypatch, tmp_path) -> None:

@@ -24,15 +24,17 @@ from rag_core.config import settings
 logger = logging.getLogger(__name__)
 
 PROFILE_FULL = "full"
-PROFILE_VECTORS = "vectors"
-PROFILE_GRAPH = "graph"
 PROFILE_ARCHIVE = "archive"
 
 # profile → (vector storage, graph storage, skip_kg)
+#
+# `vectors` (NetworkXStorage, skip extraction) and `graph` (NoopVectorDBStorage)
+# used to live here, but `_build()` constructs every engine from PROFILE_FULL —
+# one engine per workspace, so its storages are fixed at construction. Those two
+# entries therefore described combinations that were never built, and `plan()`
+# no longer produces them. An index write is the full index.
 PROFILES: dict[str, tuple[str | None, str | None, bool]] = {
     PROFILE_FULL: (None, None, False),           # LightRAG's configured defaults
-    PROFILE_VECTORS: (None, "NetworkXStorage", True),
-    PROFILE_GRAPH: ("NoopVectorDBStorage", None, False),
     PROFILE_ARCHIVE: (None, None, False),        # never constructed
 }
 

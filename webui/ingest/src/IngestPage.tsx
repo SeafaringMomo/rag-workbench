@@ -53,11 +53,12 @@ export default function IngestPage() {
   const [settingsGroup, setSettingsGroup] = useState<string | null>(null)
   const stagedDocuments = staged.data?.documents ?? []
 
+  // Any index write is LightRAG's full index: the engine is built per workspace
+  // from one storage composition, so a "vectors only" or "graph only" run would
+  // only claim a difference that is never constructed. `archive` (MinIO alone)
+  // is the one real alternative.
   const profile = useMemo(() => {
-    if (minio.enabled && milvus.enabled && neo4j.enabled) return 'full'
-    if (milvus.enabled && neo4j.enabled) return 'full'
-    if (milvus.enabled) return 'vectors'
-    if (neo4j.enabled) return 'graph'
+    if (milvus.enabled || neo4j.enabled) return 'full'
     if (minio.enabled) return 'archive'
     return ''
   }, [minio.enabled, milvus.enabled, neo4j.enabled])
@@ -232,8 +233,6 @@ export default function IngestPage() {
         {profile && profile !== 'full' && (
           <p className="field__hint" style={{ marginTop: 12 }}>
             当前组合对应配置：<Badge tone="accent">{profile}</Badge>
-            {profile === 'vectors' && ' — 只写向量，跳过实体抽取，更快。'}
-            {profile === 'graph' && ' — 只写图谱，不支持向量检索（可后续补建向量）。'}
             {profile === 'archive' && ' — 仅归档，不建立索引。'}
           </p>
         )}

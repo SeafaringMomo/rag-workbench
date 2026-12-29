@@ -177,23 +177,18 @@ data/staging/<doc_id>/
 | MinIO | Milvus | Neo4j | profile | 说明 |
 | :-: | :-: | :-: | --- | --- |
 | ✓ | ✓ | ✓ | `full` | 原件 + 向量 + 图谱 |
-| ✓ | ✓ | | `vectors` | 原件 + 向量，跳过实体抽取 |
-| ✓ | | ✓ | `graph` | 原件 + 图谱，文档行记作不可向量检索（见下方已知差距） |
+| ✓ | ✓ | | `full` | 原件 + 完整索引；提示图谱也会写入 |
+| ✓ | | ✓ | `full` | 原件 + 完整索引；提示向量也会写入 |
 | ✓ | | | `archive` | 只归档，不建索引 |
-| | ✓ | ✓ | `full` | 不复制原件的 `full` |
-| | ✓ | | `vectors` | 同上 |
-| | | ✓ | `graph` | 同上 |
+| | ✓ | ✓ | `full` | 不复制原件的完整索引 |
+| | ✓ | | `full` | 同上；提示图谱也会写入 |
+| | | ✓ | `full` | 同上；提示向量也会写入 |
 | | | | — | 拒绝（422） |
 
-**成本差异**：勾选 Neo4j 时，每个切片均需调用一次 LLM 执行实体与关系抽取，成本比仅写入
-向量高一个数量级。批量导入宜先采用 `vectors`，确认图谱收益后再补充抽取。
-
-**已知实现差距**：引擎缓存当前一律按 `full` 的存储组合构造
-（`rag_ingest/strategies/engine_cache.py:_build()` 把 `profile` 固定为 `PROFILE_FULL`），
-所以 `PROFILES` 里为 `vectors` 声明的 `NetworkXStorage` 与为 `graph` 声明的
-`NoopVectorDBStorage` 都不会被真正建出来。实际效果是：各 profile 之间只差
-`skip_kg`——`vectors` 确实跳过实体抽取，而 `graph` 仍会按 `full` 的存储写入向量，
-只是文档行记作不可检索。
+**一次写入同时产生向量与图谱。** LightRAG 的抽取不是按次开关：只要写了索引，实体与
+关系就会一起抽取并写入 Neo4j。所以只勾 Milvus 或只勾 Neo4j，结果都是完整索引，只是
+界面会给出提示说明另一侧也会被写入。这不是覆盖不到的能力，而是把原本"选了却不生效"
+的两个 profile 去掉了——引擎按 workspace 构造一次，存储组合在构造时就固定了。
 
 ### 3.3 LightRAG 与切片一致性
 

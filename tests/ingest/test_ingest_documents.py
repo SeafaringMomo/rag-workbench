@@ -335,3 +335,54 @@ def test_an_empty_target_set_is_refused(client) -> None:
 
 
 # --------------------------------------------------- native query uses the setting
+
+
+# ------------------------------------------------ delete reaches the object store
+def test_deleting_a_document_removes_its_archived_objects(monkeypatch) -> None:
+    """Deleting only the index left the upload and its chunk set in the bucket.
+
+    Both live under a per-document prefix, so a user deleting a document
+    expected them gone; instead they stayed invisible from every page.
+    """
+    from types import SimpleNamespace
+
+    from rag_ingest import ingest
+    import rag_storage.runtime as storage_runtime
+
+    removed: list[tuple[str, str]] = []
+
+    class FakeObjects:
+        def remove_prefix(self, bucket, prefix):
+            removed.append((bucket, prefix))
+            return 1
+
+    monkeypatch.setattr(storage_runtime, "runtime",
+                        lambda: SimpleNamespace(objects=lambda: FakeObjects()))
+    monkeypatch.setattr(ingest.staging, "remove_document", lambda doc_id: None)
+
+    ingest.delete_document("d1", profile="")
+
+    assert [prefix for _, prefix in removed] == [
+        "documents/d1/", "chunksets/d1/"]
+    assert all(bucket for bucket, _ in removed)
+
+
+def test_object_removal_failure_does_not_stop_the_delete(monkeypatch) -> None:
+    """A MinIO outage must not leave the document listed forever."""
+    from types import SimpleNamespace
+
+    from rag_ingest import ingest
+    import rag_storage.runtime as storage_runtime
+
+    class BoomObjects:
+        def remove_prefix(self, bucket, prefix):
+            raise RuntimeError("minio down")
+
+    staged: list[str] = []
+    monkeypatch.setattr(storage_runtime, "runtime",
+                        lambda: SimpleNamespace(objects=lambda: BoomObjects()))
+    monkeypatch.setattr(ingest.staging, "remove_document", staged.append)
+
+    ingest.delete_document("d1", profile="")
+
+    assert staged == ["d1"], "staging removal must still run"
