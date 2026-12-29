@@ -44,13 +44,19 @@ writes. The steps are partitioned accordingly:
 | Page | Function |
 | --- | --- |
 | Overview | Flow entry points, recent jobs, staging usage, model selection, service health, token summary |
-| Split | Upload → parse → split; artifacts stay in `data/staging/<doc_id>/`. Chunk preview, ZIP download (three chunk formats + manifest + original + parse artifacts), optional Q&A pair generation, optional MinerU parsing. One of `rag-split`'s two tabs, beside Conversion |
+| Split | Upload → parse → split; artifacts stay in `data/staging/<doc_id>/`. Chunk preview, ZIP download (three chunk formats + manifest + original + parse
+artifacts). Chunk rows use LightRAG's field names (`id` / `chunk_order_index` /
+`file_path` / `full_doc_id`); the parse bundle holds `markdown.md`,
+`content_list.json`, `middle.json`, `model_output.json` and images (the last two
+only when MinerU returns them). Optional Q&A pair generation (a run with no pairs
+writes no `qa.jsonl` and ships a `README.txt` explaining why), optional MinerU
+parsing. One of `rag-split`'s two tabs, beside Conversion |
 | Ingest | Select staged documents, toggle MinIO / Milvus / Neo4j independently, choose bucket / Milvus database / workspace; per-document progress and errors. Served by `rag-ingest` |
 | Knowledge graph | Entities by degree, fuzzy search, click-to-expand subgraph; force-directed canvas (sigma + graphology) |
 | Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode |
 | Conversion | Batch MinerU conversion to a unified JSON schema + Markdown, downloadable as ZIP; artifacts are local first, optionally mirrored to MinIO |
 | Token usage | Calls and tokens per model, counted per domain (split / ingest / chat) |
-| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown, because the per-job target inputs are the values a write uses; the control plane keeps only the model picker and the storage endpoints |
+| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown. `engine` does take effect (see §3); the per-job target inputs decide which stores are written only under `engine=lightrag`. The control plane keeps only the model picker and the storage endpoints |
 
 **Chunkers**
 
@@ -145,19 +151,30 @@ rag_core      -> none
 
 | engine | Chunking | MinIO | Milvus | Graph |
 | --- | --- | --- | --- | --- |
-| `native` | workbench character chunker | `MINIO_BUCKET` | `MILVUS_COLLECTION` | none |
+| `native` | workbench character chunker (see note) | `MINIO_BUCKET` | `MILVUS_COLLECTION` | none |
 | `lightrag` | LightRAG token chunker | `MINIO_BUCKET_LIGHTRAG` | `<workspace>_chunks_<model>_<dim>d` etc. | Neo4j, label `<workspace>` |
 
 Characters and tokens are not interchangeable, so the two parameter sets stay
 separate.
 
-> **Current state:** the ingest page's `engine` setting (the `ingest-model`
-> group) genuinely selects the storage family — `rag_ingest.ingest.
-> strategy_for()` returns `char-chunk` when the engine is `native` (writing
-> `MILVUS_COLLECTION`) and `lightrag-graph` otherwise. Native retrieval therefore
-> needs at least one document ingested as `native`; with LightRAG-only ingests
-> `MILVUS_COLLECTION` does not exist and the native branch keeps answering
-> 「知识库中还没有可用的相关内容」.
+> **Note:** the `native` row's "workbench character chunker" is the *designed*
+> mapping. A document staged through the split service is always sliced by
+> LightRAG's token chunker (`rag_split/split.py` passes `"lightrag"`), and
+> `char-chunk` only embeds and writes those slices — it never re-chunks, so
+> `CHUNK_SIZE` / `CHUNK_OVERLAP` do not take effect on that path.
+
+> **Current state:** the ingest service's `engine` setting (the `ingest-model`
+> group) selects the storage family — `rag_ingest.ingest.strategy_for()` returns
+> `char-chunk` when the engine is `native` (writing `MILVUS_COLLECTION`) and
+> `lightrag-graph` otherwise. The page has no control for it yet; set it through
+> `/v1/settings/ingest-model` or `DEFAULT_ENGINE` in `.env`.
+>
+> **`native` ignores the three storage switches.** `char-chunk` writes only
+> `MILVUS_COLLECTION`: it never writes Neo4j (ticked or not), and it writes
+> vectors whether or not Milvus is ticked. The profile matrix above therefore
+> holds only for `engine=lightrag`. Native retrieval needs at least one document
+> ingested as `native`; with LightRAG-only ingests `MILVUS_COLLECTION` does not
+> exist and the native branch keeps answering 「知识库中还没有可用的相关内容」.
 
 **One LightRAG engine, and only in `rag-ingest`.** Its working directory holds
 the document/entity KV shards and its storages are bound to the resolved Milvus
@@ -227,7 +244,10 @@ control plane.
 
 The three processes reach each other through `.env`: `SPLIT_SERVICE_URL` and
 `INGEST_SERVICE_URL` are the control plane's addresses for the two services.
-`SERVICE_TOKEN` is an optional loopback guard; empty means this host only. Each
+`SERVICE_TOKEN` is sent by the control plane as a request header; the services
+**do not verify** it, and an empty value does not restrict callers to this host —
+exposure is bounded by the bind address and firewall (which is why the `HOST` /
+`SPLIT_HOST` note below matters). Each
 service writes its own ledger, so no service calls back into the control plane.
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` are the addresses the micro-apps are
@@ -395,8 +415,9 @@ folder can be packaged and moved. Recreate `.venv` with
 
 Settings follow the page that owns them: the split page's five groups (chunking,
 AI chunking, Q&A, MinerU, split model) are written to the split service's
-`/v1/settings/<group>`, the ingest page's two (ingest defaults, ingest model +
-engine) to the ingest service's. A change takes effect immediately and does not
+`/v1/settings/<group>`, the ingest page's model group (`ingest-model`: chat and
+embedding) to the ingest service's; the `ingest` defaults and `engine` stay in
+the backend table but are not shown. A change takes effect immediately and does not
 modify `.env`; deleting a group restores the defaults. The control plane's
 settings page keeps only the model picker and the storage endpoints.
 
@@ -438,7 +459,7 @@ rag_core/                contracts and the storage-free shared layer (imports no
   shared/                settings (RunSettings snapshot), chunks, staging
   parsing/               document_parser (unified schema), mineru_client, convert
   chunkers/              char, token, units, document (both splitters)
-  proxy/client.py        the service clients (split / ingest / control)
+  proxy/client.py        the service clients (split / ingest)
   zip_headers.py         the download filename header
   webui.py               SPA hosting: window.__API_BASE__ injection, /assets, CORS
   vendor/tiktoken/       tiktoken encodings (offline; see its README)
@@ -533,7 +554,11 @@ and commit messages in English.
   `data/conversions/<id>/`; `SPLIT_MINIO_ENABLED=true` mirrors them to MinIO.
 - Request logs record path, status and duration — never keys, prompt text or
   document content.
-- Documents ingested as `graph` or `archive` are not vector-searchable.
+- Under `lightrag`, documents ingested as `graph` or `archive` are not
+  vector-searchable; a `graph` document's slices are still reachable through the
+  graph. Under `engine=native` this is inverted: `char-chunk` writes only
+  `MILVUS_COLLECTION`, so a `graph` document is vector-searchable and not
+  reachable through the graph.
 - Splitting and ingest are separate processes, each hosting its own frontend.
   The control plane starts them by default; with `AUTO_START_SERVICES` off and
   nothing started by hand, its split/ingest pages show "service not running"

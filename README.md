@@ -33,13 +33,17 @@
 | 页面 | 功能 |
 | --- | --- |
 | 总览 | 流程入口、最近任务、本地暂存区占用、模型选择、各服务连通状态、Token 用量摘要 |
-| 文档切分 | 上传 → 解析 → 切分，产物只写 `data/staging/<doc_id>/`。切片预览、ZIP 下载（切片三种格式 + manifest + 原件 + 解析产物）；可选生成问答对；可单独用 MinerU 解析。与文档转换同属 `rag-split` 服务的两个页签 |
+| 文档切分 | 上传 → 解析 → 切分，产物只写 `data/staging/<doc_id>/`。切片预览、ZIP 下载（切片三种格式 + manifest + 原件 + 解析产物）。
+切片行使用 LightRAG 的字段名（`id` / `chunk_order_index` / `file_path` /
+`full_doc_id`）；解析产物含 `markdown.md`、`content_list.json`、`middle.json`、
+`model_output.json` 与图片（后两者仅在 MinerU 返回时存在）。可选生成问答对（0 对时
+不写 `qa.jsonl`，改附一份说明原因的 `README.txt`）；可单独用 MinerU 解析。与文档转换同属 `rag-split` 服务的两个页签 |
 | 文档入库 | 从暂存区挑文档，勾选 MinIO / Milvus / Neo4j 三个独立开关，选 bucket、Milvus 数据库、workspace；进度与失败原因逐文档显示。由 `rag-ingest` 服务托管 |
 | 知识图谱 | 按连接度列出 LightRAG 抽取的实体、模糊搜索、点选展开子图；Canvas 力导向布局，可缩放拖拽 |
 | 知识问答 | Markdown 渲染、多轮对话、来源与命中实体可折叠；检索模式可切换 |
 | 文档转换 | MinerU 批量转换，产出统一 JSON（`schema: rag.document`）+ Markdown，可打包下载；产物本地优先，可选镜像 MinIO |
 | Token 用量 | 按模型统计调用次数与 Token，按域（切分 / 入库 / 问答）分别计数 |
-| 设置 | 切分侧五组（切分、AI 切分、问答对、MinerU、切分模型）在切分页内修改；入库页只展示模型组（对话模型、嵌入模型），入库默认值与引擎选择暂不展示（单次任务的目标输入才是实际写入值）；中台只保留模型选择与存储端点 |
+| 设置 | 切分侧五组（切分、AI 切分、问答对、MinerU、切分模型）在切分页内修改；入库页只展示模型组（对话模型、嵌入模型），入库默认值暂不展示；引擎值经 `ingest-model` 生效但页面暂无控件（见 §3）；中台只保留模型选择与存储端点 |
 
 **切分方式**
 
@@ -123,16 +127,26 @@ rag_core      → 无内部依赖
 
 | engine | 切分 | MinIO | Milvus | 图 |
 | --- | --- | --- | --- | --- |
-| `native` | 工作台字符切分（`CHUNK_SIZE` / `CHUNK_OVERLAP`） | `MINIO_BUCKET` | `MILVUS_COLLECTION` | 无 |
+| `native` | 工作台字符切分（`CHUNK_SIZE` / `CHUNK_OVERLAP`；见下方注） | `MINIO_BUCKET` | `MILVUS_COLLECTION` | 无 |
 | `lightrag` | LightRAG token 切分（`LIGHTRAG_CHUNK_TOKEN_SIZE`） | `MINIO_BUCKET_LIGHTRAG` | `<workspace>_chunks_<model>_<dim>d` 等 | Neo4j，标签 `<workspace>` |
 
 字符数与 token 数不可互换，两套参数相互独立。
 
-> **现状**：入库页的 `engine` 设置（`ingest-model` 组）真正决定写入哪个存储族——
+> **注**：`native` 那行的「工作台字符切分」是**设计映射**。经切分服务入库时，切片
+> 一律由 LightRAG 的 token 切分器产出（`rag_split/split.py` 固定传 `"lightrag"`），
+> `char-chunk` 只负责把这些切片嵌入并写入，不会重新切分；`CHUNK_SIZE` /
+> `CHUNK_OVERLAP` 因此在切分服务这条路径上不生效。
+
+> **现状**：入库服务的 `engine` 设置（`ingest-model` 组）决定写入哪个存储族——
 > `rag_ingest.ingest.strategy_for()` 在 `engine=native` 时选 `char-chunk`（写
-> `MILVUS_COLLECTION`），否则选 `lightrag-graph`。原生检索因此依赖一篇以上以
-> `native` 入库的文档；只看 LightRAG 入库的话，`MILVUS_COLLECTION` 不存在，原生检索
-> 会一直回「知识库中还没有可用的相关内容」。
+> `MILVUS_COLLECTION`），否则选 `lightrag-graph`。页面暂未提供该控件，需经
+> `/v1/settings/ingest-model` 或 `.env` 的 `DEFAULT_ENGINE` 设定。
+>
+> **`native` 不看三个存储开关。** `char-chunk` 只写 `MILVUS_COLLECTION`，既不会写
+> Neo4j（不勾选也有、勾选了也没有），也不理会是否勾选了 Milvus（未勾选时同样写向量）。
+> 也就是说上表的 profile 组合只在 `engine=lightrag` 下成立。原生检索因此依赖一篇以上
+> 以 `native` 入库的文档；只看 LightRAG 入库的话，`MILVUS_COLLECTION` 不存在，原生
+> 检索会一直回「知识库中还没有可用的相关内容」。
 
 **单一 LightRAG 实例，只在 `rag-ingest` 里。** 该实例的工作目录保存文档与实体的 KV
 分片，其存储也绑定在解析后的 Milvus 数据库与 workspace 上，因此写入与查询必须使用同一
@@ -195,7 +209,9 @@ API 文档在 `/docs`；切分页与入库页也可以直接打开 `http://<host
 不依赖中台。
 
 三个进程互相调用的地址来自 `.env`：`SPLIT_SERVICE_URL`、`INGEST_SERVICE_URL`
-是中台访问两个服务的地址。`SERVICE_TOKEN` 是可选的回环护栏，留空表示只接受本机调用。
+是中台访问两个服务的地址。`SERVICE_TOKEN` 由中台在请求头里带上，供服务端区分来源；
+当前两个服务**不校验**它，留空也不限制只接受本机调用——暴露面由监听地址与防火墙决定
+（所以下面关于 `HOST` / `SPLIT_HOST` 的说明才重要）。
 两个服务各自写自己的账本，不会回调中台。
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` 是控件在浏览器里调用的地址（注入的
@@ -339,8 +355,10 @@ npm test                 # vitest，覆盖整个工作区
 | 管道 | `STAGING_DIR`、`MINERU_URL` |
 
 设置随页面归位：切分页的五组（切分、AI 切分、问答对、MinerU、切分模型）写入切分服务
-的 `/v1/settings/<group>`，入库页的模型组写入入库服务的同名接口（入库默认值与引擎组仍
-保留在后端路由上，只是不展示——单次任务的目标输入与三项写入开关才是实际生效的值）。写入后立即生效、不改写 `.env`，删除该组即恢复默认值。中台的设置页只剩模型
+的 `/v1/settings/<group>`，入库页的模型组（`ingest-model`：对话模型与嵌入模型）写入
+入库服务的同名接口；入库默认值与 `engine` 仍保留在后端路由上，只是页面不展示。
+注意 `engine` 是实际生效的值（见 §3 的现状说明），单次任务的目标输入只在
+`engine=lightrag` 时才决定写哪些存储。写入后立即生效、不改写 `.env`，删除该组即恢复默认值。中台的设置页只剩模型
 选择与存储端点。
 
 ## 7. 数据外发
@@ -375,7 +393,7 @@ rag_core/               契约与不碰存储的共用层（不 import 任何兄
   shared/               settings（RunSettings 快照）、chunks、staging（暂存区）
   parsing/              document_parser（统一文档 schema）、mineru_client、convert
   chunkers/             char、token、units、document（两个切分器）
-  proxy/client.py       服务间客户端（split / ingest / control）
+  proxy/client.py       服务间客户端（split / ingest）
   zip_headers.py        下载文件名头
   webui.py              SPA 托管：注入 window.__API_BASE__、/assets、CORS
   vendor/tiktoken/      tiktoken 词表（离线可用，见该目录 README）
@@ -471,7 +489,9 @@ uv sync --all-packages --all-extras --inexact
 - LightRAG 的向量与图谱仍直连 Milvus / Neo4j：rag-store 尚未提供自定义列、按条件
   删向量、读回向量与批量读节点/边（见 rag-store 仓库的 RAG-WORKBENCH-API-FEEDBACK.md）。
 - 请求日志仅记录路径、状态码与耗时，不记录密钥、提示词正文或文档内容。
-- `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片仍可经图谱访问。
+- `lightrag` 下 `graph` 与 `archive` 两种 profile 的文档不可向量检索；`graph` 的切片
+  仍可经图谱访问。`engine=native` 时例外：`char-chunk` 只写 `MILVUS_COLLECTION`，
+  `graph` 反而可向量检索、且不经图谱访问。
 
 ## 11. 相关文档
 
