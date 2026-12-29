@@ -5,14 +5,12 @@ Two groups exist in this process, and both are read only here:
 * ``ingest``        -- the storage names a write could resolve to (bucket, Milvus
   database / workspace, Neo4j database / workspace);
 * ``ingest-model``  -- the chat model, the embedding model and the engine
-  (``native`` / ``lightrag``) this service indexes with.
+  this service indexes with (``lightrag`` is the only one).
 
 **Neither is fully presented in the ingest page's drawer today.** The page's
 per-job target inputs are the values a write uses, so the `ingest` group is not
-shown as "defaults"; and the `engine` value is recorded on the job but does not
-pick the storage family (the three targets do), so its selector is hidden until
-that wiring is designed (spec §8.2 gap). The groups and their routes stay,
-because the job params and the projection still read them.
+shown as "defaults"; and `engine` has no control there yet. The groups and their
+routes stay, because the job params and the projection still read them.
 
 They live in `ingest.sqlite3`, not the control plane's ledger, for two reasons.
 The ingest page is served by this process, so the gear icons must keep working
@@ -42,9 +40,9 @@ GROUPS: dict[str, dict[str, tuple[str, object, type]]] = {
         "neo4j_database": ("ingest.neo4j_database", "", str),
         "neo4j_workspace": ("ingest.neo4j_workspace", settings.lightrag_workspace, str),
     },
-    # This service's own models and engine. `engine` selects which stores a
-    # write lands in (`native` chunk collection vs LightRAG's graph + vectors),
-    # and `embedding_model` is what the LightRAG collection name is built from.
+    # This service's own models and engine. `embedding_model` is what the
+    # LightRAG collection name is built from; `engine` is kept for a stored
+    # setting, and every value maps onto LightRAG.
     "ingest-model": {
         "chat_model": ("ingest.chat_model", settings.chat_model, str),
         "embedding_model": ("ingest.embedding_model", settings.embedding_model, str),
@@ -66,11 +64,10 @@ def ingest_model() -> tuple[str, str]:
 
 
 def ingest_engine() -> str:
-    """The engine a write uses: `native` or `lightrag`.
+    """The engine a write uses. LightRAG is the only one.
 
     A stored junk value falls back to the configured default rather than
-    raising: the ingest page must still resolve a plan with a bad setting saved,
-    and an unknown engine would otherwise pick no strategy at all.
+    raising: the ingest page must still resolve a plan with a bad setting saved.
     """
     value = current("ingest-model")["engine"]
     try:

@@ -54,13 +54,13 @@ class IngestTargetError(ValueError):
 
 
 def _milvus_database(name: str) -> str:
-    """Sanitise a Milvus database name the way the native path does.
+    """Sanitise a Milvus database name the way the workbench does elsewhere.
 
     `MILVUS_DATABASE` may be configured with e.g. `apptest-database`, which
     Milvus rejects ("can only contain numbers, letters and underscores").
-    `core.settings_store.milvus_database_name()` sanitises it for the native
-    engine; ingest must use the same spelling or LightRAG construct its storage
-    against a database Milvus refuses.
+    `core.settings_store.milvus_database_name()` sanitises it for every caller;
+    ingest must use the same spelling or LightRAG constructs its storage against
+    a database Milvus refuses.
     """
     value = (name or "").strip()
     return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in value)
@@ -277,8 +277,7 @@ def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
 
     # The progress callback only ever says `processing`; without this the step
     # spins forever in a job the summary already calls completed. The labels
-    # belong to the LightRAG strategy -- the native one writes a collection, not
-    # a graph, and its own strategy already reported `persist`.
+    # belong to the LightRAG strategy, which already reported `persist`.
     if getattr(strategy, "engine", "") == "lightrag":
         step("lightrag", "completed",
              "已写入 LightRAG 向量" if plan.skip_kg else "已写入 LightRAG 图谱与向量")
@@ -299,11 +298,7 @@ def _run_strategy(job_id: str, doc_id: str, chunks, text: str, manifest: dict,
 
 
 def strategy_step_key(strategy) -> str:
-    """The step row a strategy's progress belongs to.
-
-    LightRAG has its own step; the native collection reuses `persist`, which is
-    where its write already reported.
-    """
+    """The step row a strategy's progress belongs to."""
     return "lightrag" if getattr(strategy, "engine", "") == "lightrag" else "persist"
 
 
@@ -357,10 +352,9 @@ def _mark_ready(doc_id: str, plan: IngestPlan, targets: Targets, chunks,
     An **upsert**, not an update: this process used to write no `documents` row
     at all (the split process created it in its own ledger), so the plain
     `UPDATE` matched nothing and the status never became `ready`. That left
-    `/v1/documents` offering the document again after its job finished (the
-    native strategy inserts with `replace=False`, so a re-submit would duplicate
-    every chunk) and left `chat.retrieve`'s embedding-model guard reading an
-    empty table. This service now owns the row it needs.
+    `/v1/documents` offering the document again after its job finished (a
+    re-submit would index it twice) and left the embedding-model consistency
+    check reading an empty table. This service now owns the row it needs.
 
     `engine` is not decoration: reindex, delete and the duplicate check all read
     it to decide which stores to reach for. `embedding_model` is what

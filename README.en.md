@@ -49,10 +49,10 @@ writes no `qa.jsonl` and ships a `README.txt` explaining why), optional MinerU
 parsing. One of `rag-split`'s two tabs, beside Conversion |
 | Ingest | Select staged documents, toggle MinIO / Milvus / Neo4j independently, choose bucket / Milvus database / workspace; per-document progress and errors. Served by `rag-ingest` |
 | Knowledge graph | Entities by degree, fuzzy search, click-to-expand subgraph; force-directed canvas (sigma + graphology) |
-| Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode |
+| Q&A | Markdown rendering, multi-turn history, collapsible sources and entities, selectable retrieval mode (mix / local / global / hybrid / naive) |
 | Conversion | Batch MinerU conversion to a unified JSON schema + Markdown, downloadable as ZIP; artifacts are local first, optionally mirrored to MinIO |
 | Token usage | Calls and tokens per model, counted per domain (split / ingest / chat) |
-| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the ingest-defaults and engine groups stay on the backend but are not shown, and `engine` has exactly one valid value, `lightrag`. The control plane keeps only the model picker and the storage endpoints |
+| Settings | Split's five groups (chunking, AI chunking, Q&A, MinerU, split model) are edited on the split page; the ingest page presents only its model group (chat + embedding) — the `ingest` defaults group and the `engine` field stay on the backend but are not shown, and `engine` has exactly one valid value, `lightrag`. The control plane keeps only the model picker and the storage endpoints |
 
 **Chunkers**
 
@@ -177,7 +177,7 @@ serialised because LightRAG reads environment variables while building storages.
 | Models | any OpenAI-compatible endpoint (`AI_BASE_URL`); chat and embedding both go through `rag_core/model_registry` |
 | Parsing | MinerU (remote, optional); MarkItDown fallback |
 | Storage | Milvus, MinIO, Neo4j (optional) |
-| Retrieval | native, or [LightRAG](https://github.com/HKUDS/LightRAG) (trimmed copy vendored, MIT) |
+| Retrieval | [LightRAG](https://github.com/HKUDS/LightRAG) (trimmed copy vendored, MIT) |
 | Gateway | [rag-store](https://github.com/) — separate repo, called over HTTP `/v1`, never imported |
 | Local state | SQLite (usage ledger, job progress, settings overrides, storage audit), one file per process |
 | Tests | pytest, vitest |
@@ -228,11 +228,14 @@ control plane.
 
 The three processes reach each other through `.env`: `SPLIT_SERVICE_URL` and
 `INGEST_SERVICE_URL` are the control plane's addresses for the two services.
-`SERVICE_TOKEN` is sent by the control plane as a request header; the services
-**do not verify** it, and an empty value does not restrict callers to this host —
-exposure is bounded by the bind address and firewall (which is why the `HOST` /
-`SPLIT_HOST` note below matters). Each
-service writes its own ledger, so no service calls back into the control plane.
+`SERVICE_TOKEN` is sent by the control plane in the `X-Service-Token` header and
+the services **do verify** it: with a token set, a request carrying a missing or
+mismatched header is refused with `401` (`/v1/healthz` is exempt, so a probe can
+still tell "refused" from "not running"). An **empty** token leaves the service
+open on purpose, so the default loopback deployment needs no configuration;
+exposure is then bounded by the bind address and firewall (which is why the
+`HOST` / `SPLIT_HOST` note below matters). Each service writes its own ledger, so
+no service calls back into the control plane.
 
 `SPLIT_PUBLIC_URL` / `INGEST_PUBLIC_URL` are the addresses the micro-apps are
 told to call (the injected `window.__API_BASE__`); `WEBUI_BASE_ORIGIN` is the
@@ -244,8 +247,9 @@ reached at another address.
 meaning `127.0.0.1`; they do **not** follow `HOST`. The browser loads each
 service's page directly (the base embeds it as a micro-app, and the child calls
 its own service), so a remote browser must be able to reach 8101/8102: set these
-to `0.0.0.0` and open the ports. They have no authentication, so do that only on
-a trusted LAN. With just 1579 open, the remote pages say "service unreachable"
+to `0.0.0.0` and open the ports. They have no authentication of their own; with
+`SERVICE_TOKEN` empty there is no caller check at all, so do that only on a
+trusted LAN. With just 1579 open, the remote pages say "service unreachable"
 and the micro-apps stay blank — the processes are running, but bound to the LAN
 address while the control plane still calls the loopback
 `SPLIT_SERVICE_URL` / `INGEST_SERVICE_URL`.
@@ -401,9 +405,13 @@ Settings follow the page that owns them: the split page's five groups (chunking,
 AI chunking, Q&A, MinerU, split model) are written to the split service's
 `/v1/settings/<group>`, the ingest page's model group (`ingest-model`: chat and
 embedding) to the ingest service's; the `ingest` defaults and `engine` stay in
-the backend table but are not shown. A change takes effect immediately and does not
-modify `.env`; deleting a group restores the defaults. The control plane's
-settings page keeps only the model picker and the storage endpoints.
+the backend table but are not shown. `engine` is still read and validated, but
+`lightrag` is its only valid value (a legacy `native` maps onto it), and the
+per-job target switches always decide which stores a write touches — the same
+holds for `DEFAULT_ENGINE`, which only feeds that normalisation. A change takes
+effect immediately and does not modify `.env`; deleting a group restores the
+defaults. The control plane's settings page keeps only the model picker and the
+storage endpoints.
 
 ## 7. Data egress
 
@@ -437,7 +445,7 @@ rag_core/                contracts and the storage-free shared layer (imports no
   usage_scope.py         the Token-domain ContextVar
   runtime_settings.py    knob resolution: app_settings > .env
   model_registry.py      model list, calls and accounting
-  engines.py             engine -> storage names
+  engines.py             engine -> storage names (lightrag only)
   object_keys.py         object-key naming
   lightrag_runtime.py    loads the vendored LightRAG tree
   shared/                settings (RunSettings snapshot), chunks, staging
@@ -465,8 +473,8 @@ rag_split/               the split and conversion service (:8101, two tabs)
 rag_ingest/              the ingest service (:8102)
   app.py __main__.py     FastAPI assembly + `python -m rag_ingest`
   routes.py              /v1 documents, jobs, targets, query, graph, settings, usage
-  ingest.py  jobs.py  chat.py  prefetch.py  embedding.py  settings.py
-  strategies/            protocol + registry, char_chunk, lightrag_graph, engine_cache
+  ingest.py  jobs.py  prefetch.py  settings.py
+  strategies/            protocol + registry, lightrag_graph, engine_cache
   lightrag/              bridge, engine, ingest
 rag_workbench/           the control plane (same name, smaller contents)
   api/app.py             assembly + base SPA
@@ -538,11 +546,8 @@ and commit messages in English.
   `data/conversions/<id>/`; `SPLIT_MINIO_ENABLED=true` mirrors them to MinIO.
 - Request logs record path, status and duration — never keys, prompt text or
   document content.
-- Under `lightrag`, documents ingested as `graph` or `archive` are not
-  vector-searchable; a `graph` document's slices are still reachable through the
-  graph. Under `engine=native` this is inverted: `char-chunk` writes only
-  `MILVUS_COLLECTION`, so a `graph` document is vector-searchable and not
-  reachable through the graph.
+- Documents ingested as `graph` or `archive` are not vector-searchable; a `graph`
+  document's slices are still reachable through the graph.
 - Splitting and ingest are separate processes, each hosting its own frontend.
   The control plane starts them by default; with `AUTO_START_SERVICES` off and
   nothing started by hand, its split/ingest pages show "service not running"

@@ -60,9 +60,9 @@ class IngestJob(BaseModel):
 class QueryRequest(BaseModel):
     message: str
     top_k: int | None = None
-    # The native branch forwards these straight to `chat.answer`; the control
-    # plane's chat page offered them already, and this process is where the
-    # generation happens now.
+    # The control plane's chat page offers these, and this process is where the
+    # generation happens, so they are resolved here rather than forward. A
+    # retrieval ignores them; they still describe the model call.
     temperature: float | None = None
     max_tokens: int | None = None
     chat_model: str | None = None

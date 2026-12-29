@@ -1,16 +1,15 @@
 """RAG engine backed by LightRAG, sharing the workbench's models and storage.
 
-Two engines can serve a query:
+LightRAG is the only engine this build indexes with: its graph-augmented
+retrieval also extracts entities and relations while indexing. The workbench's
+own chunk store (a second Milvus collection fed by a character chunker) was
+retired — it duplicated a write LightRAG already makes, and the two disagreed
+about which storage switches they honoured.
 
-* **native** — the workbench's own chunk store (Milvus chunks + chat), the path
-  used before LightRAG was added;
-* **lightrag** — LightRAG's graph-augmented retrieval, which also extracts
-  entities and relations while indexing.
-
-Both draw on the same OpenAI-compatible provider and the same ledger, so usage
-and model selection stay in one place. Each keeps its own storage: LightRAG
-suffixes its Milvus collections by embedding model, so it never reads or
-overwrites the native chunk collection.
+The engine draws on the same OpenAI-compatible provider and the same ledger as
+everything else, so usage and model selection stay in one place. It keeps its
+own storage: LightRAG suffixes its Milvus collections by embedding model, so it
+never reads or writes a collection of its own choosing.
 """
 from __future__ import annotations
 
@@ -28,7 +27,6 @@ from rag_ingest.lightrag.bridge import LightRAGModelBinding, build_binding
 
 logger = logging.getLogger(__name__)
 
-ENGINE_NATIVE = "native"
 ENGINE_LIGHTRAG = "lightrag"
 
 

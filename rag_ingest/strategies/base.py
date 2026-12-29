@@ -6,10 +6,9 @@ with an `if engine == ...` chain inside `services/ingest.py`; a strategy
 implements it behind one method so a new destination is a new file plus one
 registration line, with no change to the dispatcher.
 
-`engine` is the historical name (`native` / `lightrag`) and is what the
-`documents.engine` column records -- the column answers "which index holds this
-document", which is coarser than "which strategy produced it": one engine may
-have several strategies.
+`engine` names the index family a strategy writes; `lightrag` is the only one
+left. The `documents.engine` column records it, which is coarser than "which
+strategy produced this": one engine may have several strategies.
 """
 from __future__ import annotations
 

@@ -102,14 +102,10 @@ class Settings:
     max_upload_mb: int = int(os.getenv("MAX_UPLOAD_MB", "100"))
     chunk_size: int = int(os.getenv("CHUNK_SIZE", "900"))
     chunk_overlap: int = int(os.getenv("CHUNK_OVERLAP", "120"))
-    # Which engine an ingest uses when the request does not name one.
-    # `native` (the workbench chunker) or `lightrag` (graph index).
-    # LIGHTRAG_AUTO_INDEX is the older switch for the same choice; it is read
-    # only when DEFAULT_ENGINE is unset so one knob cannot silently override
-    # the other.
-    default_engine: str = os.getenv(
-        "DEFAULT_ENGINE",
-        "lightrag" if _bool("LIGHTRAG_AUTO_INDEX", False) else "native")
+    # Which engine an ingest uses. LightRAG is the only one this build indexes
+    # with; a stale `native` is mapped onto it by `engines.normalize_engine`.
+    # Kept as a knob so a deployment can still say so explicitly.
+    default_engine: str = os.getenv("DEFAULT_ENGINE", "lightrag")
     health_cache_seconds: int = int(os.getenv("HEALTH_CACHE_SECONDS", "60"))
     # ------------------------------------------------------------- LightRAG
     # Empty leaves LightRAG on its own default (nano-vectordb, files under
@@ -122,8 +118,7 @@ class Settings:
     # and labels its Neo4j nodes, so the graph index is its own namespace.
     lightrag_workspace: str = os.getenv("LIGHTRAG_WORKSPACE", "")
     # LightRAG's chunker measures tokens, not characters, so it gets its own
-    # knobs: sharing CHUNK_SIZE would silently interpret the native character
-    # limit as a token count. Applied when the engine starts.
+    # knobs rather than sharing `CHUNK_SIZE`. Applied when the engine starts.
     lightrag_chunk_token_size: int = int(os.getenv("LIGHTRAG_CHUNK_TOKEN_SIZE", "1200"))
     lightrag_chunk_overlap_token_size: int = int(
         os.getenv("LIGHTRAG_CHUNK_OVERLAP_SIZE", "100"))
