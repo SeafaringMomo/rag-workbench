@@ -2,7 +2,7 @@
 
 The Graph page reads the graph the LightRAG engine actually built: popular
 entities (by degree), a fuzzy label search, and a bounded subgraph around one
-entity. A native-engine document contributes no graph, so an empty graph is a
+entity. A document indexed without graph extraction contributes no graph, so an empty graph is a
 normal answer rather than an error.
 
 Everything here is read-only. The LightRAG engine lives in `rag-ingest`, so

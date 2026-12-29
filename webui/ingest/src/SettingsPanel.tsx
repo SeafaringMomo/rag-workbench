@@ -14,14 +14,13 @@ import {
  *   these as defaults — the ingest page's per-job target inputs are the real
  *   values — so a "入库默认值" tab would look like it changed a write and not.
  *
- * `ingest-model`'s `engine` genuinely selects the storage family now —
- * `strategy_for()` returns `char-chunk` for `native` and `lightrag-graph`
- * otherwise — but it has no control here yet: exposing it is pending UI work,
- * not the "selector would lie" problem the hidden groups had.
+ * `ingest-model`'s `engine` has exactly one valid value now — LightRAG is the
+ * only engine — so it has no control here: a one-option selector would be
+ * noise. A stored `native` still maps onto `lightrag`.
  *
  * The backend groups stay in `rag_ingest/settings.py`; this file only stops
- * presenting the lying controls. `embedding_model` stays: it names the collection
- * and `chat.retrieve`'s guard compares against it.
+ * presenting the lying controls. `embedding_model` stays: it names the LightRAG
+ * collection and the retrieval guard compares against it.
  */
 export const INGEST_GROUPS: GroupSpec[] = [
   {

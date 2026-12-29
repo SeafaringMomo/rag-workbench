@@ -36,7 +36,7 @@ rag_core/             契约与不碰存储的共用层
   usage_scope.py      Token 归域的 ContextVar（split / ingest / chat / other）
   runtime_settings.py 可调旋钮的解析顺序：app_settings > .env
   model_registry.py   模型列表、调用与记账
-  engines.py          engine → 存储名映射（native / lightrag）
+  engines.py          engine → 存储名映射（只有 lightrag）
   object_keys.py      对象键命名（用户文件名逐字保存，另有两条边界约束）
   lightrag_runtime.py 从 vendored `LightRAG/` 树加载 LightRAG
   shared/             settings.py（RunSettings 快照）、chunks.py、staging.py
@@ -351,7 +351,7 @@ npm run dev                # 基座 5173；/api 代理到 127.0.0.1:8000（见�
 | `mineru` | rag-split | `backend`、`parse_method`、`lang`、`formula_enable`、`table_enable`、`image_analysis`、`timeout`、`fallback` |
 | `split-model` | rag-split | `chat_model`（AI 切分 / 问答对未指定模型时的兜底） |
 | `ingest` | rag-ingest | `bucket`、`milvus_database`、`milvus_workspace`、`neo4j_database`、`neo4j_workspace` |
-| `ingest-model` | rag-ingest | `chat_model`、`embedding_model`、`engine`（`native` / `lightrag`） |
+| `ingest-model` | rag-ingest | `chat_model`、`embedding_model`、`engine`（只有 `lightrag`；旧值 `native` 映射到它） |
 
 写入落在服务自己的 `app_settings`，`.env` 只提供默认值；解析顺序仍是
 `app_settings > .env`（`rag_core/runtime_settings.py`），删除该组即恢复默认。这样
