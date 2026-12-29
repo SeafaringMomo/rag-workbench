@@ -10,7 +10,7 @@ Three states matter to the UI, and they are deliberately distinct:
 
 - `running`  — a child of this process, alive right now.
 - `external` — something answers on the port that this process did not start
-  (a manual `python -m rag_workbench.apps.split_app`, a systemd unit, or a
+  (a manual `python -m rag_split`, a systemd unit, or a
   child left behind by a previous control plane). It is observed, never
   adopted and never stopped.
 - `stopped`  — nothing answers.
@@ -35,9 +35,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from rag_workbench.config import settings
-from rag_workbench.paths import DATA_DIR, LOGS_DIR, PROJECT_ROOT
-from rag_workbench.proxy.client import ServiceClient, ServiceError
+from rag_core.config import settings
+from rag_core.paths import DATA_DIR, LOGS_DIR, PROJECT_ROOT
+from rag_core.proxy.client import ServiceClient, ServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +61,10 @@ class ServiceProcess:
 SERVICES: dict[str, ServiceProcess] = {
     "split": ServiceProcess(name="split", label="切分服务",
                             url=settings.split_service_url,
-                            module="rag_workbench.apps.split_app"),
+                            module="rag_split.app"),
     "ingest": ServiceProcess(name="ingest", label="入库服务",
                              url=settings.ingest_service_url,
-                             module="rag_workbench.apps.ingest_app"),
+                             module="rag_ingest.app"),
 }
 
 RUNNING_JOB_STATES = {"running", "queued"}
@@ -112,32 +112,42 @@ class ServiceControl:
         self._managed: dict[str, subprocess.Popen] = {}
         self._pids: dict[str, int] = {}
         self._lock_fd: int | None = None
+        # `flock` is advisory per open file description, so two threads of THIS
+        # process holding two descriptors on the same file still conflict. The
+        # autostart below starts one thread per service, and both call
+        # `acquire()`: without this mutex the slower thread loses the probe and
+        # reports "another control plane is managing the services" about its
+        # own process, leaving that service stopped. Seen four times in
+        # `logs/app.log` before this lock existed.
+        self._acquire_lock = threading.Lock()
 
     # ------------------------------------------------------------- locking
     def acquire(self) -> bool:
-        """Take the cross-process lock. False means another plane owns it."""
-        if self._lock_fd is not None:
+        """Take the cross-process lock. False means another *process* owns it."""
+        with self._acquire_lock:
+            if self._lock_fd is not None:
+                return True
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(STATE_DIR / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                os.close(fd)
+                if exc.errno in (errno.EACCES, errno.EAGAIN):
+                    return False
+                raise
+            self._lock_fd = fd
             return True
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(STATE_DIR / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(fd)
-            if exc.errno in (errno.EACCES, errno.EAGAIN):
-                return False
-            raise
-        self._lock_fd = fd
-        return True
 
     def release(self) -> None:
-        if self._lock_fd is None:
-            return
-        try:
-            fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(self._lock_fd)
-            self._lock_fd = None
+        with self._acquire_lock:
+            if self._lock_fd is None:
+                return
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self._lock_fd)
+                self._lock_fd = None
 
     # -------------------------------------------------------------- state
     def _record(self) -> dict[str, int]:

@@ -17,13 +17,13 @@ from pathlib import Path
 
 # The control plane starts the two services on startup, which is right for a
 # deployment and wrong for the suite: every `TestClient(app)` would spawn real
-# processes. This has to be set before `rag_workbench.config` is imported.
+# processes. This has to be set before `rag_core.config` is imported.
 os.environ["AUTO_START_SERVICES"] = "false"
 
 import pytest
 
-from rag_workbench.core import runtime_settings
-from rag_workbench.paths import TIKTOKEN_CACHE_DIR
+from rag_core import runtime_settings
+from rag_core.paths import TIKTOKEN_CACHE_DIR
 
 _TIKTOKEN_ENCODINGS = {
     "o200k_base": (
@@ -90,7 +90,7 @@ def isolated_ledger():
     at startup -- so a test that sets it leaves every later test writing to a
     temp file that has since been deleted.
     """
-    from rag_workbench.core import ledger
+    from rag_core import ledger
     previous = ledger._configured
     yield
     ledger._configured = previous

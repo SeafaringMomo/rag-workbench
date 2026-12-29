@@ -129,7 +129,7 @@ form: backend, effort, parse_method, lang_list, formula_enable, table_enable, ..
 | 解析参数（语言、是否识别公式与表格等） | 是 |
 | 文档 id、其他文档 | 否 |
 
-**触发条件**（`services/documents.py:parse_document`）：
+**触发条件**（`rag_core/parsing/convert.py:parse_document`）：
 
 1. `.txt` / `.md` / `.markdown` / `.csv`：直接读取文本，**默认不发送**；
 2. 其他扩展名：使用 MinerU（若可用）；
@@ -268,12 +268,12 @@ PORT_BACKENDS=graphs:direct      # 仅图谱直连，其余仍经网关
 
 | 结论 | 位置 |
 |---|---|
-| AI 切分提示词仅含文件名与窗口 | `services/ai_chunking.py` `SYSTEM_PROMPT` / `USER_TEMPLATE` |
-| 问答对提示词仅含切片 | `services/qa.py` `SYSTEM_PROMPT` / `USER_TEMPLATE` |
-| embedding 仅发送文本 | `core/model_registry.py` `embed` |
-| MinerU 发送整份文件 | `parsing/mineru_client.py` `_files` |
-| MinerU 的触发规则 | `services/documents.py` `parse_document` |
-| 存储请求的字段 | `adapters/store/{objects,vectors,graphs}.py` |
-| 预签名路径 | `adapters/store/objects.py` `_get_presigned` |
-| LightRAG 直连 | `services/lightrag_engine.py` 构造参数 |
-| 审计记录 | `audit/storage_ops.py` |
+| AI 切分提示词仅含文件名与窗口 | `rag_split/ai_chunking.py` `SYSTEM_PROMPT` / `USER_TEMPLATE` |
+| 问答对提示词仅含切片 | `rag_split/qa.py` `SYSTEM_PROMPT` / `USER_TEMPLATE` |
+| embedding 仅发送文本 | `rag_core/model_registry.py` `embed` |
+| MinerU 发送整份文件 | `rag_core/parsing/mineru_client.py` `_files` |
+| MinerU 的触发规则 | `rag_core/parsing/convert.py` `parse_document` |
+| 存储请求的字段 | `rag_storage/adapters/store/{objects,vectors,graphs}.py` |
+| 预签名路径 | `rag_storage/adapters/store/objects.py` `_get_presigned` |
+| LightRAG 直连 | `rag_ingest/lightrag/engine.py` 构造参数 |
+| 审计记录 | `rag_storage/audit/storage_ops.py` |

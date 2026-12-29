@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field
 
 from rag_workbench.api import runtime
 from rag_workbench.api.model_guard import validate_model_selection
-from rag_workbench.config import settings
-from rag_workbench.core.model_registry import registry
-from rag_workbench.core.usage_store import get_setting, set_settings
-from rag_workbench.proxy.client import ServiceError, ingest_client, split_client
+from rag_core.config import settings
+from rag_core.model_registry import registry
+from rag_core.usage_store import get_setting, set_settings
+from rag_core.proxy.client import ServiceError, ingest_client, split_client
 
 # A liveness probe must not inherit `SERVICE_CALL_TIMEOUT` (30 minutes for an
 # ingest). It is a loopback `healthz` call; three seconds is already generous.
@@ -44,22 +44,22 @@ class StorageSettings(BaseModel):
 
 @router.get("/api/config")
 async def api_config():
+    """What the control plane's own pages render before any work is submitted.
+
+    Only the base UI's knobs live here. The strategy list (`engines`) and the
+    MinerU/conversion keys moved to the split service's `/v1/config`: the split
+    page asks that service directly, and a second copy here would drift.
+    `microapps` is where the base shell mounts the two apps: each value is the
+    service's browser-facing base, the address its own SPA is served from.
+    """
     models = [{"name": m.name, "category": m.category, "api_style": m.api_style}
               for m in settings.models]
-    from rag_workbench.parsing import mineru_client
-    from rag_workbench.services import engines
     return {"chat_model": get_setting("chat_model", settings.chat_model),
             "embedding_model": get_setting("embedding_model", settings.embedding_model),
-            "collection_name": settings.collection,
-            "default_engine": settings.default_engine,
-            "engines": engines.describe()["engines"],
             "models": models,
-            "version": runtime.APP_VERSION,
-            "upload_max_mb": settings.max_upload_mb,
-            "mineru_configured": bool(settings.mineru_url),
-            "mineru_extensions": sorted(mineru_client.mineru_supported_extensions()),
-            "mineru_async": settings.mineru_async,
-            "conversion_workers": settings.conversion_workers}
+            "microapps": {"split": settings.split_public_url,
+                          "ingest": settings.ingest_public_url},
+            "version": runtime.APP_VERSION}
 
 
 @router.put("/api/settings/models")
@@ -75,21 +75,21 @@ async def save_model_selection(selection: ModelSelection):
 @router.get("/api/storage")
 async def storage_settings():
     """Current MinIO/Milvus endpoints (runtime overrides + .env defaults)."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     return {**storage.current(), "version": runtime.APP_VERSION}
 
 
 @router.put("/api/storage")
 async def save_storage_settings(req: StorageSettings):
     """Persist new endpoints to app_settings; .env itself is never modified."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     return storage.save(req.milvus_host, req.milvus_port, req.minio_host, req.minio_port)
 
 
 @router.post("/api/storage/probe")
 async def probe_storage():
     """Connect to both services and create the bucket/database when missing."""
-    from rag_workbench.core import settings_store as storage
+    from rag_storage import settings_store as storage
     try:
         return await asyncio.wait_for(asyncio.to_thread(storage.probe), timeout=25)
     except asyncio.TimeoutError:
@@ -99,8 +99,8 @@ async def probe_storage():
 @router.post("/api/storage/reset")
 async def reset_storage_settings():
     """Drop runtime overrides so the .env endpoints are used again."""
-    from rag_workbench.core import settings_store as storage
-    from rag_workbench.core.usage_store import delete_settings
+    from rag_storage import settings_store as storage
+    from rag_core.usage_store import delete_settings
     delete_settings([storage.MILVUS_HOST_KEY, storage.MILVUS_PORT_KEY,
                      storage.MINIO_HOST_KEY, storage.MINIO_PORT_KEY])
     return storage.current()
@@ -137,7 +137,7 @@ async def _health(*, use_cache: bool) -> dict:
 async def service_health():
     services = []
     try:
-        from rag_workbench.core import settings_store as storage
+        from rag_storage import settings_store as storage
         result = await asyncio.wait_for(asyncio.to_thread(storage.probe), timeout=25)
         services.extend([
             {"name": "Milvus", "status": "connected" if result["milvus"]["status"] == "connected" else "error",
@@ -149,7 +149,7 @@ async def service_health():
         services.extend([{"name": "Milvus", "status": "error", "error": str(exc)[:300]},
                          {"name": "MinIO", "status": "error", "error": str(exc)[:300]}])
     try:
-        from rag_workbench.parsing import mineru_client
+        from rag_core.parsing import mineru_client
         services.append(mineru_client.health())
     except Exception as exc:
         services.append({"name": "MinerU", "status": "error", "error": str(exc)[:300]})

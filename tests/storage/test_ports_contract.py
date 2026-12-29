@@ -10,11 +10,11 @@ import dataclasses
 
 import pytest
 
-from rag_workbench.ports import StorageRuntime
-from rag_workbench.ports.graphs import GraphEdge, GraphNode, GraphPort
-from rag_workbench.ports.kv import KVPort
-from rag_workbench.ports.objects import ObjectInfo, ObjectPort, ObjectRef, ObjectStat
-from rag_workbench.ports.vectors import VectorHit, VectorPort, VectorRow
+from rag_storage.ports import StorageRuntime
+from rag_storage.ports.graphs import GraphEdge, GraphNode, GraphPort
+from rag_storage.ports.kv import KVPort
+from rag_storage.ports.objects import ObjectInfo, ObjectPort, ObjectRef, ObjectStat
+from rag_storage.ports.vectors import VectorHit, VectorPort, VectorRow
 
 
 def test_every_port_is_a_runtime_checkable_protocol() -> None:

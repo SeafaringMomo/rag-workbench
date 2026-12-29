@@ -67,8 +67,14 @@ def test_start_spawns_the_service_module_and_records_the_pid(control) -> None:
     assert result["status"] == "running" and result["managed"] is True
     assert result["pid"] == procs[0].pid
     argv, kwargs = spawned[0]
-    assert argv[1:] == ["-m", "rag_workbench.apps.split_app"]
+    assert argv[1:] == ["-m", "rag_split.app"]
     assert kwargs["start_new_session"] is True
+
+    ctl.start("ingest")
+    ingest_argv, _ = spawned[1]
+    # The ingest service moved into its own package: the spawn module is
+    # `rag_ingest.app`, not the retired `rag_workbench.apps.ingest_app`.
+    assert ingest_argv[1:] == ["-m", "rag_ingest.app"]
 
 
 def test_starting_a_service_that_is_already_up_is_a_no_op(control, monkeypatch) -> None:
@@ -185,3 +191,39 @@ def test_autostart_starts_both_services_concurrently(control, monkeypatch) -> No
     ctl.autostart()
     assert sorted(seen) == ["ingest", "split"]
     assert overlapped == [True], "the two starts ran one after the other"
+
+
+def test_two_threads_of_one_process_share_the_lock(control, monkeypatch) -> None:
+    """Autostart starts one thread per service and both call `acquire()`.
+
+    `flock` is per open file description, so two descriptors from the *same*
+    process do conflict. Without a thread mutex the slower autostart thread lost
+    the probe and reported "another control plane is managing the services"
+    about its own process, leaving that service stopped -- the split service
+    was missing from `/api/services` on every start in `logs/app.log` before
+    this was fixed. `start` is real here (Popen is faked); only the two calls
+    that need a live server are stubbed.
+    """
+    ctl, _, procs = control
+    errors: list[str] = []
+    results: dict[str, dict] = {}
+    barrier = threading.Barrier(2, timeout=5)
+
+    def start(name):
+        barrier.wait()          # both threads reach acquire() together
+        try:
+            results[name] = ctl.start(name)
+        except services_module.ServiceConflict as exc:
+            errors.append(f"{name}: {exc}")
+
+    threads = [threading.Thread(target=start, args=(name,))
+               for name in ("split", "ingest")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == [], "a thread called this process's own lock foreign"
+    assert set(results) == {"split", "ingest"}
+    assert all(result["status"] == "running" for result in results.values())
+    assert len(procs) == 2

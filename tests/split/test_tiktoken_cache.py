@@ -14,8 +14,8 @@ import sys
 
 import pytest
 
-from rag_workbench import paths
-from rag_workbench.split_plane import chunking
+from rag_core import paths
+from rag_split import chunking
 
 ENCODINGS = {
     "o200k_base": (
@@ -55,7 +55,7 @@ def test_the_vendored_encodings_are_present_and_intact() -> None:
     assert missing == [], (
         "vendored tiktoken encodings are missing or corrupt:\n  "
         + "\n  ".join(missing)
-        + "\nsee rag_workbench/vendor/tiktoken/README.md for how to restore them")
+        + "\nsee rag_core/vendor/tiktoken/README.md for how to restore them")
 
 
 # --------------------------------------------------------------- adoption
@@ -99,7 +99,7 @@ def test_a_fresh_process_can_chunk_with_no_network(clean_env) -> None:
         "    raise OSError('network disabled for this test')\n"
         "socket.getaddrinfo = refuse\n"
         "import tiktoken\n"
-        "from rag_workbench.split_plane import chunking\n"
+        "from rag_split import chunking\n"
         "chunking.use_vendored_tokenizer_cache()\n"
         "print(tiktoken.get_encoding('o200k_base').n_vocab)\n"
     )

@@ -40,12 +40,30 @@ class FakeService:
             return answer
         if path == "/v1/healthz":
             return {"status": "ok"}
+        if path == "/v1/query" and method == "POST":
+            # The shape `/v1/query` answers in both branches; the control
+            # plane's `/api/chat` forwards it unchanged.
+            return {"answer": "forwarded answer", "model": "cm",
+                    "embedding_model": "em", "usage": None,
+                    "sources": [{"doc_name": "a.txt"}],
+                    "entities": [{"name": "A"}]}
+        if path == "/v1/graph/status" and method == "GET":
+            return {"started": True, "chat_model": "cm", "embedding_model": "em",
+                    "embedding_dim": 8}
+        if path == "/v1/graph/labels/popular" and method == "POST":
+            return {"labels": []}
+        if path == "/v1/graph/labels/search" and method == "POST":
+            return {"labels": []}
+        if path == "/v1/graph/subgraph" and method == "POST":
+            payload = kwargs.get("json") or {}
+            return {"label": payload.get("label", "*"), "truncated": False,
+                    "nodes": [], "edges": []}
         if path == "/v1/jobs" and method == "GET":
             return {"jobs": self._jobs(kwargs.get("params") or {})}
         if path.startswith("/v1/jobs/") and method == "GET":
             found = self._job(path.rsplit("/", 1)[-1])
             if found is None:
-                from rag_workbench.proxy.client import ServiceError
+                from rag_core.proxy.client import ServiceError
                 raise ServiceError("not found", status=404, service=self.name)
             return found
         if path == "/v1/jobs" and method == "POST":
@@ -59,12 +77,12 @@ class FakeService:
 
     # --------------------------------------------------------------- ledger
     def _jobs(self, params: dict) -> list[dict]:
-        from rag_workbench.core.usage_store import list_jobs
+        from rag_core.usage_store import list_jobs
         limit = int(params.get("limit") or 30)
         return list_jobs(kind=params.get("kind"), limit=limit)
 
     def _job(self, job_id: str) -> dict | None:
-        from rag_workbench.core.usage_store import get_job
+        from rag_core.usage_store import get_job
         return get_job(job_id)
 
     # ---------------------------------------------------------------- helper
@@ -82,14 +100,13 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
     ingest = FakeService("rag-ingest")
 
     modules = (
-        "rag_workbench.proxy.client",
+        "rag_core.proxy.client",
         "rag_workbench.proxy.jobs",
-        "rag_workbench.api.routes.split",
-        "rag_workbench.api.routes.ingest",
         "rag_workbench.api.routes.system",
-        "rag_workbench.core.reconcile",
-        "rag_workbench.services.documents",
-        "rag_workbench.services.conversions",
+        "rag_workbench.api.routes.chat",
+        "rag_workbench.api.routes.graph",
+        "rag_workbench.api.routes.usage",
+        "rag_workbench.api.routes.jobs",
     )
     import importlib
 
@@ -99,20 +116,6 @@ def use_fake_services(monkeypatch) -> SimpleNamespace:
             monkeypatch.setattr(module, "split_client", lambda: split)
         if hasattr(module, "ingest_client"):
             monkeypatch.setattr(module, "ingest_client", lambda: ingest)
-
-    # The byte-proxying helper builds its own httpx client for zips.
-    from rag_workbench.api.routes import split as split_routes
-
-    class _ZipResponse:
-        status_code = 200
-        content = b"zip"
-        text = ""
-
-    monkeypatch.setattr(
-        split_routes, "_remote_bytes",
-        lambda doc_id, suffix, filename: split_routes.Response(
-            b"zip", media_type="application/zip",
-            headers={"content-disposition": f'attachment; filename="{filename}"'}))
 
     return SimpleNamespace(split=split, ingest=ingest)
 

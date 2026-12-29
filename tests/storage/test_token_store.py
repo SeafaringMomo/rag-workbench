@@ -20,7 +20,7 @@ import threading
 
 import pytest
 
-from rag_workbench.adapters.store.token_store import TokenStore
+from rag_storage.adapters.store.token_store import TokenStore
 
 
 class Gateway:

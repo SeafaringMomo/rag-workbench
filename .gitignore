@@ -18,7 +18,10 @@ node_modules/
 webui/node_modules/
 *.tsbuildinfo
 
-# Local runtime data (SQLite ledger, uploaded temp files, logs)
+# Local runtime data (SQLite ledger, uploaded temp files, logs, and the
+# rag-store CA at `data/certs/`). The CA is per-deployment -- each gateway has
+# its own -- so it is never committed; `data/certs/README.md` explains how to
+# place it. See README.md「rag-store 的 CA 证书」.
 data/
 logs/
 

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from rag_workbench.services import lightrag_bridge
+from rag_ingest.lightrag import bridge as lightrag_bridge
 
 
 class FakeRegistry:

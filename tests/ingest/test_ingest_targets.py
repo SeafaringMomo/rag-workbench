@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.ingest_plane import ingest
-from rag_workbench.strategies import engine_cache
+from rag_ingest import ingest
+from rag_ingest.strategies import engine_cache
 
 
 # -------------------------------------------------------------------- plans
@@ -266,7 +266,7 @@ def test_a_different_milvus_database_gets_a_different_directory() -> None:
 
 # ---------------------------------------------------------------- prechunk
 def test_a_prechunked_insert_registers_its_slices_by_text_hash() -> None:
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -284,7 +284,7 @@ def test_a_prechunked_insert_registers_its_slices_by_text_hash() -> None:
 def test_a_different_text_falls_back_to_lightrags_chunker() -> None:
     import pytest as _pytest
     _pytest.importorskip("lightrag")
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -299,7 +299,7 @@ def test_a_different_text_falls_back_to_lightrags_chunker() -> None:
 # ------------------------------------------------------------ job accounting
 def _stub_document(monkeypatch, tmp_path):
     """A staged document whose archive write fails at the MinIO step."""
-    from rag_workbench.shared import staging
+    from rag_core.shared import staging
 
     class FakeStaging:
         staging_dir = str(tmp_path / "staging")
@@ -373,11 +373,11 @@ def test_a_failed_lightrag_write_marks_the_lightrag_step_failed(
         def acquire(self, **_kwargs):
             return object()
 
-    from rag_workbench.strategies import lightrag_graph
+    from rag_ingest.strategies import lightrag_graph
     monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
 
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
-    from rag_workbench.services import lightrag_ingest
+    from rag_ingest.lightrag import ingest as lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
     monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", explode)
 
@@ -403,7 +403,7 @@ def test_a_successful_lightrag_write_completes_every_step(
         def acquire(self, **_kwargs):
             return object()
 
-    from rag_workbench.strategies import lightrag_graph
+    from rag_ingest.strategies import lightrag_graph
     monkeypatch.setattr(lightrag_graph, "engine_cache", lambda: FakePool())
 
     def fake_index(_doc_id, _name, _doc, **kwargs):
@@ -412,7 +412,7 @@ def test_a_successful_lightrag_write_completes_every_step(
 
     monkeypatch.setattr(ingest, "put_bytes", lambda *a, **k: "k")
     monkeypatch.setattr(ingest, "_mark_ready", lambda *a, **k: None)
-    from rag_workbench.services import lightrag_ingest
+    from rag_ingest.lightrag import ingest as lightrag_ingest
     monkeypatch.setattr(lightrag_ingest, "require_lightrag", lambda: None)
     monkeypatch.setattr(lightrag_ingest, "index_document_lightrag", fake_index)
 
@@ -435,7 +435,7 @@ def test_the_chunker_callback_is_not_a_bound_method() -> None:
     "cannot pickle '_thread.lock' object". The callback must be a closure.
     """
     import copy
-    from rag_workbench.services import lightrag_engine
+    from rag_ingest.lightrag import engine as lightrag_engine
 
     engine = lightrag_engine.LightRAGEngine.__new__(lightrag_engine.LightRAGEngine)
     engine._prechunk_lock = __import__("threading").Lock()
@@ -510,8 +510,8 @@ def test_the_dispatcher_runs_a_registered_strategy_without_changes(
     The dispatcher must not know the name `probe`: it looks the strategy up,
     hands it one request, and records what came back.
     """
-    from rag_workbench import strategies
-    from rag_workbench.strategies.base import IndexResult
+    from rag_ingest import strategies
+    from rag_ingest.strategies.base import IndexResult
 
     _stub_document(monkeypatch, tmp_path)
     # This test proves dispatch; the archive write is storage, not dispatch, and
@@ -590,36 +590,6 @@ def test_a_non_archive_profile_without_a_strategy_is_refused(monkeypatch, tmp_pa
                               lambda *a, **k: None)
 
 
-def test_reconcile_settles_a_document_whose_callback_was_lost(monkeypatch) -> None:
-    """A killed service leaves a row in flight with nothing working on it."""
-    from rag_workbench.core import reconcile
-
-    monkeypatch.setattr(reconcile, "_service_job_state", lambda service, job_id: None)
-    monkeypatch.setattr(reconcile, "_stale", lambda updated: True)
-
-    import sqlite3
-    from rag_workbench.core import ledger
-    import tempfile, os
-    directory = tempfile.mkdtemp(dir="data")
-    path = os.path.join(directory, "r.sqlite3")
-    ledger.configure(path)
-    ledger.init_db()
-    try:
-        with ledger.connection(path) as db:
-            db.execute("INSERT INTO documents(id,name,status,sha256,created_at,"
-                       "state_updated_at) VALUES('d1','a.md','splitting','x','t','2020')")
-        changed = reconcile.reconcile()
-        with ledger.connection(path) as db:
-            status = db.execute("SELECT status FROM documents WHERE id='d1'").fetchone()[0]
-    finally:
-        import shutil
-        ledger._configured = None
-        shutil.rmtree(directory)
-
-    assert changed == ["d1"]
-    assert status == "unconfirmed"
-
-
 def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> None:
     """The row must name the engine that indexed it.
 
@@ -644,9 +614,66 @@ def test_marking_a_document_ready_records_which_engine_wrote_it(monkeypatch) -> 
     monkeypatch.setattr(ingest, "connection", lambda: Capture())
     plan = ingest.plan(minio=True, milvus=True, neo4j=True)
 
-    ingest._mark_ready("doc1", plan, plan.targets, [1, 2, 3],
+    ingest._mark_ready("doc1", plan, plan.targets, [1, 2, 3], {"filename": "a.md"},
                        indexed=True, collection="lightrag_chunks_x_1024d",
                        engine="lightrag")
 
-    assert "engine=?" in writes["sql"]
+    # An upsert: the row is inserted when absent and updated on conflict, so the
+    # column list (values) and the SET list must both carry the engine.
+    assert "engine" in writes["sql"]
     assert "lightrag" in writes["params"], writes["params"]
+
+
+def test_the_selected_engine_picks_the_strategy() -> None:
+    """`native` writes the workbench collection; `lightrag` writes the graph.
+
+    Regression: `strategy_for` returned `lightrag-graph` for every profile, so
+    `char-chunk` — the only writer of `MILVUS_COLLECTION` — was never selected.
+    The chat page's native branch then read an empty collection and answered
+    「知识库中还没有可用的相关内容」 however many documents had been ingested.
+    """
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "native") == "char-chunk"
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "lightrag") == "lightrag-graph"
+    # Spelling and case must not matter; the setting is user-editable.
+    assert ingest.strategy_for(ingest.PROFILE_FULL, "  NATIVE ") == "char-chunk"
+    # An archive writes no index whichever engine is selected.
+    assert ingest.strategy_for(ingest.PROFILE_ARCHIVE, "native") == "none"
+    # `None` keeps the LightRAG default, so an older caller is unchanged.
+    assert ingest.strategy_for(ingest.PROFILE_FULL) == "lightrag-graph"
+
+
+def test_ingest_document_passes_the_engine_to_the_strategy(monkeypatch, tmp_path) -> None:
+    """The engine must reach the dispatcher, not stop at the job row.
+
+    It is threaded route → job runner → `ingest_document`; a break anywhere in
+    that chain silently sends a `native` job to the LightRAG graph.
+    """
+    from rag_ingest import strategies
+
+    seen: dict = {}
+
+    class Probe:
+        name = "probe"
+        engine = "native"
+
+        def index(self, request, progress=None):
+            seen["engine"] = self.engine
+            from rag_ingest.strategies.base import IndexResult
+            return IndexResult(doc_id=request.doc_id, indexed=True, chunks=1,
+                               profile=request.profile)
+
+    strategies.register(Probe())
+    monkeypatch.setattr(ingest, "strategy_for",
+                        lambda profile, engine=None: (seen.update(engine=engine),
+                                                      "probe")[1])
+
+    plan = ingest.plan(minio=True, milvus=True, neo4j=False)
+    try:
+        ingest.ingest_document(job_id="j1", doc_id="d-missing", targets=plan.targets,
+                               plan=plan, engine="native")
+    except Exception:
+        # The staging read fails for a doc that was never split; what matters is
+        # that the engine reached `strategy_for` before that.
+        pass
+
+    assert seen.get("engine") == "native"

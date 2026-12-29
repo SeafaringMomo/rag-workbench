@@ -1,8 +1,11 @@
 """FastAPI application: assembly only.
 
 Route behaviour lives in `rag_workbench.api.routes.*`; shared singletons (the
-conversion pool, health cache, logger) in `rag_workbench.api.runtime`. This module
-mounts them, installs the request-id middleware and serves the static UI.
+health cache, the logger) in `rag_workbench.api.runtime`. This module mounts
+them, installs the request-id middleware and serves the static UI.
+
+Conversions and splitting are `rag-split`'s now, and their routes are at `/v1`
+on that service; this process no longer mounts them.
 """
 from __future__ import annotations
 
@@ -12,16 +15,13 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, Request
 
 from rag_workbench.api import runtime
-from rag_workbench.api.routes import (chat, conversions, documents, graph,
-                                      ingest, internal,
-                                      services, settings as settings_routes,
-                                      split, system, usage)
-from rag_workbench.paths import WEBUI_DIST
+from rag_workbench.api.routes import chat, graph, jobs, services, system, usage
+from rag_core import paths
+from rag_core.config import settings
+from rag_core.webui import install_cors, register_spa
 
 logger = logging.getLogger("rag-workbench")
 
@@ -30,11 +30,9 @@ APP_VERSION = runtime.APP_VERSION
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    from rag_workbench import strategies
     from rag_workbench.api.services import service_control
-    from rag_workbench.config import settings
+    from rag_core.config import settings
 
-    strategies.register_builtin()
     runtime.startup()
     # The services are child processes of this one, so a failure to start them
     # is logged and the control plane still serves: without it there is no way
@@ -54,6 +52,11 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="RAG Model Workbench", version=APP_VERSION, lifespan=lifespan)
 
+# The base UI is same-origin with this process, so the middleware is only
+# relevant to a caller that reaches it from elsewhere; installed with the same
+# setting as the two services so all three answer the same origin.
+install_cors(app, settings.webui_base_origin_list)
+
 
 @app.middleware("http")
 async def request_log(request: Request, call_next):
@@ -72,68 +75,20 @@ async def request_log(request: Request, call_next):
         raise
 
 
-@app.get("/")
-async def home():
-    """Serve the built React UI, or explain how to build it."""
-    index = WEBUI_DIST / "index.html"
-    if index.is_file():
-        return FileResponse(index)
-    return JSONResponse(
-        status_code=503,
-        content={"detail": "The Web UI has not been built. Run "
-                           "`npm ci && npm run build` in webui/ and restart."})
-
-
 app.include_router(system.router)
-app.include_router(internal.router)
 app.include_router(chat.router)
-app.include_router(documents.router)
 app.include_router(graph.router)
-app.include_router(conversions.router)
-app.include_router(split.router)
-app.include_router(ingest.router)
-app.include_router(settings_routes.router)
+app.include_router(jobs.router)
 app.include_router(usage.router)
 app.include_router(services.router)
 
-
-def _mount_webui() -> None:
-    """Mount the React build's static assets when it has been built.
-
-    Vite emits `assets/` next to `index.html`. The asset mount is always
-    registered (with `check_dir=False`) so a build made after the server
-    started is picked up on the next reload rather than requiring an import
-    order change; the fallback route below then serves `index.html` for the
-    client-side routes.
-    """
-    if (WEBUI_DIST / "index.html").is_file():
-        logger.info("Web UI: serving the React build from %s", WEBUI_DIST)
-    else:
-        logger.warning(
-            "Web UI: no React build at %s; `/` answers 503 until "
-            "`npm ci && npm run build` has been run in webui/.",
-            WEBUI_DIST)
-
-
-_mount_webui()
-app.mount("/assets", StaticFiles(directory=str(WEBUI_DIST / "assets"),
-                                 check_dir=False), name="webui-assets")
-
-
-@app.get("/{path:path}")
-async def spa_fallback(path: str):
-    """Serve the React shell for client-side routes (`/split`, `/settings/qa`).
-
-    Registered after every API router, so only otherwise-unmatched paths reach
-    it. `api/` is excluded explicitly: a typo there must stay a 404 rather than
-    return HTML that the client would try to parse as JSON.
-    """
-    if path.startswith("api/"):
-        raise HTTPException(404, "Not found")
-    index = WEBUI_DIST / "index.html"
-    if not index.is_file():
-        raise HTTPException(503, "The Web UI has not been built")
-    return FileResponse(index)
+# The base UI is same-origin with itself, so an empty API base is what its page
+# needs (`window.__API_BASE__ = ""` means "this origin"). Registered last, after
+# every API router, so only otherwise-unmatched paths reach the fallback, which
+# leaves `/api/*` a JSON 404. The build is resolved per request: a UI built
+# after startup is served without a restart.
+register_spa(app, dist=lambda: paths.WEBUI_BASE_DIST, api_base="",
+             app_name="base", api_prefixes=("/api/",), root_in_schema=True)
 
 
 def main() -> None:

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.split_plane import ai_chunking, chunking
+from rag_split import ai_chunking, chunking
 
 BODY = "\n\n".join(
     f"第{index}节 这里是一段主题明确的正文内容，用于测试语义切分的边界定位。"
@@ -30,7 +30,7 @@ def document(text: str = BODY) -> dict:
 
 def body_of(text: str = BODY) -> str:
     """The text the splitter actually sees (the same target the chunker uses)."""
-    from rag_workbench.parsing.document_parser import document_text
+    from rag_core.parsing.document_parser import document_text
     return document_text(document(text))
 
 
@@ -45,7 +45,7 @@ def fake_model(monkeypatch, payload_by_call):
         return SimpleNamespace(choices=[SimpleNamespace(
             message=SimpleNamespace(content=content))])
 
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module.registry, "chat", chat)
     return calls
 
@@ -165,7 +165,7 @@ def test_short_slices_are_merged_into_a_neighbour(monkeypatch) -> None:
 
 # ----------------------------------------------------------------- fallback
 def test_a_total_model_failure_falls_back_to_fixed_chunking(monkeypatch) -> None:
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
 
     def broken(*args, **kwargs):
         raise RuntimeError("model down")
@@ -185,17 +185,25 @@ def test_a_total_model_failure_falls_back_to_fixed_chunking(monkeypatch) -> None
 
 
 def test_failure_without_fallback_raises(monkeypatch) -> None:
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
 
     def broken(*args, **kwargs):
         raise RuntimeError("model down")
 
     monkeypatch.setattr(registry_module.registry, "chat", broken)
 
-    with pytest.raises(ai_chunking.SemanticChunkError):
+    with pytest.raises(ai_chunking.SemanticChunkError) as raised:
         ai_chunking.split_semantic(document(), options={
             "window_chars": 200, "max_chars": 500, "min_chars": 50,
             "workers": 1, "fallback_fixed": False})
+
+    # The message must carry the cause and the knob that would have absorbed it:
+    # the bare "every semantic window failed" left an operator with no next step
+    # when the real cause was a model-gateway timeout on every window.
+    text = str(raised.value)
+    assert "model down" in text, "the last error must be carried through"
+    assert "AI_CHUNK_FALLBACK_FIXED" in text, "name the knob that would have helped"
+    assert "of 3" in text, "say how many windows failed"
 
 
 # ---------------------------------------------------------------- manifest
@@ -220,7 +228,7 @@ def test_chunk_document_routes_ai_to_the_semantic_splitter(monkeypatch) -> None:
         return [chunking.Chunk(index=0, content="x")]
 
     monkeypatch.setattr(ai_chunking, "chunk_semantic", fake_semantic)
-    from rag_workbench.split_plane import chunking as chunking_module
+    from rag_split import chunking as chunking_module
     # `chunk_semantic` is imported lazily inside chunk_document; patch the module.
     chunks = chunking_module.chunk_document("lightrag", document(), method="ai",
                                             ai_options={"max_chars": 100})

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from rag_workbench.services import lightrag_runtime
+from rag_core import lightrag_runtime
 
 
 @pytest.fixture(autouse=True)

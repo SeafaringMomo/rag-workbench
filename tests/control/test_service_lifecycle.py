@@ -23,7 +23,7 @@ def _ctrl(calls: list[str]):
 
 def test_the_suite_never_autostarts() -> None:
     """conftest sets AUTO_START_SERVICES=false before config is imported."""
-    from rag_workbench.config import settings
+    from rag_core.config import settings
     assert settings.auto_start_services is False
 
 
@@ -34,7 +34,7 @@ def test_lifespan_autostarts_and_shuts_down_managed_services(monkeypatch) -> Non
     monkeypatch.setattr(services_module, "service_control", _ctrl(calls))
     # The suite turns autostart off globally; this test is the one that checks
     # what happens when a deployment leaves it on.
-    import rag_workbench.config as config
+    import rag_core.config as config
     monkeypatch.setattr(config, "settings", dataclasses.replace(
         config.settings, auto_start_services=True))
     from rag_workbench.api.app import app

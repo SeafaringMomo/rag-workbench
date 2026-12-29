@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rag-split"
+version = "0.1.0"
+description = "The split service: document to staged chunk set."
+requires-python = ">=3.12"
+dependencies = [
+    "rag-core",
+    "rag-storage",
+    "fastapi",
+    "python-multipart",
+    "uvicorn[standard]",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["rag_split"]

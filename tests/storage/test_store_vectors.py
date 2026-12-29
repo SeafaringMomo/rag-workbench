@@ -7,12 +7,12 @@ import json
 import httpx
 import pytest
 
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.graphs import StoreGraphAdapter
-from rag_workbench.adapters.store.vectors import StoreVectorAdapter
-from rag_workbench.ports.errors import UpstreamError, ValidationError
-from rag_workbench.ports.graphs import GraphEdge, GraphNode
-from rag_workbench.ports.vectors import VectorRow
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.graphs import StoreGraphAdapter
+from rag_storage.adapters.store.vectors import StoreVectorAdapter
+from rag_storage.ports.errors import UpstreamError, ValidationError
+from rag_storage.ports.graphs import GraphEdge, GraphNode
+from rag_storage.ports.vectors import VectorRow
 
 
 def make_client(handler, bucket="c1"):

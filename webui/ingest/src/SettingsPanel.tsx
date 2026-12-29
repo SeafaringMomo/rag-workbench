@@ -1,0 +1,69 @@
+import { useState } from 'react'
+import { Drawer, SettingsGroupForm, type GroupSpec, type SettingsApi } from '@rag-workbench/ui'
+import {
+  fetchSettingGroup, resetSettingGroup, saveSettingGroup,
+} from './api/endpoints'
+
+/**
+ * The ingest app's settings, in a drawer rather than a page.
+ *
+ * Only the model group is presented. Two groups this service still stores are
+ * deliberately *hidden* rather than shown as controls that do nothing:
+ *
+ * - `ingest` (bucket / Milvus database / workspace / Neo4j names): nothing reads
+ *   these as defaults — the ingest page's per-job target inputs are the real
+ *   values — so a "入库默认值" tab would look like it changed a write and not.
+ * - `ingest-model`'s `engine`: it is recorded on the job but does not choose the
+ *   storage family (the three targets do). Until engine→storage wiring is
+ *   designed (spec §8.2 gap), a selector here would claim an effect it has not.
+ *
+ * The backend groups stay in `rag_ingest/settings.py`; this file only stops
+ * presenting the lying controls. `embedding_model` stays: it names the collection
+ * and `chat.retrieve`'s guard compares against it.
+ */
+export const INGEST_GROUPS: GroupSpec[] = [
+  {
+    id: 'ingest-model',
+    title: '模型',
+    hint: '嵌入模型决定索引的集合名。',
+    fields: [
+      { key: 'chat_model', label: '对话模型', type: 'text',
+        hint: '留空则使用 .env 的 CHAT_MODEL。' },
+      { key: 'embedding_model', label: '嵌入模型', type: 'text',
+        hint: 'LightRAG 用它在集合名里标记维度，检索前会校验一致。' },
+    ],
+  },
+]
+
+const API: SettingsApi = {
+  fetch: fetchSettingGroup,
+  save: saveSettingGroup,
+  reset: resetSettingGroup,
+}
+
+/** The drawer. The tab row lists the group(s) this service presents. */
+export function SettingsPanel({ initialGroup = 'ingest-model', onClose }: {
+  initialGroup?: string
+  onClose: () => void
+}) {
+  const [active, setActive] = useState(initialGroup)
+  const group = INGEST_GROUPS.find(spec => spec.id === active) ?? INGEST_GROUPS[0]
+
+  return (
+    <Drawer open title="入库设置"
+            hint="修改立即生效，无需重启；恢复默认即删除该组覆盖值。"
+            onClose={onClose}>
+      <div className="row row--wrap" role="tablist" aria-label="入库设置分组"
+           style={{ marginBottom: 14 }}>
+        {INGEST_GROUPS.map(spec => (
+          <button key={spec.id} role="tab" aria-selected={spec.id === group.id}
+                  className={`btn${spec.id === group.id ? ' btn--primary' : ''}`}
+                  onClick={() => setActive(spec.id)}>
+            {spec.title}
+          </button>
+        ))}
+      </div>
+      <SettingsGroupForm key={group.id} spec={group} api={API} />
+    </Drawer>
+  )
+}

@@ -19,11 +19,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from rag_workbench.adapters.direct.objects import DirectObjectAdapter
-from rag_workbench.adapters.store.client import StoreClient
-from rag_workbench.adapters.store.objects import StoreObjectAdapter
-from rag_workbench.ingest_plane import ingest
-from rag_workbench.ports.objects import ObjectRef
+from rag_storage.adapters.direct.objects import DirectObjectAdapter
+from rag_storage.adapters.store.client import StoreClient
+from rag_storage.adapters.store.objects import StoreObjectAdapter
+from rag_ingest import ingest
+from rag_storage.ports.objects import ObjectRef
 
 
 # ---------------------------------------------------------------- backends
@@ -152,8 +152,8 @@ def _run_ingest(monkeypatch, tmp_path, adapter):
 
     # The strategy is the engine's business; a probe keeps this suite about the
     # storage backend seam.
-    from rag_workbench import strategies
-    from rag_workbench.strategies.base import IndexResult
+    from rag_ingest import strategies
+    from rag_ingest.strategies.base import IndexResult
 
     class Probe:
         name = "backend-probe"
@@ -184,7 +184,10 @@ def test_both_backends_archive_the_original_and_report_ready(
     assert result["indexed"] is True, mode
     assert result["status"] == "ready", mode
     assert [entry[-1] for entry in recorded.puts] == [4], mode  # b"%PDF"
-    assert "status=?" in writes["sql"], mode
+    # `_mark_ready` is an upsert now (the service owns its own row); the row it
+    # writes names the status, not just an UPDATE's SET clause.
+    assert "INSERT INTO documents" in writes["sql"], mode
+    assert "ready" in writes["params"], mode
     assert items[-1]["status"] == "completed", mode
 
 
@@ -213,7 +216,7 @@ def test_both_backends_record_the_engine_that_wrote_the_document(
 
     _result, writes, _items = _run_ingest(monkeypatch, tmp_path, adapter)
 
-    assert "engine=?" in writes["sql"], mode
+    assert "engine" in writes["sql"], mode
     assert "native" in writes["params"], mode
 
 

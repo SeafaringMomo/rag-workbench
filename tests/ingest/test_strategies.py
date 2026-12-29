@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from rag_workbench.shared.settings import RunSettings
-from rag_workbench.strategies import (IndexRequest, IndexResult, get, names,
-                                      register, unregister)
+from rag_core.shared.settings import RunSettings
+from rag_ingest.strategies import (IndexRequest, IndexResult, get, names,
+                                    register, unregister)
 
 
 class ProbeStrategy:
@@ -46,7 +46,7 @@ def test_the_error_names_what_is_registered() -> None:
 
 
 def test_a_registered_strategy_satisfies_the_protocol() -> None:
-    from rag_workbench.strategies.base import IndexStrategy
+    from rag_ingest.strategies.base import IndexStrategy
 
     assert isinstance(ProbeStrategy(), IndexStrategy)
 
@@ -73,8 +73,8 @@ def test_a_request_carries_the_snapshot() -> None:
 
 def test_the_native_strategy_builds_a_real_object_key(monkeypatch) -> None:
     """The manifest never held the object key; a citation must not say `minio://b/`."""
-    from rag_workbench.services import embedding
-    from rag_workbench.strategies.char_chunk import CharChunkStrategy
+    from rag_ingest import embedding
+    from rag_ingest.strategies.char_chunk import CharChunkStrategy
 
     captured: dict = {}
 
@@ -85,9 +85,9 @@ def test_the_native_strategy_builds_a_real_object_key(monkeypatch) -> None:
     monkeypatch.setattr(embedding, "ensure_collection", lambda *a, **k: False)
     monkeypatch.setattr(embedding, "insert_chunks",
                         lambda *a, **k: captured.update(k) or 1)
-    import rag_workbench.core.settings_store as store
+    import rag_storage.settings_store as store
     monkeypatch.setattr(store, "milvus_client", lambda: Client())
-    import rag_workbench.core.model_registry as models
+    import rag_core.model_registry as models
     monkeypatch.setattr(models.registry, "embed", lambda texts, model=None: [[0.1]] * len(texts))
 
     CharChunkStrategy().index(IndexRequest(

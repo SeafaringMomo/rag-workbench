@@ -6,14 +6,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from rag_workbench.proxy import jobs as fanout
-from rag_workbench.proxy.client import ServiceError
+from rag_core.proxy.client import ServiceError
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     """The real app, with the route's fan-out narrowed to the control ledger."""
     from rag_workbench.api.app import app
-    from rag_workbench.core import usage_store
+    from rag_core import usage_store
     from types import SimpleNamespace
 
     monkeypatch.setattr(usage_store, "settings",

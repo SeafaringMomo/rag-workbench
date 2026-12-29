@@ -11,9 +11,9 @@ import io
 
 import pytest
 
-from rag_workbench.adapters.direct.objects import DirectObjectAdapter
-from rag_workbench.ports.errors import NotSupported, ValidationError
-from rag_workbench.ports.objects import ObjectRef
+from rag_storage.adapters.direct.objects import DirectObjectAdapter
+from rag_storage.ports.errors import NotSupported, ValidationError
+from rag_storage.ports.objects import ObjectRef
 
 
 class FakeMinio:

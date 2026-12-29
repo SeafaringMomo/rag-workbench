@@ -150,7 +150,7 @@ data/staging/<doc_id>/
 
 ### 2.8 预览
 
-`GET /api/split/documents/{doc_id}/chunks` 分页返回切片正文、页码与章节。页码与章节来自
+`GET /v1/documents/{doc_id}/chunks`（切分服务 `rag_split`，:8101）分页返回切片正文、页码与章节。页码与章节来自
 解析结果到切片的映射，固定切分与 AI 切分均适用。
 
 ---
@@ -277,7 +277,6 @@ MinerU 批量转换，产出统一 JSON（`schema: rag.document`）与 Markdown�
 | AI 切分 | 窗口、上下限、并发、模型、是否回退 | 下一次 AI 切分 |
 | 问答对 | 每片对数、上限、并发、模型 | 下一次生成 |
 | MinerU | 后端、语言、公式、超时、是否回退 | 下一次解析 |
-| 入库默认值 | 默认 bucket / 数据库 / workspace | 下一次入库 |
 | 模型 | chat 与 embedding 模型 | 立即 |
 | 存储 | Milvus / MinIO 地址与端口 | 立即（保存后探测） |
 
@@ -312,5 +311,5 @@ MinerU 批量转换，产出统一 JSON（`schema: rag.document`）与 Markdown�
 | 入库后问答检索不到 | 该文档的 profile 可能为 `graph` 或 `archive`，二者不可向量检索 |
 | 图谱为空 | 入库时未勾选 Neo4j，或实体抽取失败；检查任务步骤 |
 | 更换 embedding 模型后查询报错 | 索引与模型不匹配；需重建索引 |
-| 首次切分长时间无响应 | tiktoken 词表缺失，正在尝试联网下载；见 `rag_workbench/vendor/tiktoken/README.md` |
+| 首次切分长时间无响应 | tiktoken 词表缺失，正在尝试联网下载；见 `rag_core/vendor/tiktoken/README.md` |
 | 整体迁移后启动失败 | `.venv` 含绝对路径；以 `uv venv --relocatable` 重建 |

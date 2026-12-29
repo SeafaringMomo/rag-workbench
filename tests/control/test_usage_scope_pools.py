@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rag_workbench.core import usage_scope
+from rag_core import usage_scope
 
 
 def test_submit_without_a_copy_loses_the_scope() -> None:
@@ -78,15 +78,15 @@ def fake_registry(monkeypatch):
             return SimpleNamespace(choices=[SimpleNamespace(
                 message=SimpleNamespace(content='{"pairs":[]}'))])
 
-    import rag_workbench.core.model_registry as registry_module
+    import rag_core.model_registry as registry_module
     monkeypatch.setattr(registry_module, "registry", FakeRegistry())
     return seen
 
 
 @pytest.fixture()
 def qa_env(tmp_path, monkeypatch):
-    from rag_workbench.split_plane import qa
-    from rag_workbench.shared import staging
+    from rag_split import qa
+    from rag_core.shared import staging
 
     class FakeSettings:
         staging_dir = str(tmp_path / "staging")
@@ -97,13 +97,12 @@ def qa_env(tmp_path, monkeypatch):
         chat_model = "chat-x"
 
     monkeypatch.setattr(staging, "settings", FakeSettings)
-    monkeypatch.setattr(qa, "settings", FakeSettings)
     monkeypatch.setattr(qa, "_write", lambda *a, **k: None)
     return qa
 
 
 def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
-    from rag_workbench.split_plane.chunking import Chunk
+    from rag_split.chunking import Chunk
 
     chunks = [Chunk(index=i, content=f"内容{i}" * 60) for i in range(4)]
 
@@ -116,7 +115,7 @@ def test_qa_generation_records_the_split_domain(qa_env, fake_registry) -> None:
 
 def test_ai_chunking_records_the_split_domain(monkeypatch, fake_registry) -> None:
     """The window pool inside the semantic splitter, same requirement."""
-    from rag_workbench.split_plane import ai_chunking
+    from rag_split import ai_chunking
 
     document = {
         "source": {"converter": "test"},
@@ -156,14 +155,13 @@ def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
 
     The runner lives in `rag-split` now; the scope must still wrap the work.
     """
-    from rag_workbench.split_plane import jobs as split_jobs
-    from rag_workbench.split_plane import split as split_service
+    from rag_split import jobs as split_jobs
+    from rag_split import split as split_service
 
     seen: list[tuple[str, str]] = []
     monkeypatch.setattr(split_service, "split_document", lambda **kw: seen.append(
         (usage_scope.current_domain(), usage_scope.current_job_id())) or {"chunks": 0})
     monkeypatch.setattr(split_jobs, "update_job", lambda *a, **k: None)
-    monkeypatch.setattr(split_jobs, "report_state", lambda *a, **k: None)
     _run_inline(monkeypatch, split_jobs, "pool", function=True)
 
     split_jobs.run_split_job(
@@ -175,8 +173,8 @@ def test_the_split_job_runner_records_the_split_domain(monkeypatch) -> None:
 
 
 def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
-    from rag_workbench.ingest_plane import ingest
-    from rag_workbench.ingest_plane import jobs as ingest_jobs
+    from rag_ingest import ingest
+    from rag_ingest import jobs as ingest_jobs
 
     seen: list[tuple[str, str]] = []
 
@@ -187,7 +185,6 @@ def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
     monkeypatch.setattr(ingest, "ingest_document", fake_ingest)
     monkeypatch.setattr(ingest_jobs, "update_job", lambda *a, **k: None)
     monkeypatch.setattr(ingest_jobs, "get_job", lambda *a, **k: {"items": []})
-    monkeypatch.setattr(ingest_jobs, "report_state", lambda *a, **k: None)
     _run_inline(monkeypatch, ingest_jobs, "pool", function=True)
 
     targets = SimpleNamespace(resolved_milvus_database="m",
@@ -200,7 +197,7 @@ def test_the_ingest_job_runner_records_the_ingest_domain(monkeypatch) -> None:
 
 def test_the_job_usage_rows_name_their_job() -> None:
     """`usage_for_job` is what the page reads; the rows must carry the id."""
-    from rag_workbench.core import usage_store
+    from rag_core import usage_store
     import tempfile, pathlib
 
     with tempfile.TemporaryDirectory() as tmp:
